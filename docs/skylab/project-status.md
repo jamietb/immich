@@ -96,13 +96,14 @@ its main screen after login, but they still deserve a manual pass on a real iPho
 - The upstream watch's branch push may be refused by GitHub when upstream history touches
   workflow files ([upstream-maintenance.md](upstream-maintenance.md)). Unverified until a new
   upstream release appears.
-- **GitHub has not yet assigned a hosted macOS runner to this repository.** The iOS job of SkyLab CI
-  was requested three times on 1 December 2026 (`xcode-27` twice, `macos-26` once) and each time
-  ended after 15 minutes with "The job was not acquired by Runner of type hosted". The Linux job
-  runs normally. Until a macOS runner is assigned, the iOS build check and the GitHub release
-  workflow cannot run; builds and releases from the Mac are unaffected. Things to check: GitHub's
-  status page, and Settings → Billing → Actions for the account. The runner label is the
-  repository variable `SKYLAB_MACOS_RUNNER` (unset means `xcode-27`, the image upstream uses).
+- **GitHub has not yet run the iOS job of SkyLab CI.** It was requested three times on
+  1 December 2026 (`xcode-27` twice, `macos-26` once). Each attempt ended after 15 minutes with
+  "The job was not acquired by Runner of type hosted", and GitHub added: "Due to capacity
+  constraints, jobs targeting macOS arm64 runners may experience longer queue times." The Linux job
+  (analysis, format, all tests) passes. The same Release build succeeds on the Mac. Re-run the
+  failed job from the Actions tab when GitHub has capacity; the GitHub release workflow uses the
+  same runners. The runner label can be changed with the repository variable
+  `SKYLAB_MACOS_RUNNER` (unset means `xcode-27`, the image upstream uses).
 - Local Xcode is 27.2; upstream and CI use 27.1. No difference seen so far.
 - The location, camera and people pickers are not scope-aware ([partner-search.md](partner-search.md)).
 
