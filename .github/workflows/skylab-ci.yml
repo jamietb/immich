@@ -1,0 +1,154 @@
+name: SkyLab CI
+
+# Validates changes to the SkyLab Photos iOS app (a fork of the Immich mobile app).
+#
+# Upstream's own workflows are not present on the skylab/* branches: they build the server, web,
+# Android and machine-learning parts and depend on upstream-only secrets and runners.
+# This workflow uses GitHub-hosted runners only and needs no secrets, so it is safe to run for
+# pull requests from forks. See docs/skylab/release-process.md.
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: ['skylab/**']
+    paths:
+      - 'mobile/**'
+      - 'open-api/**'
+      - 'i18n/en.json'
+      - 'native/**'
+      - 'mise.toml'
+      - '.github/workflows/skylab-ci.yml'
+  push:
+    branches: ['skylab/main', 'skylab/release', 'skylab/upstream/**']
+    paths:
+      - 'mobile/**'
+      - 'open-api/**'
+      - 'i18n/en.json'
+      - 'native/**'
+      - 'mise.toml'
+      - '.github/workflows/skylab-ci.yml'
+
+concurrency:
+  group: skylab-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions: {}
+
+env:
+  MISE_VERSION: 2026.10.5 # same pin as upstream's use-mise action at v3.4.2
+
+jobs:
+  dart:
+    name: Analyze, format and test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Restore Rust cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.rustup/toolchains
+            ~/.rustup/update-hashes
+            ~/.cargo/bin
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: skylab-rust-${{ runner.os }}-${{ hashFiles('native/crates/native_core_ffi/rust-toolchain.toml', 'mobile/mise.lock', 'native/Cargo.lock') }}
+          restore-keys: |
+            skylab-rust-${{ runner.os }}-
+
+      - name: Set up pinned toolchain (mise)
+        uses: jdx/mise-action@2d8d4cafcbd33be2ea37d2b6f5ad595363d1f1ca # v5.1.1
+        with:
+          version: ${{ env.MISE_VERSION }}
+          github_token: ${{ github.token }}
+          working_directory: ./mobile
+          cache_key_prefix: skylab-mobile
+          install_args: '--locked'
+          export_path: false
+
+      - name: Install root formatting tools
+        run: pnpm --filter immich-monorepo install --frozen-lockfile
+
+      - name: Install dependencies
+        run: mise //mobile:install:ci
+
+      - name: Install dependencies for UI package
+        run: flutter pub get --enforce-lockfile
+        working-directory: ./mobile/packages/ui
+
+      - name: Generate code
+        run: mise //mobile:codegen
+
+      # Upstream also runs DCM. Its licence covers the upstream repository only, so the fork does not use it.
+      - name: Analyze
+        run: mise //mobile:analyze:dart
+
+      - name: Check formatting
+        run: mise //mobile:format
+
+      - name: Run tests
+        run: mise //mobile:test
+
+  ios-build:
+    name: Build iOS (unsigned)
+    needs: dart
+    runs-on: xcode-27
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - name: Select Xcode 27.1
+        run: sudo xcode-select -s /Applications/Xcode_27.1.app/Contents/Developer
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Restore Rust cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.rustup/toolchains
+            ~/.rustup/update-hashes
+            ~/.cargo/bin
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: skylab-rust-${{ runner.os }}-${{ hashFiles('native/crates/native_core_ffi/rust-toolchain.toml', 'mobile/mise.lock', 'native/Cargo.lock') }}
+          restore-keys: |
+            skylab-rust-${{ runner.os }}-
+
+      - name: Set up pinned toolchain (mise)
+        uses: jdx/mise-action@2d8d4cafcbd33be2ea37d2b6f5ad595363d1f1ca # v5.1.1
+        with:
+          version: ${{ env.MISE_VERSION }}
+          github_token: ${{ github.token }}
+          working_directory: ./mobile
+          cache_key_prefix: skylab-mobile
+          install_args: '--locked'
+          export_path: false
+
+      - name: Install Ruby gems
+        working-directory: ./mobile/ios
+        run: bundle install
+
+      - name: Install root formatting tools
+        run: pnpm --filter immich-monorepo install --frozen-lockfile
+
+      - name: Install dependencies
+        run: mise //mobile:install:ci
+
+      - name: Generate code
+        run: mise //mobile:codegen
+
+      # Compiles the app, share extension and widget for a device without signing: no credentials involved.
+      - name: Build
+        working-directory: ./mobile
+        run: flutter build ios --release --no-codesign

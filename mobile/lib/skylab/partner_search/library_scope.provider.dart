@@ -53,17 +53,23 @@ typedef IncomingPartnerFetcher = Future<List<PartnerLibrary>> Function();
 
 final skylabIncomingPartnerFetcherProvider = Provider<IncomingPartnerFetcher>((ref) {
   final partnersApi = ref.watch(apiServiceProvider).partnersApi;
-  return () async {
-    final partners = await partnersApi.getPartners(api.PartnerDirection.sharedWith) ?? const [];
-    return [
-      for (final dto in partners)
-        PartnerLibrary(
-          user: _toUser(UserConverter.fromPartnerDto(dto)),
-          searchable: dto.inTimeline.orElse(null) ?? false,
-        ),
-    ];
-  };
+  return () => fetchIncomingPartnerLibraries(partnersApi);
 });
+
+/// Lists the partners who share their library with the signed-in user.
+///
+/// `shared-with` is the incoming direction. Partners the user shares *to* are
+/// not requested, so they can never be offered as a library to search.
+Future<List<PartnerLibrary>> fetchIncomingPartnerLibraries(api.PartnersApi partnersApi) async {
+  final partners = await partnersApi.getPartners(api.PartnerDirection.sharedWith) ?? const [];
+  return [
+    for (final dto in partners)
+      PartnerLibrary(
+        user: _toUser(UserConverter.fromPartnerDto(dto)),
+        searchable: dto.inTimeline.orElse(null) ?? false,
+      ),
+  ];
+}
 
 /// A plain [User] copy. `Partner` overrides equality covariantly, so directories
 /// built from the database and from the API must not mix the two classes.
