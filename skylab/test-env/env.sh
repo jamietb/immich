@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Sourced by up.sh / down.sh / reset.sh. Not meant to be run directly.
 #
 # Every docker call is pinned to the dedicated Colima profile with an explicit

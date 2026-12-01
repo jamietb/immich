@@ -1,0 +1,178 @@
+# SL-001 – Partner Library Search Filtering
+
+Search in SkyLab Photos can be limited to chosen libraries: everything (the default, exactly as
+upstream), my library, all partner libraries, one partner, several partners, or any mix of my
+library and partners. It works against an unmodified Immich v3.4.2 server.
+
+## What the user sees
+
+- **Library chip**, first in the search filter row. It shows the scope in effect
+  ("All libraries", "Alex", "My library, Alex +1", …) and opens the **Search libraries** sheet.
+- **Search libraries sheet**: shortcuts for *All libraries* and *All partner libraries*, a checkbox
+  for *My library* and one per partner (name, email, profile picture), *Reset* and *Apply filter*.
+  A selection with nothing in it cannot be applied.
+- **Scope banner** under the chips while a restricted scope is active ("Searching in: …") with a
+  *Reset* button. It stays visible above the results.
+- Changing the scope re-runs the current search. The query and the other filters are kept.
+- The scope combines with every existing filter and text search type (context, file name,
+  description, OCR, people, location, camera, date, media type, rating, display options, tags).
+
+## What the server offers (Immich v3.4.2, read from source)
+
+| Question | Finding | Where |
+|---|---|---|
+| Is there an owner filter on search? | No. Neither the deprecated flat fields nor the structured `filter` tree (v3.2+) has `ownerId`/`userIds`. | `server/src/dtos/search.dto.ts` |
+| Whose assets does search cover? | The caller's plus those of partners **who share with the caller and are shown in the caller's timeline**. | `SearchService.getUserIdsToSearch` → `getMyPartnerIds({ timelineEnabled: true })` |
+| Can a partner with timeline display off be searched? | No. The server leaves them out of the search universe. | same |
+| Do results say who owns each asset? | Yes: `AssetResponseDto.ownerId`. | `open-api/immich-openapi-specs.json` |
+| How does the mobile app page? | Deprecated flat fields with `page`: metadata 1000 per page, smart 100 per page. | `mobile/lib/infrastructure/repositories/search_api.repository.dart` |
+| Does smart search have a continuation? | Flat shape: yes, `page`. Structured shape: no cursor, at most `size` ≤ 1000 results. | `SearchService.searchSmart` / `searchSmartV3` |
+| Is `libraryId` an owner? | No. It identifies an external library; uploaded assets have none. | `asset.libraryId` |
+| Any partner-specific endpoint that searches? | No. `/timeline/bucket(s)` accept `userId` but have no text or smart search. | OpenAPI spec |
+
+Approaches that were considered and rejected:
+
+- **`originalPath` prefix as an owner proxy.** Depends on the storage template, storage labels and
+  external libraries. It cannot be proven to select exactly one owner's assets.
+- **`or` of `id` filters built from the local database.** No size bound on the request, and it
+  would need the partner's whole asset list for every search.
+- **Timeline endpoint with `userId`.** Owner-specific, but it only filters by a few flags, so it
+  would mean downloading a partner's library to search it.
+
+So priorities 1 and 2 of the brief (server-side owner filtering, partner-specific search
+endpoints) do not exist in v3.4.2, and the feature uses priority 3.
+
+## How it works
+
+Results are filtered on the device by `ownerId`, in the server's own order:
+
+1. The app asks the server for a page, as upstream does.
+2. Only assets whose owner is in the chosen scope are kept. Order is unchanged.
+3. If too few were kept, the next page is fetched, and so on, until one of:
+   - **enough** in-scope results for a screenful (40), with more pages left for later;
+   - **exhausted**: the server has no more results, so everything was checked;
+   - **budget**: 5 metadata pages (5,000 results) or 4 smart pages of 500 (2,000 results) were
+     scanned in one go. The screen then says how many results were checked and offers
+     *Keep searching*, which resumes from the next page.
+4. Scrolling to the end loads more in the same way.
+
+With the default scope nothing is filtered, exactly one page is fetched per load with upstream's
+page sizes, and no extra request is made.
+
+Other rules the code enforces:
+
+- **Never widened.** A partner who stopped sharing, or whose timeline display was turned off, is
+  removed from the stored scope. If nothing is left, no search is sent and the screen asks the
+  user to choose libraries. The scope never falls back to "my library" or "all".
+- **Stale results are dropped.** Each search carries a generation number; a response that arrives
+  after the query or scope changed is discarded, and scanning stops between pages.
+- **Errors are shown as errors**, with *Retry* resuming from the page that failed. (Upstream shows
+  a failed search as "no results".)
+- **No de-duplication by content.** Only the same asset ID counts as a repeat (offset paging can
+  repeat a row when the library changes mid-search). Identical photos owned by different people
+  are separate results.
+- **Partner discovery** uses the partner table the app already syncs, plus
+  `GET /partners?direction=shared-with` when the sheet opens and when a restricted search starts,
+  so a revoked share is noticed before the next sync. Only incoming shares are listed. Partners
+  are stored by user ID and displayed by their current name.
+- **Persistence.** The last explicit choice is stored per server URL and user ID in
+  `Application Support/skylab/library_scope.json`, separate from upstream's storage. First use is
+  "All libraries". A search waits for the stored choice to load, so a restricted scope is not
+  bypassed at startup.
+
+Code: `mobile/lib/skylab/partner_search/` (`library_scope.model.dart` rules,
+`scoped_search.service.dart` scanning, `library_scope.provider.dart` state,
+`library_scope_store.dart` persistence, `widgets/` UI).
+
+## Limitations (stated plainly)
+
+1. **Partners not shown in the timeline cannot be searched.** This is a server rule. Such partners
+   are listed in the sheet, greyed out, with the reason and how to change it. The app does not
+   change the timeline setting itself.
+2. **Smart search is one ranking across all libraries.** There is no "match / no match" boundary:
+   every asset has a rank. Results for the chosen libraries are picked from that ranking in order.
+   If a chosen library is a small part of the whole, its results are spread thinly and finding
+   them means scanning deep. The app scans the top 2,000 per step and says so; it presents a
+   scoped smart search as complete only when the server has returned its whole ranking.
+3. **Cost grows with sparsity.** Finding a few partner assets among many of your own means
+   fetching pages that are mostly discarded. The budget keeps each step bounded; the user decides
+   whether to continue.
+4. **Pickers are not scope-aware.** Location, camera and people suggestions come from the server
+   for all searchable libraries. Choosing a value the selected library does not have gives no
+   results.
+5. **People.** The people filter uses the signed-in user's people. Results inside a partner
+   library are whatever the server associates with those people.
+6. **Server visibility is unchanged.** For example, a favourites search includes partners'
+   favourites when partners are in scope. That is upstream behaviour.
+
+## What would break it
+
+- The scan relies on the deprecated flat `page` parameter, which upstream marks for removal in v4
+  (`TODO(v4)` in the server). The structured replacement pages metadata search with a cursor, but
+  has **no continuation for smart search**. If the app moves to it without a server-side owner
+  filter, scoped smart search is limited to the top 1,000 global results.
+- `skylab/upstream/report.sh` flags upstream changes to the search DTO, service and repository,
+  and says if an owner filter appears.
+
+## Future server proposal (not part of this project)
+
+The smallest upstream-compatible change that makes scoped search exact and cheap, including smart
+search: an owner filter in the structured search filter, intersected with what the caller may see.
+
+```ts
+// server/src/dtos/search.dto.ts – searchFilterBranchShape
+ownerId: IdsFilterSchema.pick({ any: true, none: true }),   // { any?: uuid[], none?: uuid[] }
+
+// server/src/services/search.service.ts – resolveSearchScopeV3
+const allowed = await this.getUserIdsToSearch(auth);
+const userIds = filter.ownerId?.any ? allowed.filter((id) => filter.ownerId.any.includes(id)) : allowed;
+// `none` removes IDs from `userIds`. Access is still decided by `allowed`: the filter can only narrow it.
+```
+
+No schema change is needed: `asset.ownerId` is already indexed and already used for the scope.
+With it the client-side scan and its limitations 2 and 3 disappear. Offering it upstream is a
+separate decision.
+
+## How it was tested
+
+Synthetic data only. Ownership is always checked by asset ID and owner ID.
+
+| # | Scenario | Covered by |
+|---|---|---|
+| 1 | No shared partners | model, provider, widget tests; server test as `dana` |
+| 2–3 | One / several partners | model, provider, widget tests; server test |
+| 4 | Only my assets | model, service, server tests |
+| 5–6 | Only partner A / only partner B | model, service, server tests; simulator test (A) |
+| 7 | Partners A and B | model, service, widget, server tests |
+| 8 | All partners, not mine | model, service, widget, server tests; simulator test |
+| 9 | Mine plus one partner | model, service, widget, server tests |
+| 10 | All libraries | service, notifier, server tests; simulator test |
+| 11 | Scope plus other filters | server test (description, city, camera, video/photo, favourites, date range, OCR) |
+| 12 | Matches only on later pages | service, notifier tests; server test (1,200 newer own files); simulator test |
+| 13 | Smart search with a limited global result set | service, notifier, widget tests; server test |
+| 14 | Access revoked | model, provider, notifier, widget tests; server test (share removed and restored) |
+| 15 | Partner renamed | model, provider, widget tests; server test |
+| 16 | Shared, timeline display off | model, provider, widget tests; server test (`casey`) |
+| 17 | Scope kept after restart | store, provider tests; simulator test |
+| 18 | Other server / other account | store, provider tests |
+| 19 | No results | service, notifier, widget tests; server test |
+| 20 | Network and server errors | service, notifier, widget tests; server test (dead port, bad key) |
+| 21 | Rapid scope and query changes | notifier tests |
+| 22 | No stale or out-of-scope results | notifier tests; every server and simulator assertion |
+
+- Unit and widget tests: `mobile/test/skylab/partner_search/` (84 tests, run in CI).
+- Server tests: `mobile/test/skylab/e2e/partner_search_server_test.dart` (30 tests). They run the
+  app's own request, paging and filtering code against the real v3.4.2 server in
+  `skylab/test-env`, and are skipped unless `SKYLAB_E2E_MANIFEST` is set.
+- Simulator test: `mobile/integration_test/skylab/partner_search_ui_test.dart` drives the real app
+  (login screen, search screen, library sheet) against the same server.
+
+```sh
+cd skylab/test-env && ./up.sh && python3 seed.py          # once
+cd mobile
+SKYLAB_E2E_MANIFEST=$PWD/../skylab/test-env/.state/manifest.json \
+  flutter test test/skylab/e2e/partner_search_server_test.dart
+python3 ../skylab/test-env/e2e-defines.py > ../skylab/test-env/.state/e2e-defines.json
+flutter test integration_test/skylab/partner_search_ui_test.dart -d <simulator> \
+  --dart-define-from-file=../skylab/test-env/.state/e2e-defines.json
+```

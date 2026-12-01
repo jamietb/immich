@@ -311,3 +311,6 @@ end
   end
 
 end
+
+# SKYLAB: release lanes for the fork (skylab_build, skylab_beta, ...). See docs/skylab/release-process.md
+import "./SkylabFastfile"

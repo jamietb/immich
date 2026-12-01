@@ -1,0 +1,314 @@
+# SkyLab Photos release lanes. Imported at the end of Fastfile; upstream's lanes are left untouched.
+#
+#   bundle exec fastlane ios skylab_preflight
+#   bundle exec fastlane ios skylab_build build_number:30402001
+#   bundle exec fastlane ios skylab_beta  build_number:30402001 changelog_path:/path/to/notes.txt
+#   bundle exec fastlane ios skylab_status
+#
+# Normally these are run for you by skylab/release/release.sh (on a Mac) or by the
+# "SkyLab Release" workflow (on GitHub). See docs/skylab/release-process.md.
+#
+# Credentials come from the environment and are never written to the repository:
+#   ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_PATH   App Store Connect API key (.p8 file path)
+#   SKYLAB_SIGNING                            "automatic" (default) or "manual"
+#   SKYLAB_PROVISION_WITH_KEY                 "1" lets Xcode provision with the API key (needs an Admin key);
+#                                             otherwise Xcode uses the account signed in under Settings > Accounts
+#   SKYLAB_TESTFLIGHT_GROUP                   internal tester group, default "SkyLab Internal"
+
+platform :ios do
+  SKYLAB_DEFAULT_GROUP = "SkyLab Internal".freeze
+
+  # netrc keeps Swift package downloads from waiting on a macOS Keychain prompt.
+  SKYLAB_COMMON_XCARGS = "-skipMacroValidation -skipPackagePluginValidation -packageAuthorizationProvider netrc".freeze
+
+  # The version lives in project files that upstream also edits at release time.
+  # They are changed for the build only and put back afterwards.
+  SKYLAB_VERSIONED_FILES = %w[
+    Runner.xcodeproj/project.pbxproj
+    Runner/Info.plist
+    ShareExtension/Info.plist
+    WidgetExtension/Info.plist
+  ].freeze
+
+  # Identifiers are read from Skylab.xcconfig so they are defined in one place only.
+  def skylab_identity
+    @skylab_identity ||= begin
+      values = {}
+      File.readlines(File.expand_path("../Skylab.xcconfig", __dir__)).each do |line|
+        match = line.match(/^\s*([A-Z_]+)\s*=\s*(.+?)\s*$/)
+        values[match[1]] = match[2] if match
+      end
+      team = values.fetch("IMMICH_TEAM_ID")
+      bundle = values.fetch("IMMICH_BUNDLE_ID_PROD")
+      {
+        team: team,
+        bundle: bundle,
+        group: values.fetch("IMMICH_GROUP_ID"),
+        name: values.fetch("SKYLAB_DISPLAY_NAME"),
+        targets: { bundle => "Runner", "#{bundle}.ShareExtension" => "ShareExtension", "#{bundle}.Widget" => "WidgetExtension" },
+      }
+    end
+  end
+
+  def skylab_api_key
+    %w[ASC_KEY_ID ASC_ISSUER_ID ASC_KEY_PATH].each do |name|
+      UI.user_error!("#{name} is not set. See docs/skylab/signing.md.") if ENV[name].to_s.empty?
+    end
+    app_store_connect_api_key(
+      key_id: ENV["ASC_KEY_ID"],
+      issuer_id: ENV["ASC_ISSUER_ID"],
+      key_filepath: ENV["ASC_KEY_PATH"],
+      duration: 1200,
+      in_house: false
+    )
+  end
+
+  def skylab_connect
+    require "spaceship"
+    Spaceship::ConnectAPI.token = Spaceship::ConnectAPI::Token.create(**skylab_api_key)
+  end
+
+  def skylab_group_name
+    ENV["SKYLAB_TESTFLIGHT_GROUP"].to_s.empty? ? SKYLAB_DEFAULT_GROUP : ENV["SKYLAB_TESTFLIGHT_GROUP"]
+  end
+
+  def skylab_marketing_version
+    version = File.read(File.expand_path("../../pubspec.yaml", __dir__))[/^version:\s*(\d+\.\d+\.\d+)/, 1]
+    UI.user_error!("No x.y.z version in mobile/pubspec.yaml") unless version
+    version
+  end
+
+  # Xcode's build phases call mise, which needs its config files trusted.
+  def skylab_trust_mise
+    return unless system("command -v mise > /dev/null 2>&1")
+    sh("mise trust ../../../mise.toml")
+    sh("mise trust ../../mise.toml")
+  end
+
+  def skylab_provisioning_xcargs
+    return "-allowProvisioningUpdates" unless ENV["SKYLAB_PROVISION_WITH_KEY"] == "1"
+    "-allowProvisioningUpdates " \
+      "-authenticationKeyPath '#{ENV['ASC_KEY_PATH']}' " \
+      "-authenticationKeyID #{ENV['ASC_KEY_ID']} " \
+      "-authenticationKeyIssuerID #{ENV['ASC_ISSUER_ID']}"
+  end
+
+  def skylab_with_version(build_number)
+    increment_version_number(version_number: skylab_marketing_version, xcodeproj: "./Runner.xcodeproj")
+    increment_build_number(build_number: build_number, xcodeproj: "./Runner.xcodeproj")
+    yield
+  ensure
+    Dir.chdir(File.expand_path("..", __dir__)) { system("git", "checkout", "--", *SKYLAB_VERSIONED_FILES) }
+  end
+
+  # The App Store Connect app, or a clear instruction when it has not been created yet.
+  # Apple offers no API for creating an app record, so that step is done once on the website.
+  def skylab_require_app
+    identity = skylab_identity
+    app = Spaceship::ConnectAPI::App.find(identity[:bundle])
+    return app if app
+    UI.user_error!(
+      "There is no App Store Connect app for #{identity[:bundle]} yet. Create it once at " \
+      "https://appstoreconnect.apple.com/apps (New App: iOS, name \"#{identity[:name]}\", " \
+      "bundle ID #{identity[:bundle]}). See docs/skylab/signing.md."
+    )
+  end
+
+  # Makes sure the processed build reaches the internal testers.
+  #
+  # An internal group with automatic distribution receives every build by itself, so
+  # nothing has to be done for it. Otherwise the build is added to the group. A key
+  # without the right to manage groups gets instructions instead of a failed release.
+  def skylab_distribute_internally(app, build)
+    name = skylab_group_name
+    group = app.get_beta_groups(filter: { name: name }).find { |candidate| candidate.name == name }
+
+    if group.nil?
+      begin
+        group = app.create_beta_group(group_name: name, is_internal_group: true, has_access_to_all_builds: true)
+        UI.success("Created internal TestFlight group \"#{name}\" with automatic distribution. Add testers to it in App Store Connect.")
+        return
+      rescue => error
+        UI.important("The build is uploaded, but there is no TestFlight group \"#{name}\" and this API key may not create one (#{error.message.lines.first.to_s.strip}).")
+        UI.important("Create an internal group \"#{name}\" with automatic distribution in App Store Connect > TestFlight. Future builds then reach it by themselves.")
+        return
+      end
+    end
+
+    unless group.is_internal_group
+      UI.user_error!("TestFlight group \"#{name}\" is an external group. SkyLab Photos is distributed to internal testers only.")
+    end
+
+    if group.has_access_to_all_builds
+      UI.success("Internal group \"#{name}\" has automatic distribution: build #{build.version} is available to its testers.")
+    else
+      begin
+        build.add_beta_groups(beta_groups: [group])
+        UI.success("Build #{build.version} added to internal group \"#{name}\".")
+      rescue => error
+        UI.important("Build #{build.version} is processed but could not be added to \"#{name}\" (#{error.message.lines.first.to_s.strip}). Add it in App Store Connect > TestFlight, or turn on automatic distribution for the group.")
+      end
+    end
+  end
+
+  desc "Check that a release can be made: API key, app record and tester group"
+  lane :skylab_preflight do
+    identity = skylab_identity
+    skylab_connect
+    UI.success("App Store Connect API key accepted")
+    app = skylab_require_app
+    UI.success("App Store Connect app: #{app.name} (#{app.bundle_id})")
+    name = skylab_group_name
+    group = app.get_beta_groups(filter: { name: name }).find { |candidate| candidate.name == name }
+    if group.nil?
+      UI.important("No TestFlight group \"#{name}\" yet. The release will try to create it as an internal group with automatic distribution.")
+    else
+      UI.success("TestFlight group \"#{name}\": internal=#{group.is_internal_group}, automatic distribution=#{group.has_access_to_all_builds}")
+    end
+    UI.message("Team #{identity[:team]}, App Group #{identity[:group]}")
+  end
+
+  desc "Build a signed App Store IPA of SkyLab Photos (no upload)"
+  lane :skylab_build do |options|
+    identity = skylab_identity
+    build_number = (options[:build_number] || ENV["SKYLAB_BUILD_NUMBER"]).to_s
+    UI.user_error!("build_number is required (see skylab/release/version.sh)") unless build_number.match?(/\A\d+\z/)
+    signing = (options[:signing] || ENV["SKYLAB_SIGNING"] || "automatic").to_s
+    output = File.expand_path("../../build/skylab", __dir__)
+
+    skylab_trust_mise
+
+    skylab_with_version(build_number) do
+      common = {
+        scheme: "Runner",
+        workspace: "Runner.xcworkspace",
+        configuration: "Release",
+        output_directory: output,
+        output_name: "SkyLabPhotos.ipa",
+        archive_path: File.join(output, "SkyLabPhotos.xcarchive"),
+        xcodebuild_formatter: "", # raw xcodebuild output so script-phase errors show in logs
+      }
+
+      if signing == "manual"
+        # CI: the distribution certificate was imported into a temporary keychain, and the
+        # App Store profiles are fetched (or created the first time) through the API key.
+        api_key = skylab_api_key
+        profiles = {}
+        identity[:targets].each do |bundle, target|
+          get_provisioning_profile(api_key: api_key, app_identifier: bundle, team_id: identity[:team])
+          profiles[bundle] = lane_context[SharedValues::SIGH_NAME]
+          update_code_signing_settings(
+            use_automatic_signing: false,
+            path: "./Runner.xcodeproj",
+            team_id: identity[:team],
+            code_sign_identity: "Apple Distribution",
+            bundle_identifier: bundle,
+            profile_name: profiles[bundle],
+            targets: [target]
+          )
+        end
+
+        build_app(
+          **common,
+          xcargs: "#{SKYLAB_COMMON_XCARGS} CODE_SIGN_STYLE=Manual",
+          export_options: {
+            method: "app-store-connect",
+            teamID: identity[:team],
+            signingStyle: "manual",
+            provisioningProfiles: profiles,
+          }
+        )
+      else
+        # A Mac with the team's distribution certificate in its keychain: Xcode manages the
+        # App IDs, the App Group and the profiles.
+        build_app(
+          **common,
+          xcargs: "#{SKYLAB_COMMON_XCARGS} #{skylab_provisioning_xcargs}",
+          export_xcargs: skylab_provisioning_xcargs,
+          export_options: {
+            method: "app-store-connect",
+            teamID: identity[:team],
+            signingStyle: "automatic",
+            uploadSymbols: true,
+          }
+        )
+      end
+    end
+
+    UI.success("Built #{lane_context[SharedValues::IPA_OUTPUT_PATH]} (#{skylab_marketing_version} build #{build_number})")
+  end
+
+  desc "Validate the built IPA with App Store Connect without uploading it"
+  lane :skylab_validate do
+    skylab_api_key
+    ipa = File.expand_path("../../build/skylab/SkyLabPhotos.ipa", __dir__)
+    UI.user_error!("#{ipa} does not exist. Run skylab_build first.") unless File.exist?(ipa)
+    sh(
+      "xcrun", "altool", "--validate-app", "--type", "ios", "--file", ipa,
+      "--api-key", ENV["ASC_KEY_ID"], "--api-issuer", ENV["ASC_ISSUER_ID"], "--p8-file-path", ENV["ASC_KEY_PATH"],
+      log: false
+    )
+    UI.success("App Store Connect accepted the IPA for upload")
+  end
+
+  desc "Build SkyLab Photos, upload it to TestFlight and give it to the internal testers"
+  lane :skylab_beta do |options|
+    identity = skylab_identity
+    skylab_connect
+    app = skylab_require_app
+    build_number = (options[:build_number] || ENV["SKYLAB_BUILD_NUMBER"]).to_s
+
+    # A release made on the Mac pushes its tag, which starts the workflow for the same build.
+    # App Store Connect accepts a build number once, so an existing build is left alone.
+    existing = Spaceship::ConnectAPI::Build.all(app_id: app.id, version: skylab_marketing_version, build_number: build_number).first
+    if existing
+      UI.success("Build #{build_number} is already on App Store Connect (processing=#{existing.processing_state}). Nothing to upload.")
+      skylab_distribute_internally(app, existing)
+      next
+    end
+
+    skylab_build(options)
+    skylab_validate
+
+    changelog_path = options[:changelog_path] || ENV["SKYLAB_CHANGELOG_PATH"]
+    changelog = File.read(changelog_path)[0, 3900] if changelog_path && File.exist?(changelog_path)
+
+    upload_to_testflight(
+      api_key: skylab_api_key,
+      app_identifier: identity[:bundle],
+      ipa: lane_context[SharedValues::IPA_OUTPUT_PATH],
+      changelog: changelog,
+      # Wait until Apple has processed the build, so a build Apple rejects fails the release.
+      skip_waiting_for_build_processing: false,
+      wait_processing_timeout_duration: 2400,
+      # Internal testing only: nothing is submitted for Beta App Review or sent to external testers.
+      distribute_external: false,
+      notify_external_testers: false,
+      uses_non_exempt_encryption: false
+    )
+
+    skylab_connect
+    build = Spaceship::ConnectAPI::Build.all(app_id: app.id, version: skylab_marketing_version, build_number: build_number).first
+    UI.user_error!("Build #{build_number} was uploaded but is not listed by App Store Connect") unless build
+    UI.success("App Store Connect processing state: #{build.processing_state}")
+    skylab_distribute_internally(app, build)
+  end
+
+  desc "Show App Store Connect processing state of the newest SkyLab Photos builds"
+  lane :skylab_status do
+    skylab_connect
+    app = skylab_require_app
+    builds = Spaceship::ConnectAPI::Build.all(app_id: app.id, sort: "-uploadedDate", limit: 5)
+    UI.important("No builds uploaded yet") if builds.empty?
+    builds.each do |build|
+      UI.message("#{build.app_version} (#{build.version})  processing=#{build.processing_state}  uploaded=#{build.uploaded_date}")
+    end
+    name = skylab_group_name
+    group = app.get_beta_groups(filter: { name: name }).find { |candidate| candidate.name == name }
+    if group
+      UI.message("Group \"#{name}\": internal=#{group.is_internal_group}, automatic distribution=#{group.has_access_to_all_builds}")
+    else
+      UI.important("No TestFlight group \"#{name}\"")
+    end
+  end
+end

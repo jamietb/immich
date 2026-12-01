@@ -1,0 +1,8 @@
+# Pinned Ruby tools for SkyLab Photos releases (upstream's mobile/ios/Gemfile is unpinned).
+# CocoaPods matches the version recorded in mobile/ios/Podfile.lock at the upstream tag.
+source "https://rubygems.org"
+
+gem "fastlane", "2.242.0"
+gem "cocoapods", "1.16.2"
+gem "abbrev" # required for Ruby 3.4+
+gem "multi_json"

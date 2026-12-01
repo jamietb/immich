@@ -1,0 +1,156 @@
+name: SkyLab Upstream Watch
+
+# Looks for new stable Immich releases once a day and reports what each one means for SkyLab Photos:
+# release notes, mobile changes, changes to files the fork hooks into, changes to the search and
+# partner APIs behind SL-001, and what a trial merge conflicts on.
+#
+# A release inside the compatibility baseline (skylab/upstream/baseline.env) that merges cleanly gets
+# an integration branch and a pull request, which SkyLab CI then validates. Anything else is reported
+# in an issue and left for a person. The baseline itself is never changed here.
+# See docs/skylab/upstream-maintenance.md.
+
+on:
+  schedule:
+    - cron: '23 6 * * *'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Upstream tag to examine (default: the latest stable release)'
+        required: false
+        type: string
+
+concurrency:
+  group: skylab-upstream
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  watch:
+    name: Check upstream
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write # push the integration branch
+      pull-requests: write # open the integration pull request
+      issues: write # report releases that need a person
+    env:
+      GH_TOKEN: ${{ github.token }}
+      # Optional personal access token with the `workflow` scope. GitHub does not let the built-in
+      # token push history that touches workflow files, which upstream releases usually do.
+      PUSH_TOKEN: ${{ secrets.SKYLAB_UPSTREAM_TOKEN }}
+    steps:
+      - name: Checkout skylab/main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: skylab/main
+          fetch-depth: 0
+
+      - name: Find the upstream release
+        id: upstream
+        env:
+          REQUESTED_TAG: ${{ inputs.tag }}
+        run: |
+          current="v$(sed -n 's/^version: *\([0-9]*\.[0-9]*\.[0-9]*\).*/\1/p' mobile/pubspec.yaml)"
+          if [ -n "$REQUESTED_TAG" ]; then
+            latest="$REQUESTED_TAG"
+          else
+            # "latest" on GitHub is the newest release that is neither a draft nor a pre-release.
+            latest="$(gh api repos/immich-app/immich/releases/latest --jq '.tag_name')"
+          fi
+          echo "current=$current" >> "$GITHUB_OUTPUT"
+          echo "latest=$latest" >> "$GITHUB_OUTPUT"
+          newest="$(printf '%s\n%s\n' "$current" "$latest" | sort -V | tail -1)"
+          if [ "$latest" = "$current" ] || [ "$newest" != "$latest" ]; then
+            echo "new=false" >> "$GITHUB_OUTPUT"
+            echo "SkyLab Photos is on $current; the latest stable upstream release is $latest. Nothing to do." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "new=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Stop if this release was already handled
+        id: handled
+        if: steps.upstream.outputs.new == 'true'
+        env:
+          LATEST: ${{ steps.upstream.outputs.latest }}
+        run: |
+          branch="skylab/upstream/$LATEST"
+          if git ls-remote --exit-code --heads origin "$branch" > /dev/null 2>&1; then
+            echo "done=true" >> "$GITHUB_OUTPUT"
+            echo "An integration branch for $LATEST already exists." >> "$GITHUB_STEP_SUMMARY"
+          elif [ -n "$(gh issue list --state open --search "\"Upstream Immich $LATEST\" in:title" --json number --jq '.[].number' 2> /dev/null)" ]; then
+            echo "done=true" >> "$GITHUB_OUTPUT"
+            echo "An open issue for $LATEST already exists." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "done=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Examine the release
+        id: report
+        if: steps.upstream.outputs.new == 'true' && steps.handled.outputs.done == 'false'
+        env:
+          LATEST: ${{ steps.upstream.outputs.latest }}
+          CURRENT: ${{ steps.upstream.outputs.current }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          for tag in "$CURRENT" "$LATEST"; do
+            git fetch --quiet --no-tags https://github.com/immich-app/immich.git "refs/tags/$tag:refs/tags/$tag"
+          done
+          skylab/upstream/report.sh "$LATEST" > "$RUNNER_TEMP/report.md"
+          cat "$RUNNER_TEMP/report.md" >> "$GITHUB_STEP_SUMMARY"
+
+          . skylab/upstream/baseline.env
+          minor_of() { sed -E 's/^v?([0-9]+\.[0-9]+)\..*/\1/' <<< "$1"; }
+          if [ "$(minor_of "$LATEST")" = "$(minor_of "$SKYLAB_SERVER_BASELINE")" ]; then
+            echo "compatible=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "compatible=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Create the integration branch and pull request
+        id: integrate
+        if: steps.report.outputs.compatible == 'true'
+        env:
+          LATEST: ${{ steps.upstream.outputs.latest }}
+        run: |
+          set +e
+          skylab/upstream/integrate.sh "$LATEST"
+          status=$?
+          set -e
+          if [ "$status" -ne 0 ]; then
+            git merge --abort 2> /dev/null || git reset --quiet --hard
+            echo "result=conflicts" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          branch="skylab/upstream/$LATEST"
+          if [ -n "$PUSH_TOKEN" ]; then
+            git remote set-url origin "https://x-access-token:${PUSH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          fi
+          if git push -u origin "$branch"; then
+            gh pr create --base skylab/main --head "$branch" --title "Upstream Immich $LATEST" --body-file "$RUNNER_TEMP/report.md"
+            echo "result=pull-request" >> "$GITHUB_OUTPUT"
+          else
+            echo "result=push-refused" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Report a release that needs a person
+        if: steps.upstream.outputs.new == 'true' && steps.handled.outputs.done == 'false' && steps.integrate.outputs.result != 'pull-request'
+        env:
+          LATEST: ${{ steps.upstream.outputs.latest }}
+          COMPATIBLE: ${{ steps.report.outputs.compatible }}
+          RESULT: ${{ steps.integrate.outputs.result }}
+        run: |
+          {
+            case "$COMPATIBLE/$RESULT" in
+              false/*) echo "> This release is outside the server compatibility baseline, so no integration branch was created." ;;
+              true/conflicts) echo "> The merge has conflicts. Run \`skylab/upstream/integrate.sh $LATEST\` on a Mac and resolve them." ;;
+              true/push-refused) echo "> The merge is clean, but GitHub refused the push from the workflow (upstream history touches workflow files). Run \`skylab/upstream/integrate.sh $LATEST --pr\` on a Mac, or add a \`SKYLAB_UPSTREAM_TOKEN\` secret." ;;
+              *) echo "> The integration could not be completed automatically." ;;
+            esac
+            echo
+            cat "$RUNNER_TEMP/report.md"
+          } > "$RUNNER_TEMP/issue.md"
+          gh issue create --title "Upstream Immich $LATEST" --body-file "$RUNNER_TEMP/issue.md" \
+            || echo "::warning::The report could not be filed as an issue (are issues enabled on this repository?). It is in the run summary."

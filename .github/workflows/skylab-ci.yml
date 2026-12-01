@@ -99,13 +99,19 @@ jobs:
   ios-build:
     name: Build iOS (unsigned)
     needs: dart
-    runs-on: xcode-27
+    # GitHub's hosted macOS 27 image. Set the repository variable SKYLAB_MACOS_RUNNER to use another one.
+    runs-on: ${{ vars.SKYLAB_MACOS_RUNNER || 'xcode-27' }}
     timeout-minutes: 90
     permissions:
       contents: read
     steps:
       - name: Select Xcode 27.1
-        run: sudo xcode-select -s /Applications/Xcode_27.1.app/Contents/Developer
+        run: |
+          # Upstream builds v3.4.2 with Xcode 27.1. Fall back to the image's default Xcode if it is absent.
+          if [ -d /Applications/Xcode_27.1.app ]; then
+            sudo xcode-select -s /Applications/Xcode_27.1.app/Contents/Developer
+          fi
+          xcodebuild -version
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -135,8 +141,10 @@ jobs:
           install_args: '--locked'
           export_path: false
 
-      - name: Install Ruby gems
+      - name: Install Ruby gems (pinned)
         working-directory: ./mobile/ios
+        env:
+          BUNDLE_GEMFILE: ${{ github.workspace }}/skylab/release/Gemfile
         run: bundle install
 
       - name: Install root formatting tools

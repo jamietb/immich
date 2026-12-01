@@ -1,0 +1,15 @@
+# Upstream files the fork edits (marked "SKYLAB" in the source). When upstream changes one of
+# these, the integration report lists it so the hook can be re-checked. Keep this list short.
+i18n/en.json
+mobile/ios/Runner.xcodeproj/project.pbxproj
+mobile/ios/Runner/Info.plist
+mobile/ios/Runner/Runner.entitlements
+mobile/ios/Runner/RunnerProfile.entitlements
+mobile/ios/Signing.xcconfig
+mobile/ios/WidgetExtension/ImmichAPI.swift
+mobile/ios/WidgetExtension/Info.plist
+mobile/ios/fastlane/Fastfile
+mobile/lib/infrastructure/repositories/search_api.repository.dart
+mobile/lib/main.dart
+mobile/lib/presentation/pages/search/paginated_search.provider.dart
+mobile/lib/presentation/pages/search/search.page.dart

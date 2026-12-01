@@ -1,0 +1,235 @@
+name: SkyLab Release
+
+# Builds, signs and uploads SkyLab Photos to TestFlight for the internal testers.
+#
+# It starts when
+#   * a tag skylab-vX.Y.Z-NNN is pushed,
+#   * files that end up in the app change on the skylab/release branch (the next tag is created here), or
+#   * it is started by hand ("Run workflow").
+# Documentation-only changes never start it, and nothing is ever submitted to the public App Store.
+#
+# The signing certificate and the App Store Connect API key live in the `testflight` environment.
+# Only skylab/main, skylab/release and skylab-v* tags may use that environment, so pull requests
+# (including ones from forks) can never reach them. See docs/skylab/release-process.md.
+
+on:
+  push:
+    tags: ['skylab-v*']
+    branches: ['skylab/release']
+    paths:
+      - 'mobile/**'
+      - 'open-api/**'
+      - 'i18n/en.json'
+      - 'native/**'
+  workflow_dispatch:
+    inputs:
+      upload:
+        description: 'Upload to TestFlight (untick for a signed trial build only)'
+        type: boolean
+        default: true
+
+concurrency:
+  group: skylab-release
+  cancel-in-progress: false
+
+permissions: {}
+
+env:
+  MISE_VERSION: 2026.10.5
+  FASTLANE_SKIP_UPDATE_CHECK: '1'
+  FASTLANE_SKIP_DOCS: '1'
+  FASTLANE_XCODEBUILD_SETTINGS_TIMEOUT: 120
+  FASTLANE_XCODEBUILD_SETTINGS_RETRIES: 6
+  BUNDLE_GEMFILE: ${{ github.workspace }}/skylab/release/Gemfile
+
+jobs:
+  release:
+    name: Build and upload to TestFlight
+    # GitHub's hosted macOS 27 image. Set the repository variable SKYLAB_MACOS_RUNNER to use another one.
+    runs-on: ${{ vars.SKYLAB_MACOS_RUNNER || 'xcode-27' }}
+    timeout-minutes: 150
+    environment: testflight
+    permissions:
+      contents: write # push the release tag and publish the GitHub release
+    steps:
+      - name: Check that release credentials are installed
+        id: credentials
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8_BASE64: ${{ secrets.ASC_KEY_P8_BASE64 }}
+          IOS_DIST_CERT_P12_BASE64: ${{ secrets.IOS_DIST_CERT_P12_BASE64 }}
+          IOS_DIST_CERT_PASSWORD: ${{ secrets.IOS_DIST_CERT_PASSWORD }}
+        run: |
+          missing=()
+          for name in ASC_KEY_ID ASC_ISSUER_ID ASC_KEY_P8_BASE64 IOS_DIST_CERT_P12_BASE64 IOS_DIST_CERT_PASSWORD; do
+            [ -n "${!name}" ] || missing+=("$name")
+          done
+          if [ "${#missing[@]}" -eq 0 ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          message="Release credentials are not installed in the testflight environment (missing: ${missing[*]}). See docs/skylab/release-process.md."
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            echo "::error::$message"
+            exit 1
+          fi
+          # A tag pushed by a release made on the Mac (skylab/release/release.sh) lands here too.
+          echo "::notice::$message Nothing was built: this release was made outside GitHub Actions."
+          echo "present=false" >> "$GITHUB_OUTPUT"
+
+      - name: Select Xcode 27.1
+        if: steps.credentials.outputs.present == 'true'
+        run: |
+          # Upstream builds v3.4.2 with Xcode 27.1. Fall back to the image's default Xcode if it is absent.
+          if [ -d /Applications/Xcode_27.1.app ]; then
+            sudo xcode-select -s /Applications/Xcode_27.1.app/Contents/Developer
+          fi
+          xcodebuild -version
+
+      - name: Checkout
+        if: steps.credentials.outputs.present == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Work out the version
+        if: steps.credentials.outputs.present == 'true'
+        id: version
+        run: |
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            skylab/release/version.sh --tag "$GITHUB_REF_NAME" | tee -a "$GITHUB_ENV"
+          else
+            skylab/release/version.sh | tee -a "$GITHUB_ENV"
+          fi
+
+      - name: Write release notes
+        if: steps.credentials.outputs.present == 'true'
+        run: |
+          skylab/release/notes.sh "$PREVIOUS_TAG" HEAD > "$RUNNER_TEMP/notes.txt"
+          {
+            echo "## SkyLab Photos $MARKETING_VERSION build $BUILD_NUMBER ($RELEASE_TAG)"
+            echo
+            cat "$RUNNER_TEMP/notes.txt"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Restore Rust cache
+        if: steps.credentials.outputs.present == 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.rustup/toolchains
+            ~/.rustup/update-hashes
+            ~/.cargo/bin
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: skylab-rust-${{ runner.os }}-${{ hashFiles('native/crates/native_core_ffi/rust-toolchain.toml', 'mobile/mise.lock', 'native/Cargo.lock') }}
+          restore-keys: |
+            skylab-rust-${{ runner.os }}-
+
+      - name: Set up pinned toolchain (mise)
+        if: steps.credentials.outputs.present == 'true'
+        uses: jdx/mise-action@2d8d4cafcbd33be2ea37d2b6f5ad595363d1f1ca # v5.1.1
+        with:
+          version: ${{ env.MISE_VERSION }}
+          github_token: ${{ github.token }}
+          working_directory: ./mobile
+          cache_key_prefix: skylab-mobile
+          install_args: '--locked'
+          export_path: false
+
+      - name: Install Ruby gems (pinned)
+        if: steps.credentials.outputs.present == 'true'
+        working-directory: ./mobile/ios
+        run: bundle install
+
+      - name: Install dependencies and generate code
+        if: steps.credentials.outputs.present == 'true'
+        run: |
+          pnpm --filter immich-monorepo install --frozen-lockfile
+          mise //mobile:install:ci
+          mise //mobile:codegen
+
+      - name: Analyse and test
+        if: steps.credentials.outputs.present == 'true'
+        run: |
+          mise //mobile:analyze:dart
+          mise //mobile:test
+
+      - name: Prepare the Xcode project
+        if: steps.credentials.outputs.present == 'true'
+        working-directory: ./mobile
+        run: flutter build ios --config-only --release --no-codesign
+
+      - name: Install signing credentials
+        if: steps.credentials.outputs.present == 'true'
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_KEY_P8_BASE64: ${{ secrets.ASC_KEY_P8_BASE64 }}
+          IOS_DIST_CERT_P12_BASE64: ${{ secrets.IOS_DIST_CERT_P12_BASE64 }}
+          IOS_DIST_CERT_PASSWORD: ${{ secrets.IOS_DIST_CERT_PASSWORD }}
+        run: |
+          umask 077
+          key_path="$RUNNER_TEMP/AuthKey_${ASC_KEY_ID}.p8"
+          printf '%s' "$ASC_KEY_P8_BASE64" | base64 --decode > "$key_path"
+          echo "ASC_KEY_PATH=$key_path" >> "$GITHUB_ENV"
+
+          keychain="$RUNNER_TEMP/skylab-signing.keychain-db"
+          keychain_password="$(openssl rand -hex 24)"
+          printf '%s' "$IOS_DIST_CERT_P12_BASE64" | base64 --decode > "$RUNNER_TEMP/dist.p12"
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 7200 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          security import "$RUNNER_TEMP/dist.p12" -k "$keychain" -P "$IOS_DIST_CERT_PASSWORD" -T /usr/bin/codesign -T /usr/bin/security
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$keychain" > /dev/null
+          security list-keychains -d user | tr -d '"' | xargs security list-keychains -d user -s "$keychain"
+          rm -f "$RUNNER_TEMP/dist.p12"
+          security find-identity -v -p codesigning "$keychain" | sed -E 's/[0-9A-F]{40}/<sha1>/'
+
+      - name: Build, sign and upload
+        if: steps.credentials.outputs.present == 'true'
+        working-directory: ./mobile/ios
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          SKYLAB_SIGNING: manual
+          SKYLAB_TESTFLIGHT_GROUP: ${{ vars.SKYLAB_TESTFLIGHT_GROUP }}
+          UPLOAD: ${{ github.event_name != 'workflow_dispatch' || inputs.upload }}
+        run: |
+          if [ "$UPLOAD" = "true" ]; then
+            bundle exec fastlane ios skylab_beta "build_number:$BUILD_NUMBER" "changelog_path:$RUNNER_TEMP/notes.txt"
+          else
+            bundle exec fastlane ios skylab_build "build_number:$BUILD_NUMBER"
+          fi
+
+      - name: Tag and publish the release
+        if: steps.credentials.outputs.present == 'true' && (github.event_name != 'workflow_dispatch' || inputs.upload)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$GITHUB_REF_TYPE" != "tag" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git tag -a "$RELEASE_TAG" -m "SkyLab Photos $MARKETING_VERSION build $BUILD_NUMBER" -m "$(cat "$RUNNER_TEMP/notes.txt")"
+            git push origin "$RELEASE_TAG"
+          fi
+          gh release view "$RELEASE_TAG" > /dev/null 2>&1 \
+            || gh release create "$RELEASE_TAG" --title "SkyLab Photos $MARKETING_VERSION ($BUILD_NUMBER)" --notes-file "$RUNNER_TEMP/notes.txt" --verify-tag
+          echo "Released to TestFlight as $RELEASE_TAG" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Remove signing credentials
+        if: always()
+        run: |
+          security delete-keychain "$RUNNER_TEMP/skylab-signing.keychain-db" 2> /dev/null || true
+          rm -f "$RUNNER_TEMP"/AuthKey_*.p8 "$RUNNER_TEMP/dist.p12"
+
+      - name: Report failure
+        if: failure()
+        run: |
+          {
+            echo "## Release failed"
+            echo
+            echo "SkyLab Photos ${MARKETING_VERSION:-?} build ${BUILD_NUMBER:-?} was **not** released. Open the failed step above for the reason."
+            echo "Nothing is tagged until an upload succeeds, so the same build number is used again on the next attempt."
+          } >> "$GITHUB_STEP_SUMMARY"
