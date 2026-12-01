@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0B1D4D"/>
+      <stop offset="0.55" stop-color="#17508F"/>
+      <stop offset="1" stop-color="#1FA7A0"/>
+    </linearGradient>
+    <clipPath id="frame">
+      <rect x="212" y="262" width="600" height="500" rx="64"/>
+    </clipPath>
+  </defs>
+  <!-- full-bleed background: iOS applies its own corner mask -->
+  <rect width="1024" height="1024" fill="url(#sky)"/>
+  <!-- back photo of the stack -->
+  <rect x="252" y="212" width="600" height="500" rx="64" fill="#FFFFFF" fill-opacity="0.22" transform="rotate(7 552 462)"/>
+  <!-- front photo -->
+  <rect x="212" y="262" width="600" height="500" rx="64" fill="#F4F8FF"/>
+  <g clip-path="url(#frame)">
+    <rect x="212" y="262" width="600" height="500" fill="#CFE3FA"/>
+    <circle cx="660" cy="408" r="62" fill="#FFC83D"/>
+    <path d="M150 800 L400 470 L560 680 L660 560 L900 800 Z" fill="#17508F"/>
+    <path d="M150 800 L400 470 L490 590 L430 800 Z" fill="#0B1D4D" fill-opacity="0.55"/>
+  </g>
+  <rect x="212" y="262" width="600" height="500" rx="64" fill="none" stroke="#FFFFFF" stroke-width="28"/>
+</svg>

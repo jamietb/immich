@@ -48,7 +48,9 @@ struct Asset: Codable {
   let type: AssetType
 
   var deepLink: URL? {
-    return URL(string: "immich://asset?id=\(id)")
+    // SKYLAB: the fork registers its own URL scheme so widget taps never open the official app
+    let scheme = Bundle.main.object(forInfoDictionaryKey: "SkylabURLScheme") as? String ?? "immich"
+    return URL(string: "\(scheme)://asset?id=\(id)")
   }
 }
 

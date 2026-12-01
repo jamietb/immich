@@ -25,5 +25,8 @@ IMMICH_BUNDLE_ID_DEV = app.futo.immich
 // Build scheme suffixes (`.debug`/`.profile`) will be appended
 IMMICH_GROUP_ID = group.app.immich.share
 
+// SKYLAB: fork identity (bundle IDs, team, app group, display name). See docs/skylab/signing.md
+#include? "Skylab.xcconfig"
+
 // Optional per-developer configuration override
 #include? "Signing.local.xcconfig"

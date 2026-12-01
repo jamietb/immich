@@ -1,0 +1,28 @@
+// SkyLab Photos – fork identity (committed, contains no secrets).
+//
+// Included by Signing.xcconfig before the optional per-developer `Signing.local.xcconfig`,
+// so a local override still wins. Every identifier that would otherwise tie this build to the
+// official Immich app is defined here. See docs/skylab/signing.md.
+
+// Apple Developer team that signs the fork (SkyLab Industries Ltd).
+IMMICH_TEAM_ID = Q748253SQP
+
+// Release bundle identifier. Extensions append `.ShareExtension` / `.Widget`.
+IMMICH_BUNDLE_ID_PROD = uk.co.skylabcards.immich
+
+// Debug/Profile bundle identifier root. `.debug` / `.profile` are appended by the project.
+IMMICH_BUNDLE_ID_DEV = uk.co.skylabcards.immichdev
+
+// App Group shared by the app, share extension and widget. `.debug` / `.profile` are appended.
+IMMICH_GROUP_ID = group.uk.co.skylabcards.immich
+
+// Home-screen name.
+SKYLAB_DISPLAY_NAME = SkyLab Photos
+SKYLAB_DISPLAY_NAME[config=Debug] = SkyLab Debug
+SKYLAB_DISPLAY_NAME[config=Profile] = SkyLab Profile
+
+// Custom URL scheme for deep links (the official app keeps `immich://`).
+SKYLAB_URL_SCHEME = skylabphotos
+
+// Asset-catalog app icon set.
+SKYLAB_APPICON_NAME = SkylabAppIcon
