@@ -22,6 +22,9 @@ import 'package:immich_mobile/providers/infrastructure/timeline.provider.dart';
 import 'package:immich_mobile/providers/search/search_input_focus.provider.dart';
 import 'package:immich_mobile/providers/server_info.provider.dart';
 import 'package:immich_mobile/routing/router.dart';
+import 'package:immich_mobile/skylab/partner_search/library_scope.provider.dart';
+import 'package:immich_mobile/skylab/partner_search/widgets/library_scope_picker.dart';
+import 'package:immich_mobile/skylab/partner_search/widgets/scoped_search_status.dart';
 import 'package:immich_mobile/widgets/common/feature_check.dart';
 import 'package:immich_mobile/widgets/common/search_field.dart';
 import 'package:immich_mobile/widgets/common/tag_picker.dart';
@@ -97,6 +100,17 @@ class SearchPage extends HookConsumerWidget {
     void loadMoreSearchResults() {
       unawaited(ref.read(paginatedSearchProvider.notifier).search(filter.value));
     }
+
+    // SKYLAB(SL-001): a changed library scope re-runs the current search; the query and filters are kept
+    ref.listen(skylabResolvedScopeProvider, (previous, next) {
+      if (previous == null || !next.invalidatesResultsOf(previous)) {
+        return;
+      }
+      ref.read(paginatedSearchProvider.notifier).clear();
+      if (!filter.value.isEmpty) {
+        loadMoreSearchResults();
+      }
+    });
 
     void applyPreFilter(SearchFilter preFilter) {
       if (!context.mounted) {
@@ -656,6 +670,8 @@ class SearchPage extends HookConsumerWidget {
                   scrollDirection: Axis.horizontal,
                   padding: const EdgeInsets.symmetric(horizontal: 16),
                   children: [
+                    // SKYLAB(SL-001)
+                    const LibraryScopeChip(),
                     SearchFilterChip(
                       icon: Icons.people_alt_outlined,
                       onTap: showPeoplePicker,
@@ -712,6 +728,8 @@ class SearchPage extends HookConsumerWidget {
               ),
             ),
           ),
+          // SKYLAB(SL-001)
+          const LibraryScopeBanner(),
           if (filter.value.isEmpty)
             const _SearchSuggestions()
           else
@@ -778,8 +796,11 @@ class _SearchResultGrid extends ConsumerWidget {
     final isLoading = ref.watch(paginatedSearchProvider.select((s) => s.isLoading));
     final hasMore = ref.watch(paginatedSearchProvider.select((s) => s.nextPage != null));
 
+    // SKYLAB(SL-001): says why there is nothing to show (scope, failure, unfinished scan)
+    final skylabStatus = ref.watch(paginatedSearchProvider.select((s) => s.skylab));
+
     if (!hasAssets && !isLoading) {
-      return const _SearchNoResults();
+      return ScopedSearchEmptyState(fallback: const _SearchNoResults(), onContinue: onScrollEnd);
     }
 
     return NotificationListener<ScrollUpdateNotification>(
@@ -806,7 +827,9 @@ class _SearchResultGrid extends ConsumerWidget {
             bottomSheet: const GeneralBottomSheet(minChildSize: 0.20),
             snapToMonth: false,
             loadingWidget: const SizedBox.shrink(),
-            bottomSliverWidget: _bottomWidget(context, isLoading: isLoading, hasMore: hasMore),
+            bottomSliverWidget:
+                (isLoading ? null : scopedSearchFooter(context, skylabStatus, onContinue: onScrollEnd)) ??
+                _bottomWidget(context, isLoading: isLoading, hasMore: hasMore),
           ),
         ),
       ),

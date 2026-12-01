@@ -9,7 +9,8 @@ class SearchApiRepository extends ApiRepository {
 
   const SearchApiRepository(this._api);
 
-  Future<SearchResponseDto?> search(SearchFilter filter, int page) {
+  // SKYLAB(SL-001): [size] lets a scoped search scan the smart ranking in larger pages
+  Future<SearchResponseDto?> search(SearchFilter filter, int page, {int? size}) {
     AssetTypeEnum? type;
     if (filter.mediaType.index == AssetType.image.index) {
       type = AssetTypeEnum.IMAGE;
@@ -49,7 +50,7 @@ class SearchApiRepository extends ApiRepository {
           tagIds: tagIds,
           type: type == null ? const Optional.absent() : Optional.present(type),
           page: Optional.present(page),
-          size: const Optional.present(100),
+          size: Optional.present(size ?? 100),
         ),
       );
     }
@@ -80,7 +81,7 @@ class SearchApiRepository extends ApiRepository {
         tagIds: tagIds,
         type: type == null ? const Optional.absent() : Optional.present(type),
         page: Optional.present(page),
-        size: const Optional.present(1000),
+        size: Optional.present(size ?? 1000),
       ),
     );
   }
