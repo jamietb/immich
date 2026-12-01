@@ -72,8 +72,11 @@ Release: `skylab/release/release.sh` (`--check` first). See `docs/skylab/release
 - `dart fix --apply` without `--code=` also edits `pubspec.yaml`. Always pass `--code=`.
 - Riverpod: widget tests must put all overrides in **one** `ProviderScope` (see
   `test/skylab/partner_search/library_scope_widgets_test.dart`).
-- `flutter test -d <simulator>` uninstalls the app afterwards, which clears privacy grants. Grant
-  photo access before each run: `xcrun simctl privacy <udid> grant photos uk.co.skylabcards.immichdev.debug`.
+- Simulator tests: the app's photo-library sync raises a full-screen iOS prompt that no test can
+  answer and `simctl privacy grant` does not suppress (granting while the app runs kills it). The
+  integration test stubs the gallery permission and local photo sync instead; copy that pattern.
+  The simulated keyboard's "search" key reaches a text field only once per run: call the field's
+  `onSubmitted` directly.
 - Docker: the active context on the build Mac belongs to another project. The test-env scripts
   always pass `--context colima-immich-test`; never export `DOCKER_CONTEXT`.
 - The Immich version here is newer than most reference material. Read the source and

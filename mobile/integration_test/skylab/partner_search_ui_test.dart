@@ -23,6 +23,7 @@ import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:immich_mobile/constants/enums.dart';
 import 'package:immich_mobile/data/store.dart';
 import 'package:immich_mobile/domain/models/asset/base_asset.model.dart';
+import 'package:immich_mobile/domain/models/store.model.dart';
 import 'package:immich_mobile/domain/utils/background_sync.dart';
 // ignore: library_prefixes
 import 'package:immich_mobile/entities/store.entity.dart' as dbStore;
@@ -35,7 +36,9 @@ import 'package:immich_mobile/providers/gallery_permission.provider.dart';
 import 'package:immich_mobile/providers/user.provider.dart';
 import 'package:immich_mobile/skylab/partner_search/library_scope.model.dart';
 import 'package:immich_mobile/skylab/partner_search/library_scope.provider.dart';
+import 'package:immich_mobile/skylab/partner_search/library_scope_store.dart';
 import 'package:immich_mobile/utils/bootstrap.dart';
+import 'package:immich_mobile/widgets/common/search_field.dart';
 import 'package:immich_ui/immich_ui.dart';
 
 import '../test_utils/general_helper.dart';
@@ -73,7 +76,8 @@ Future<void> checkpoint(WidgetTester tester, String name) async {
   }
   final view = tester.binding.renderViews.first;
   final layer = view.debugLayer! as OffsetLayer;
-  final image = await layer.toImage(Offset.zero & view.size, pixelRatio: 2);
+  // The layer is in physical pixels; half size keeps the files small.
+  final image = await layer.toImage(Offset.zero & (view.size * view.flutterView.devicePixelRatio), pixelRatio: 0.5);
   final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
   image.dispose();
   File('$_shots/$name.png').writeAsBytesSync(bytes!.buffer.asUint8List());
@@ -179,10 +183,23 @@ void main() async {
     List<String> owners() =>
         container.read(paginatedSearchProvider).assets.whereType<RemoteAsset>().map((asset) => asset.ownerId).toList();
 
-    Future<void> searchSettled(String what) => waitFor(tester, () {
-      final state = container.read(paginatedSearchProvider);
-      return !state.isLoading && (state.assets.isNotEmpty || state.skylab.lastStop != null);
-    }, what);
+    Future<void> searchSettled(String what) async {
+      bool settled() {
+        final state = container.read(paginatedSearchProvider);
+        return !state.isLoading && (state.assets.isNotEmpty || state.skylab.lastStop != null);
+      }
+
+      try {
+        await waitFor(tester, settled, what);
+      } on TestFailure {
+        final state = container.read(paginatedSearchProvider);
+        fail(
+          'Timed out waiting for $what: loading=${state.isLoading}, results=${state.assets.length}, '
+          'nextPage=${state.nextPage}, lastStop=${state.skylab.lastStop}, scanned=${state.skylab.scanned}, '
+          'problem=${state.skylab.problem}',
+        );
+      }
+    }
 
     Future<void> chooseTextSearch(IconData icon) async {
       await tester.tap(find.byIcon(Icons.more_vert_rounded));
@@ -191,11 +208,12 @@ void main() async {
       await tester.pump(const Duration(milliseconds: 600));
     }
 
+    // Submits through the field's own callback. The simulated keyboard's "search" key only
+    // reaches the field the first time in a live run.
     Future<void> submit(String text) async {
-      container.read(paginatedSearchProvider.notifier).clear();
-      await tester.enterText(find.byKey(const Key('search_text_field')), text);
-      await tester.pump();
-      await tester.testTextInput.receiveAction(TextInputAction.search);
+      final field = tester.widget<SearchField>(find.byKey(const Key('search_text_field')));
+      field.controller!.text = text;
+      field.onSubmitted!(text);
       await tester.pump(const Duration(milliseconds: 300));
     }
 
@@ -283,7 +301,8 @@ void main() async {
     final container = ProviderContainer();
     addTearDown(container.dispose);
     final store = container.read(skylabLibraryScopeStoreProvider);
-    final stored = await store.read('${_server.toLowerCase()}|$_ownerId');
+    final accountKey = libraryScopeAccountKey(serverUrl: dbStore.Store.tryGet(StoreKey.serverUrl), userId: _ownerId);
+    final stored = await store.read(accountKey);
 
     expect(stored, LibraryScope.custom({_alexId, _blakeId}));
   });

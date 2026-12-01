@@ -66,7 +66,9 @@ run summary states that nothing was released.
 
 - Linux: dependency restore (cached), code generation, `dart analyze --fatal-infos`, format check,
   all unit and widget tests.
-- `xcode-27` with Xcode 27.1: unsigned Release build of the app, share extension and widget.
+- macOS (`xcode-27` image, Xcode 27.1): unsigned Release build of the app, share extension and widget.
+  The image can be changed with the repository variable `SKYLAB_MACOS_RUNNER`. On 1 December 2026
+  GitHub did not assign a macOS runner to this job; see [project-status.md](project-status.md).
 
 It runs only when `mobile/`, `open-api/`, `i18n/en.json`, `native/` or the workflow itself change.
 Pull requests from forks get the same checks with a read-only token. Workflows from outside

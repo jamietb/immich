@@ -15,10 +15,10 @@ account owner (see "Waiting for the account owner").
 | App identity | Done: `uk.co.skylabcards.immich`, "SkyLab Photos", own icon, App Group, URL scheme |
 | SL-001 partner library search | Done and tested |
 | Baseline of the unmodified app | Analysis clean, format clean, 1,636 tests passed (1 skipped by upstream), simulator build succeeded |
-| With the fork's changes | Analysis clean, format clean, 1,720 tests passed (84 new), simulator build succeeded |
+| With the fork's changes | Analysis clean, format clean, 1,720 tests passed (84 new), simulator build succeeded, unsigned Release build succeeded (`uk.co.skylabcards.immich`, both extensions) |
 | Real-server tests (v3.4.2 test server) | 30 passed |
-| Simulator test of the real app | See "Simulator" below |
-| CI (`SkyLab CI`) | Linux job (analysis, format, tests) passed on GitHub. iOS build job: see "Open items" |
+| Simulator test of the real app | 2 passed (login, search by scope, paging, smart search, stored scope) |
+| CI (`SkyLab CI`) | Linux job (analysis, format, tests) passes on GitHub. iOS build job: see "Open items" |
 | Apple identifiers, profiles | **Not registered** |
 | Signed release build | **Not built** (needs the identifiers) |
 | App Store Connect app, TestFlight | **Not created, nothing uploaded** |
@@ -64,8 +64,27 @@ App Store Connect API key has the Developer role, with which Apple refuses ident
 ## Simulator
 
 A dedicated simulator ("SkyLab Photos Test", iPhone 17, iOS 27.0) was created so the simulator used
-by other projects is left alone. The fork's debug build installs as "SkyLab Debug"
-(`uk.co.skylabcards.immichdev.debug`).
+by other projects is left alone.
+
+- `integration_test/skylab/partner_search_ui_test.dart` passes there: the real app signs in through
+  the normal login screen to the test server, backup is off, and every search result is checked by
+  owner ID (all libraries, partner A only, a match that only appears on the second server page,
+  smart search within partner A, all partners, reset, stored scope).
+- The test replaces two things that raise an iOS photo-access prompt no test can answer: the
+  gallery permission request and the sync of the device's own photo library. Server sync, login,
+  search and the library sheet are the real ones. Simulator privacy grants (`simctl privacy`) did
+  not suppress that prompt on iOS 27, and granting while the app runs terminates it.
+- Coexistence: the unmodified upstream debug build and the fork were installed together.
+  They are separate apps with separate containers:
+
+  | Bundle ID | Name | App Group |
+  |---|---|---|
+  | `app.futo.immich.debug` (upstream) | Immich-Debug | `group.app.immich.share.debug` |
+  | `uk.co.skylabcards.immichdev.debug` (fork) | SkyLab Debug | `group.uk.co.skylabcards.immich.debug` |
+
+Not covered by automated simulator tests: timeline browsing, the asset viewer, albums, sharing and
+the backup screens. They were not changed, the full upstream test suite passes, and the app reached
+its main screen after login, but they still deserve a manual pass on a real iPhone.
 
 ## Open items
 
@@ -77,6 +96,13 @@ by other projects is left alone. The fork's debug build installs as "SkyLab Debu
 - The upstream watch's branch push may be refused by GitHub when upstream history touches
   workflow files ([upstream-maintenance.md](upstream-maintenance.md)). Unverified until a new
   upstream release appears.
+- **GitHub has not yet assigned a hosted macOS runner to this repository.** The iOS job of SkyLab CI
+  was requested three times on 1 December 2026 (`xcode-27` twice, `macos-26` once) and each time
+  ended after 15 minutes with "The job was not acquired by Runner of type hosted". The Linux job
+  runs normally. Until a macOS runner is assigned, the iOS build check and the GitHub release
+  workflow cannot run; builds and releases from the Mac are unaffected. Things to check: GitHub's
+  status page, and Settings → Billing → Actions for the account. The runner label is the
+  repository variable `SKYLAB_MACOS_RUNNER` (unset means `xcode-27`, the image upstream uses).
 - Local Xcode is 27.2; upstream and CI use 27.1. No difference seen so far.
 - The location, camera and people pickers are not scope-aware ([partner-search.md](partner-search.md)).
 

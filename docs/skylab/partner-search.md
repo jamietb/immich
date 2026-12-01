@@ -164,8 +164,9 @@ Synthetic data only. Ownership is always checked by asset ID and owner ID.
 - Server tests: `mobile/test/skylab/e2e/partner_search_server_test.dart` (30 tests). They run the
   app's own request, paging and filtering code against the real v3.4.2 server in
   `skylab/test-env`, and are skipped unless `SKYLAB_E2E_MANIFEST` is set.
-- Simulator test: `mobile/integration_test/skylab/partner_search_ui_test.dart` drives the real app
-  (login screen, search screen, library sheet) against the same server.
+- Simulator test: `mobile/integration_test/skylab/partner_search_ui_test.dart` (2 tests) drives the
+  real app (login screen, search screen, library sheet) against the same server. It stubs only the
+  gallery permission request and the device photo sync, which raise a system prompt.
 
 ```sh
 cd skylab/test-env && ./up.sh && python3 seed.py          # once
