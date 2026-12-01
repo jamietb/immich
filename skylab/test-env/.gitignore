@@ -1,0 +1,11 @@
+# Python venv used by seed.py (Pillow, piexif)
+.venv/
+__pycache__/
+
+# Seed output: manifest with ids/API keys, generated images and videos
+.state/
+generated/
+*.jpg
+*.jpeg
+*.png
+*.mp4

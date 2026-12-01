@@ -1,0 +1,69 @@
+# Disposable Immich test server for the "search by library owner" mobile feature.
+#
+# Derived from docker/docker-compose.yml at tag v3.4.2 with these changes:
+#   - compose project name `skylab-immich-test`, distinct container names
+#   - named docker volumes instead of host bind mounts (uploads + database)
+#   - host port/bind address configurable via .env (default 127.0.0.1:2283)
+#   - no /etc/localtime mount (TZ is pinned to UTC in .env)
+#
+# ALWAYS run through ./up.sh, ./down.sh, ./reset.sh: they pin the docker context
+# to `colima-immich-test` so nothing ever lands in another Colima profile.
+
+name: skylab-immich-test
+
+services:
+  immich-server:
+    container_name: skylab-immich-server
+    image: ghcr.io/immich-app/immich-server:${IMMICH_VERSION:?set IMMICH_VERSION in .env}
+    volumes:
+      - upload-data:/data
+    env_file:
+      - .env
+    ports:
+      - '${IMMICH_HOST_BIND:-127.0.0.1}:${IMMICH_HOST_PORT:-2283}:2283'
+    depends_on:
+      - redis
+      - database
+    restart: unless-stopped
+    healthcheck:
+      disable: false
+
+  immich-machine-learning:
+    container_name: skylab-immich-ml
+    image: ghcr.io/immich-app/immich-machine-learning:${IMMICH_VERSION:?set IMMICH_VERSION in .env}
+    volumes:
+      - model-cache:/cache
+    env_file:
+      - .env
+    environment:
+      MACHINE_LEARNING_MODEL_REVISION: v2
+    restart: unless-stopped
+    healthcheck:
+      disable: false
+
+  redis:
+    container_name: skylab-immich-redis
+    image: docker.io/valkey/valkey:9@sha256:418652cfb58ef879d4978c33553735d7147016032d5aefaa14c828e611eb9dfd
+    healthcheck:
+      test: redis-cli ping | grep -q PONG || exit 1
+    restart: unless-stopped
+
+  database:
+    container_name: skylab-immich-postgres
+    image: ghcr.io/immich-app/postgres:14-vectorchord0.4.3-pgvectors0.2.0@sha256:bcf63357191b76a916ae5eb93464d65c07511da41e3bf7a8416db519b40b1c23
+    environment:
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      POSTGRES_USER: ${DB_USERNAME}
+      POSTGRES_DB: ${DB_DATABASE_NAME}
+      POSTGRES_INITDB_ARGS: '--data-checksums'
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    shm_size: 128mb
+    restart: unless-stopped
+    healthcheck:
+      disable: false
+
+volumes:
+  upload-data:
+  db-data:
+  model-cache:
