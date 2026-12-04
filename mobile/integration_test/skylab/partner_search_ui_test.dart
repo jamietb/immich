@@ -21,6 +21,7 @@ import 'package:immich_mobile/domain/models/store.model.dart';
 import 'package:immich_mobile/entities/store.entity.dart' as dbStore;
 import 'package:immich_mobile/presentation/pages/search/paginated_search.provider.dart';
 import 'package:immich_mobile/presentation/pages/search/search.page.dart';
+import 'package:immich_mobile/providers/infrastructure/timeline.provider.dart';
 import 'package:immich_mobile/providers/user.provider.dart';
 import 'package:immich_mobile/skylab/partner_search/library_scope.model.dart';
 import 'package:immich_mobile/skylab/partner_search/library_scope.provider.dart';
@@ -29,6 +30,8 @@ import 'package:immich_mobile/widgets/common/search_field.dart';
 
 import '../test_utils/general_helper.dart';
 import 'skylab_app.dart';
+
+const _timelineCount = int.fromEnvironment('SKYLAB_E2E_TIMELINE_COUNT');
 
 void main() async {
   await ImmichTestHelper.initialize();
@@ -98,13 +101,22 @@ void main() async {
     expect(directory.partner(e2eCaseyId)?.searchable, isFalse);
 
     // --- Default scope: upstream behaviour ------------------------------------------------------
-    expect(container.read(skylabLibraryScopeProvider).scope, const LibraryScope.all());
+    expect(container.read(skylabLibraryPrefsProvider).prefs.search, const LibraryScope.all());
     await chooseTextSearch(Icons.abc_rounded);
     await submit('beach');
     await searchSettled('the unrestricted file name search');
     expect(owners().toSet(), {e2eOwnerId, e2eAlexId, e2eBlakeId});
     expect(owners(), hasLength(12));
     await checkpoint(tester, '04-search-all-libraries');
+
+    // A search within chosen libraries is answered from the app's database, so the first sync
+    // has to be complete before its results can be compared with the server's.
+    await waitFor(
+      tester,
+      () => container.read(timelineServiceProvider).totalAssets == _timelineCount,
+      () => 'the first sync ($_timelineCount assets, has ${container.read(timelineServiceProvider).totalAssets})',
+      seconds: 300,
+    );
 
     // --- Partner A only: the same query is re-run for the new scope ------------------------------
     await tester.tap(chip);
@@ -118,7 +130,7 @@ void main() async {
     await tester.tap(find.byKey(const Key('skylab_scope_apply')));
     await waitFor(
       tester,
-      () => container.read(skylabLibraryScopeProvider).scope == LibraryScope.custom({e2eAlexId}),
+      () => container.read(skylabLibraryPrefsProvider).prefs.searchOverride == LibraryScope.custom({e2eAlexId}),
       'the scope to be applied',
     );
     await waitFor(tester, () => owners().isNotEmpty && owners().every((id) => id == e2eAlexId), 'partner A results');
@@ -133,7 +145,11 @@ void main() async {
     await searchSettled('the paged search');
     expect(owners().toSet(), {e2eAlexId});
     expect(owners(), hasLength(5));
-    expect(container.read(paginatedSearchProvider).skylab.scanned, 1210);
+    // Since SL-004 a file name search within chosen libraries is answered by the app's own
+    // database: complete in one go, with an exact count, and no server page is scanned.
+    expect(container.read(paginatedSearchProvider).skylab.local, isTrue);
+    expect(container.read(paginatedSearchProvider).skylab.total, 5);
+    expect(container.read(paginatedSearchProvider).skylab.scanned, 0);
     await checkpoint(tester, '08-search-partner-a-paged');
 
     // --- Smart search within partner A ----------------------------------------------------------
@@ -146,7 +162,7 @@ void main() async {
     await checkpoint(tester, '09-smart-search-partner-a');
 
     // --- All partners, never my own -------------------------------------------------------------
-    await container.read(skylabLibraryScopeProvider.notifier).select(const LibraryScope.allPartners());
+    await container.read(skylabLibraryPrefsProvider.notifier).setSearchOverride(const LibraryScope.allPartners());
     await waitFor(tester, () => owners().contains(e2eBlakeId), 'all-partner results');
     await searchSettled('the all-partners search');
     expect(owners().toSet(), {e2eAlexId, e2eBlakeId});
@@ -155,11 +171,14 @@ void main() async {
     // --- Reset from the banner returns to everything --------------------------------------------
     await tester.tap(find.byKey(const Key('skylab_scope_banner_reset')));
     await waitFor(tester, () => owners().contains(e2eOwnerId), 'unrestricted results after reset');
-    expect(container.read(skylabLibraryScopeProvider).scope, const LibraryScope.all());
+    expect(container.read(skylabLibraryPrefsProvider).prefs.searchOverride, isNull);
+    expect(container.read(skylabLibraryPrefsProvider).prefs.search, const LibraryScope.all());
     expect(find.byKey(const Key('skylab_scope_banner')), findsNothing);
 
     // Leave a restricted scope behind for the restart test below.
-    await container.read(skylabLibraryScopeProvider.notifier).select(LibraryScope.custom({e2eAlexId, e2eBlakeId}));
+    await container
+        .read(skylabLibraryPrefsProvider.notifier)
+        .setSearchOverride(LibraryScope.custom({e2eAlexId, e2eBlakeId}));
     await tester.pump(const Duration(seconds: 1));
   });
 
@@ -171,6 +190,7 @@ void main() async {
     final accountKey = libraryScopeAccountKey(serverUrl: dbStore.Store.tryGet(StoreKey.serverUrl), userId: e2eOwnerId);
     final stored = await store.read(accountKey);
 
-    expect(stored, LibraryScope.custom({e2eAlexId, e2eBlakeId}));
+    expect(stored?.searchOverride, LibraryScope.custom({e2eAlexId, e2eBlakeId}));
+    expect(stored?.global, const LibraryScope.all(), reason: 'the search choice must not leak into the app-wide one');
   });
 }
