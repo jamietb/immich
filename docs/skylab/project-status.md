@@ -4,31 +4,56 @@ Last updated: 4 December 2026.
 
 ## Summary
 
-The fork exists, builds, has its own identity and has its first feature (SL-001), tested against a
-real Immich v3.4.2 server. **It is on TestFlight**: version 3.4.2, build 30402001, tag
-`skylab-v3.4.2-001`, available to the internal testers since 4 December 2026. Releases from GitHub
-still need one credential from the account owner (see "Waiting for the account owner").
+SkyLab Photos is on TestFlight for the internal testers. **Feature Release 002** adds three
+features on top of SL-001, all tested against a real Immich v3.4.2 server: the choice of libraries
+for the whole app (SL-002), smart collections (SL-003) and advanced search filters (SL-004).
+Releases from GitHub still need one credential from the account owner (see "Waiting for the
+account owner").
 
 | Item | State |
 |---|---|
 | Fork | https://github.com/jamietb/immich (public, fork of immich-app/immich), default branch `skylab/main` |
-| Upstream base | tag `v3.4.2`, commit `b6b4b80df113656bfa4872cab31c7319e89438a9` |
-| App identity | Done: `uk.co.skylabcards.immich`, "SkyLab Photos", own icon, App Group, URL scheme |
-| SL-001 partner library search | Done and tested |
-| Baseline of the unmodified app | Analysis clean, format clean, 1,636 tests passed (1 skipped by upstream), simulator build succeeded |
-| With the fork's changes | Analysis clean, format clean, 1,720 tests passed (84 new), simulator build succeeded, unsigned Release build succeeded (`uk.co.skylabcards.immich`, both extensions) |
+| Upstream base | tag `v3.4.2`, commit `b6b4b80df113656bfa4872cab31c7319e89438a9`. Unchanged by release 002. |
+| App identity | `uk.co.skylabcards.immich`, "SkyLab Photos", own icon, App Group, URL scheme. Unchanged. |
+| SL-001 partner library search | Released in 001. Kept; its stored choice is carried over. |
+| SL-002 global library filtering | Done and tested. [library-scope.md](library-scope.md) |
+| SL-003 smart collections | Done and tested. [smart-collections.md](smart-collections.md) |
+| SL-004 advanced search filters | Done and tested. [advanced-search.md](advanced-search.md) |
+| Analysis and format | Clean (`dart analyze --fatal-infos`, `dart format`) |
+| Unit and widget tests | 3,058 passed (1,422 of them the fork's own; release 001 had 1,720 and 84) |
 | Real-server tests (v3.4.2 test server) | 30 passed |
-| Simulator tests of the real app | 3 passed: search by scope (2) and a regression pass over timeline, viewer, albums, sharing, backup screens and sign-out (1) |
-| CI (`SkyLab CI`) | Both jobs pass on GitHub: Linux (analysis, format, tests) and macOS (unsigned Release build, 31 minutes) |
-| Apple identifiers, profiles | Registered on 4 December 2026 by Xcode: three App IDs, the App Group, Xcode-managed profiles |
-| Signed release build | Built on 4 December 2026: `SkyLabPhotos.ipa`, 3.4.2 build 30402001, signature and entitlements checked |
-| App Store Connect app | "SkyLab Photos", `uk.co.skylabcards.immich`, created by the account owner on 4 December 2026 |
-| TestFlight | 3.4.2 (30402001): validated, uploaded, processed (VALID), in internal testing. Marked internal-only (external state "not applicable"). Internal group "Internal Testies" with automatic distribution |
-| Release tag | `skylab-v3.4.2-001` on commit `2b9022a83`, with a GitHub release |
-| Release from the Mac | Every step has run for real once (see "What the first release exercised"); one uninterrupted `release.sh` run is still to come |
+| Simulator tests of the real app | 5 passed in 3 files: the new features (330 filter results compared with the server by asset ID, then the UI), SL-001, and the regression pass over the screens the fork did not change |
+| Performance against release 001 | No measurable regression; searches within chosen libraries need no server request any more. [performance.md](performance.md) |
+| CI (`SkyLab CI`) | Passes on GitHub: Linux (analysis, format, tests) and macOS (unsigned Release build) |
+| TestFlight, release 001 | 3.4.2 (30402001), tag `skylab-v3.4.2-001`, in internal testing since 4 December 2026 |
+| TestFlight, release 002 | 3.4.2 (30402002), tag `skylab-v3.4.2-002`: all checks passed, being released |
 | Release on GitHub | Workflow written; **cannot run yet**: it needs an App Manager API key and the signing identity as secrets |
 | Upstream watch | Workflow written; **not yet exercised** by a real new upstream release |
 | Production server | Never contacted. No change of any kind. |
+
+## Feature Release 002 in short
+
+What a tester sees is in `skylab/release/notes/skylab-v3.4.2-002.txt`. What was built:
+
+| Feature | What it does | Where it stops |
+|---|---|---|
+| SL-002 | One choice of libraries for the timeline, map, places, people, videos, recently taken/added and search; search can keep its own; owner badge on other people's thumbnails | Memories and favourites are all-or-nothing for the own library; albums, trash, backup and the like are not filtered, on purpose |
+| SL-004 | Advanced filters sheet: words, people, dates (also relative), place and radius, media, picture, video and file properties, camera, albums, rating, order | Not possible with v3.4.2 and shown as unavailable: excluding by meaning, frame rate, codec, HDR, flash, exposure compensation, "has tags", a relevance threshold. Screenshot and "edited" are disclosed estimates |
+| SL-003 | A search saved as a smart collection that runs again when opened; follows the app's libraries or keeps its own; export and import as a file | On this device only, by design. Not visible in the official Immich app |
+
+How they fit together: one choice of libraries → one search definition → one executor that asks
+the app's own database whenever that gives an exact answer and the server only for what only the
+server can do (smart ranking, text in pictures, tags). See [architecture.md](architecture.md).
+
+Decisions made on the way are in the table under "Decisions"; found and fixed during testing:
+
+- A timeline whose library changed kept rows of the old list (a `RangeError`). Found by the
+  simulator test, not by unit tests. Scoped timelines are now replaced as a whole.
+- Eleven defects found by the test workstream before any simulator run, among them: closing the
+  library sheet without a choice threw; a setting changed before the stored choices were read
+  could discard the others; a failed device search counted as complete. All fixed, each with a test.
+- The regression test assumed the three photos of a new album share a row. With the new test
+  data they do not. The test now checks the album's contents, not the layout.
 
 ## Waiting for the account owner
 
@@ -78,6 +103,14 @@ workflow beyond its credential check.
 | Default branch changed to `skylab/main` | Scheduled and manually started workflows only run from the default branch. |
 | Upstream workflows removed on `skylab/*` | They need upstream's secrets and runners and build parts the fork does not ship. |
 | Client-side owner filtering for SL-001 | v3.4.2 has no owner filter and no partner-specific search endpoint. See [partner-search.md](partner-search.md). |
+| Searches answered by the app's own database whenever possible (release 002) | The database holds every asset the app may show, with owner and EXIF. That gives exact, complete, countable, offline results and is the only way to filter by owner without scanning the server's pages. The server is asked for what only it can do. |
+| "All libraries" keeps upstream's exact request | A search with no fork feature in use must behave, and cost, exactly as upstream's. |
+| A partner hidden from the timeline can be chosen by name | Their library is on the device. "All libraries" and "All partner libraries" still respect the timeline setting, and the app never changes that setting. |
+| Release 001's stored choice becomes the search screen's own choice | It was a choice for search. Making it app-wide would have limited the timeline without the user asking. |
+| No new table, column or index in upstream's database | A schema change means a migration to carry through every upstream release. Two versioned JSON files hold the fork's data; the existing indexes are enough (measured). |
+| Smart collections are not synchronised | No new service, no recurring cost, nothing leaves the device. Export and import cover backup and moving. |
+| Saved searches are read strictly | A condition this build does not know makes the collection unreadable instead of silently wider. |
+| Unsupported filters are shown as unavailable | Faking them (file-name guesses for HDR, a made-up relevance score) would show results that are not what the filter says. |
 | Scope stored in its own JSON file | No migration of upstream's database or key-value store; nothing for upstream merges to disturb. |
 | Search errors shown as errors for every scope | Needed to tell "no results" from "request failed". The only behaviour change with the default scope. |
 | `my.immich.app` associated domains removed | They authorise the official bundle ID only. |
@@ -126,15 +159,38 @@ by other projects is left alone.
 
   The test deletes the album and links it created; the 30 server tests pass again afterwards.
 
+- `integration_test/skylab/features_ui_test.dart` (release 002) passes there. First it asks the
+  app's database, through the same search code the screens use, for every one of 67 filter cases
+  in five sets of libraries and compares the 330 answers with `expectations.json` by asset ID
+  (no mismatch; one case, trashed assets, is not something the app searches). Then it drives the
+  UI: the app is limited to one partner; the timeline holds exactly that partner's assets and
+  shows the owner badge; the viewer stays inside them; search follows the app, then gets its own
+  choice without moving the timeline; the Advanced sheet is filled in (videos of five seconds or
+  more) and the results match; the search is saved, appears on the Albums tab, opens with the
+  same assets, follows or keeps its libraries, exports a file with the definition and nothing
+  else, and is deleted without the server losing an asset. A second test restarts the app and
+  finds the choices and the collection still there.
+- The numbers in the regression table above are from release 001's data. With the assets added
+  for release 002 the timeline holds 1,311 (1,247 own, 34 and 30 from the two partners).
+
 Not covered by automated simulator tests: choosing device albums and switching backup on (the
 photo-library permission is stubbed, see above), uploads, the share extension, the widget,
 background tasks and notifications. Those need a real iPhone.
 
 ## Open items
 
-- Install build 30402001 on a real iPhone and check camera-roll backup, the share extension, the
-  widget, background tasks and notifications.
-- Run `skylab/release/release.sh` once from start to finish (Mac unlocked) for the next release.
+- **Acceptance on a real iPhone, release 002** (the list is in the TestFlight notes): the library
+  choice surviving a restart; the Files picker and share sheet for importing and exporting smart
+  collections, which no simulator test can drive; scrolling a real library with the owner badge
+  on; and, still open from release 001, camera-roll backup, the share extension, the widget,
+  background tasks and notifications.
+- Not built in release 002, by decision or by limit; each is in the capability matrix: picking a
+  radius on a map (a place is looked up by name or typed as coordinates instead); frame rate,
+  codec, HDR, flash, exposure compensation, "has tags" and a relevance threshold (Immich v3.4.2
+  does not give the app the data); narrowing memories or favourites to partners (the server
+  builds both from the own library only).
+- A stored choice of libraries written by release 001 is rewritten in the new shape when the
+  account next saves a choice; until then it is read in the old shape. Nothing to do.
 - GitHub releases: the secrets above, then start "SkyLab Release" by hand with *Upload* unticked
   for a first signed trial build. Expect to fix small things on that first run.
 - The Xcode-managed store profiles expire on 21 November 2027 together with the distribution
@@ -147,7 +203,9 @@ background tasks and notifications. Those need a real iPhone.
   fourth ran and passed. Re-run a job that was not picked up. The runner label can be changed with
   the repository variable `SKYLAB_MACOS_RUNNER` (unset means `xcode-27`, the image upstream uses).
 - Local Xcode is 27.2; upstream and CI use 27.1. No difference seen so far.
-- The location, camera and people pickers are not scope-aware ([partner-search.md](partner-search.md)).
+- Upstream's own location, camera and people chips still list values from all libraries
+  ([partner-search.md](partner-search.md)). The pickers in the Advanced sheet list what is in the
+  libraries being searched.
 
 ## Incident log
 
@@ -166,5 +224,7 @@ background tasks and notifications. Those need a real iPhone.
 ## Test environment
 
 `skylab/test-env`: Colima profile `immich-test`, Immich v3.4.2 on `http://127.0.0.1:2283`, seven
-synthetic users, 1,307 synthetic assets. It uses about 5 GB of RAM while running; stop it with
+synthetic users, about 1,370 synthetic assets (1,311 of them in the test account's timeline),
+with `expectations.py` computing from the server's own data what each of 67 filters must find for
+five sets of libraries. It uses about 5 GB of RAM while running; stop it with
 `skylab/test-env/down.sh --vm`.

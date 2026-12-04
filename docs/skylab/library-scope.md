@@ -71,8 +71,10 @@ then leaves them out of the timeline and the server leaves them out of search.
 
 - **Never widened.** A partner who stops sharing is removed from every stored choice. If nothing
   is left, the screen is empty and says why; it does not fall back to "my library" or "all".
-- **Nothing before the choice is known.** Until the stored choice has been read at launch, scoped
-  screens show nothing rather than everything.
+- **Nothing before the choice is known.** Until the stored choice has been read at launch (a few
+  milliseconds), scoped screens show nothing rather than everything. The one exception is what
+  only ever belongs to the user's own library (the memories row): it is shown until the stored
+  choice is known to leave the own library out, so that an unrestricted app never flickers.
 - **Owners are always explicit.** The database also still holds the assets of people who used to
   share (Immich removes the partner, not their assets, from the device) and of other members of
   shared albums. Every query the fork adds therefore names the allowed owners; none relies on
@@ -120,6 +122,21 @@ only the check with the server for ended shares waits for the next connection.
 
 The hooks in upstream screens are one to five lines each, marked `SKYLAB(SL-002)` and listed in
 `skylab/upstream/hooks.txt`.
+
+## How it was tested
+
+- `mobile/test/skylab/partner_search/` (rules, storage and its migration from release 001, state,
+  sheet) and `mobile/test/skylab/library/` (what each scoped screen asks the database for, the
+  "Showing" line, the owner badge). The database tests in `mobile/test/skylab/search/` keep a
+  former partner and a stranger from a shared album in the data and check that neither ever
+  appears.
+- `mobile/integration_test/skylab/features_ui_test.dart`, on a simulator against the test server:
+  the app is limited to one partner through the sheet; the timeline then holds exactly that
+  partner's assets, compared by ID with what the server says, the viewer pages through them only,
+  search follows the choice, search with its own choice leaves the timeline alone, and the stored
+  choices survive a restart.
+- `regression_ui_test.dart` checks that an unrestricted app behaves as before on the screens the
+  fork did not change, and `partner_search_ui_test.dart` that SL-001 still works.
 
 ## Limits (stated plainly)
 

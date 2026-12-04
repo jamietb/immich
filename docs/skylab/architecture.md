@@ -33,8 +33,8 @@ Keep the fork's changes small, separate and easy to find, so that upstream relea
 | `mobile/lib/skylab/search/` | SL-004: conditions, database search, planner and executor, advanced filter sheet, search-screen glue |
 | `mobile/lib/skylab/collections/` | SL-003: smart collections (definition, storage, export/import, screens) |
 | `mobile/ios/Runner/Core/SkylabFilesApi.swift` | SL-003: native file picker for importing (channel `skylab/files`) |
-| `mobile/test/skylab/` | Unit and widget tests, plus `e2e/` tests against a real test server |
-| `mobile/integration_test/skylab/` | Simulator/device tests of the real app against the test server |
+| `mobile/test/skylab/` | Unit and widget tests, plus `e2e/` tests against a real test server and `perf/` (a database benchmark, off by default) |
+| `mobile/integration_test/skylab/` | Simulator/device tests of the real app against the test server, and the performance probe |
 | `mobile/ios/fastlane/SkylabFastfile` | Release lanes (`skylab_build`, `skylab_beta`, …) |
 | `skylab/release/` | Release scripts, pinned `Gemfile`, version and release-note rules |
 | `skylab/upstream/` | Compatibility baseline, hook list, upstream report and integration scripts |

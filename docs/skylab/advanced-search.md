@@ -205,14 +205,19 @@ upstream's filters. A saved search is stored by SL-003.
 
 ## Performance
 
-- A device search is one indexed SQL statement. Measured on the Mac with an in-memory database
-  of 150,000 matching assets: a page, a count or the timeline buckets take 0.1–0.2 s, the shutter
-  speed filter 0.45 s, checking 2,000 server candidates 7 ms.
-- Lists for the pickers (cameras, places, extensions) are one grouped query when the sheet opens.
+Measured for release 002; the full tables and how to repeat them are in
+[performance.md](performance.md).
+
+- A device search is one SQL statement that starts from the allowed owners, on an index upstream
+  already has. On 150,000 assets a page of 500 takes 6–180 ms and an exact count 0.2–180 ms on the
+  Mac, depending on the filter; checking 1,000 server candidates takes 74 ms.
+- On the simulator a search within one partner's library went from 183 ms and two server requests
+  (release 001, scanning the server's pages) to 78 ms and none.
+- Lists for the pickers (cameras, places, file types) are one grouped query when the sheet opens
+  (about 0.45 s on 150,000 assets), not while typing.
 - Nothing polls. A search runs when the user changes it, scrolls to the end, or opens a smart
   collection.
-- No new index was added: the owner/visibility/date index upstream already has covers the
-  mandatory part of every query. See project-status.md for the comparison with release 001.
+- No index was added and upstream's database schema is unchanged.
 
 ## How it was tested
 

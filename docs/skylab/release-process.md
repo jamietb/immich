@@ -16,7 +16,23 @@ The build number always grows: a newer upstream version sorts above every releas
 `skylab/release/version.sh` prints all of these for the next release.
 
 Release notes ("What to Test") are the fork's own commit subjects since the previous release
-(`skylab/release/notes.sh`; first-parent history, so an upstream merge is one line).
+(`skylab/release/notes.sh`; first-parent history, so an upstream merge is one line). A release with
+new features gets hand-written notes instead: plain text in `skylab/release/notes/<tag>.txt`
+(at most 3,500 characters, written for the person testing on the iPhone), passed with
+`release.sh --notes skylab/release/notes/<tag>.txt`.
+
+## Before a release
+
+Everything `release.sh` runs itself (analysis, format, unit tests) plus, against the test server
+in `skylab/test-env`, the things it cannot run on its own:
+
+1. `flutter test test/skylab/e2e` with `SKYLAB_E2E_MANIFEST` set (the server's rules).
+2. The three simulator tests: `features_ui_test.dart`, `partner_search_ui_test.dart` and
+   `regression_ui_test.dart` (run `expectations.py` again after the last one).
+3. When the release changes what a screen loads or how a search runs: the performance probe on
+   the new build and on the released tag ([performance.md](performance.md)).
+
+Commands are in `CLAUDE.md`. A release is not made on a failing check.
 
 ## Release from the Mac
 

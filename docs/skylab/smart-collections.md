@@ -161,6 +161,20 @@ opens the share sheet (save to Files, AirDrop, …). *Import* opens the Files pi
 Hooks in upstream files: one sliver in `album.page.dart`, one registration line in
 `AppDelegate.swift`, and the search page hooks listed in advanced-search.md.
 
+## How it was tested
+
+- `mobile/test/skylab/collections/`: the definition and its strict JSON, the store (versions,
+  a damaged file, other accounts' entries, an unreadable entry), export and import (limits,
+  invalid files, name clashes, nothing private in a file), the refresh rules (no search from the
+  list, a replaced search is dropped, a failed refresh keeps the old results), and every screen
+  and dialog.
+- `mobile/integration_test/skylab/features_ui_test.dart`, on a simulator against the test server:
+  a search with advanced filters is saved through the dialog, appears on the Albums tab, opens
+  with exactly the expected assets (by ID), follows the app's libraries or keeps its own, exports
+  a file that holds the definition and nothing else, is deleted without touching any asset on the
+  server, and is still there after a restart.
+- Not covered by automated tests: the iOS Files picker and share sheet themselves (see limit 4).
+
 ## Limits (stated plainly)
 
 1. **This device only.** No sync, by design. Use export and import.

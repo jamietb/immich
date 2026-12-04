@@ -2,8 +2,9 @@
 
 This repository is a fork of [immich-app/immich](https://github.com/immich-app/immich). The fork's
 only product is **SkyLab Photos**: the Immich iOS app (Flutter) with its own identity and a few
-custom features, distributed through internal TestFlight and used against an **unmodified** Immich
-server. Read `docs/skylab/project-status.md` first: it says what is done and what is waiting.
+custom features (SL-001 to SL-004: choice of libraries for the whole app, advanced search filters,
+smart collections), distributed through internal TestFlight and used against an **unmodified**
+Immich server. Read `docs/skylab/project-status.md` first: it says what is done and what is waiting.
 
 ## Hard rules
 
@@ -44,8 +45,8 @@ Checks before every commit (all run from `mobile/` with `mise exec --`):
 ```sh
 dart analyze --fatal-infos
 mise run format                         # dart format check
-flutter test                            # ~1,720 tests, 1 minute
-flutter test test/skylab                # the fork's own tests only
+flutter test                            # ~3,060 tests, 2 minutes
+flutter test test/skylab                # the fork's own tests only (~1,420)
 ```
 
 After adding a translation key to `i18n/en.json` (prefix `skylab_`): `mise run //mobile:codegen:translation`.
@@ -53,19 +54,41 @@ After adding a translation key to `i18n/en.json` (prefix `skylab_`): `mise run /
 Against the real test server (see `docs/skylab/partner-search.md`):
 
 ```sh
-cd skylab/test-env && ./up.sh           # Colima profile immich-test; python3 seed.py on a fresh server
+cd skylab/test-env && ./up.sh           # Colima profile immich-test
+python3 seed.py && python3 seed_extras.py    # on a fresh server only
+python3 expectations.py                 # what each filter must find; again on a new day and after regression_ui_test
 SKYLAB_E2E_MANIFEST=$PWD/.state/manifest.json flutter test test/skylab/e2e   # from mobile/
 python3 e2e-defines.py > .state/e2e-defines.json                             # for the simulator tests
-flutter test integration_test/skylab/regression_ui_test.dart -d <simulator> \
-  --dart-define-from-file=../skylab/test-env/.state/e2e-defines.json         # from mobile/; also partner_search_ui_test.dart
+flutter test integration_test/skylab/features_ui_test.dart -d <simulator> \
+  --dart-define-from-file=../skylab/test-env/.state/e2e-defines.json         # from mobile/
 ./down.sh --vm                          # frees 5 GB RAM when done
 ```
 
-Run both simulator tests before a release: `regression_ui_test.dart` covers the screens the fork
-did not change (timeline, viewer, albums, sharing, backup screens, sign-out).
+Run all three simulator tests before a release, one at a time: `features_ui_test.dart` (SL-002 to
+SL-004, 330 filter results compared with the server by asset ID), `partner_search_ui_test.dart`
+(SL-001) and `regression_ui_test.dart` (the screens the fork did not change: timeline, viewer,
+albums, sharing, backup screens, sign-out). Speed against the released version:
+`docs/skylab/performance.md`.
 
 Builds: `flutter build ios --simulator --debug`, `flutter build ios --release --no-codesign`.
-Release: `skylab/release/release.sh` (`--check` first). See `docs/skylab/release-process.md`.
+Release: `skylab/release/release.sh` (`--check` first; `--notes skylab/release/notes/<tag>.txt` for
+hand-written TestFlight notes). See `docs/skylab/release-process.md`.
+
+## Rules of the fork's own code
+
+- **Every database query names the allowed owners.** The app's database also holds assets of
+  former partners and of strangers from shared albums. Queries go through
+  `mobile/lib/skylab/search/local_search.*` with the owners that
+  `resolveLibraryScope` returned; an empty owner list returns nothing. Never widen a choice of
+  libraries when a partner is gone, and never show a filter as applied when it was not.
+- **One search path.** The search screen and smart collections both run through
+  `SkylabSearchExecutor`. A new filter goes into `AdvancedCriteria` (strict JSON: unknown keys are
+  refused, so old builds never run a saved search with a condition missing), the SQL builder, the
+  sheet, the labels, the capability matrix in `docs/skylab/advanced-search.md` and
+  `skylab/test-env/expectations.py`.
+- **No change to upstream's database schema.** The fork stores its own data in two versioned JSON
+  files (`library_scope.json`, `smart_collections.json`) per server and account.
+- **Do not claim what Immich cannot do.** Unsupported filters are disabled rows with the reason.
 
 ## Things that will bite
 
@@ -90,6 +113,13 @@ Release: `skylab/release/release.sh` (`--check` first). See `docs/skylab/release
   The simulated keyboard's "search" key reaches a text field only once per run: call the field's
   `onSubmitted` directly. Tap with `tapWhenReady` (`integration_test/skylab/skylab_app.dart`): a
   plain `tester.tap` right after a scroll or a route change lands on the wrong widget.
+- A timeline whose list is replaced (another choice of libraries) must be wrapped in `AppScoped`
+  (`mobile/lib/skylab/library/widgets/app_scoped.dart`), or rows of the old list ask the new one
+  for positions it does not have (`RangeError` in `TimelineService`).
+- A provider used by an upstream widget must not need a signed-in session to be read: upstream's
+  widget tests build those widgets without one (see `OwnerBadge`, `skylabOwnLibraryShownProvider`).
+- The simulator's debug build is `app.futo.immich.debug`. `flutter test integration_test/…` waits
+  for the flutter tool's lock: never run two at once, or one next to `flutter test`.
 - Docker: the active context on the build Mac belongs to another project. The test-env scripts
   always pass `--context colima-immich-test`; never export `DOCKER_CONTEXT`.
 - The Immich version here is newer than most reference material. Read the source and
@@ -112,6 +142,10 @@ Release: `skylab/release/release.sh` (`--check` first). See `docs/skylab/release
 | `docs/skylab/architecture.md` | Layout, hooks into upstream, branches |
 | `docs/skylab/features.md` | Feature register and how to add one |
 | `docs/skylab/partner-search.md` | SL-001: behaviour, API findings, limitations, tests |
+| `docs/skylab/library-scope.md` | SL-002: choice of libraries for the whole app, the three levels, screens, storage |
+| `docs/skylab/smart-collections.md` | SL-003: saved searches, storage, export format |
+| `docs/skylab/advanced-search.md` | SL-004: filters, how a search is carried out, capability matrix |
+| `docs/skylab/performance.md` | How speed is checked, results per release |
 | `docs/skylab/signing.md` | Identifiers, capabilities, signing, one-time Apple setup |
 | `docs/skylab/release-process.md` | Versioning, release from the Mac and on GitHub, CI |
 | `docs/skylab/upstream-maintenance.md` | Baseline rule, upstream watch, merging upstream |

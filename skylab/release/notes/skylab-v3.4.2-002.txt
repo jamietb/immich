@@ -1,0 +1,26 @@
+SkyLab Photos 3.4.2 (30402002) - Feature Release 002
+
+NEW: Choose which libraries the whole app shows
+- Photos tab: tap the library icon in the top bar. Pick All libraries, My library, All partner libraries, or tick individual people.
+- The timeline, map, places, people, videos, recently taken/added and search all follow it. A "Showing: ..." line appears while the app is limited.
+- Search can keep its own choice: Search > Libraries chip > switch off "Same as the rest of the app".
+- Other people's photos carry a small initial badge. Switch it off under Settings > Timeline.
+- Your search choice from the previous build is kept.
+
+NEW: Advanced filters
+- Search > Advanced. Filter by words to include or exclude, people (any/none), dates (last 30 days, this month, on this day, ...), place and GPS, photo/video/Live Photo, size, resolution, orientation, duration, file type, camera, lens, ISO, aperture, albums, rating and more. Choose the sort order.
+- Active filters show as chips you can remove one by one.
+- Filters that Immich 3.4.2 cannot support are listed as unavailable, not faked.
+
+NEW: Smart collections (saved searches)
+- Search for something, then tap "Save search". Find it under Albums > Smart collections.
+- A smart collection runs its search again each time you open it. It can follow the app's libraries or keep its own.
+- Rename, duplicate, pin, reorder, choose a cover, edit the search, export to a file and import again.
+- They live on this iPhone only and do not appear in the official Immich app. Deleting one never deletes photos.
+
+PLEASE TEST ON THE IPHONE
+- Limit the app to one partner, restart the app, check it is still limited and nothing else shows.
+- Albums > Smart collections > menu > Export, save to Files, then Import the same file.
+- Everything from the previous build still works: timeline, viewer, albums, sharing, backup.
+
+Nothing was changed on the Immich server.
