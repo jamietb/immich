@@ -122,7 +122,8 @@ platform :ios do
   end
 
   # The App Store Connect app, or a clear instruction when it has not been created yet.
-  # Apple offers no API for creating an app record, so that step is done once on the website.
+  # Apple offers no API for creating an app record, and `xcodebuild -exportArchive` with
+  # destination upload refuses too ("App record ... not found"), so it is created once on the website.
   def skylab_require_app
     identity = skylab_identity
     app = Spaceship::ConnectAPI::App.find(identity[:bundle])
@@ -232,7 +233,7 @@ platform :ios do
           **common,
           xcargs: "#{SKYLAB_COMMON_XCARGS} CODE_SIGN_STYLE=Manual",
           export_options: {
-            method: "app-store-connect",
+            method: "app-store", # fastlane 2.242 rejects "app-store-connect"; Xcode accepts both
             teamID: identity[:team],
             signingStyle: "manual",
             provisioningProfiles: profiles,
@@ -244,19 +245,24 @@ platform :ios do
         # App IDs, the App Group and the profiles. Archive and export are separate steps so
         # that each can wait for an unlocked screen; compiling in between does not need one.
         with_account = ENV["SKYLAB_PROVISION_WITH_KEY"] != "1"
-        skylab_wait_for_unlocked_screen("Signing") if with_account
-        build_app(
-          **common,
-          skip_package_ipa: true,
-          xcargs: "#{SKYLAB_COMMON_XCARGS} #{skylab_provisioning_xcargs}"
-        )
+        # export_only:true exports the archive of an earlier run again (after a failed export).
+        if options[:export_only] && File.directory?(common[:archive_path])
+          UI.important("Reusing #{common[:archive_path]}")
+        else
+          skylab_wait_for_unlocked_screen("Signing") if with_account
+          build_app(
+            **common,
+            skip_package_ipa: true,
+            xcargs: "#{SKYLAB_COMMON_XCARGS} #{skylab_provisioning_xcargs}"
+          )
+        end
         skylab_wait_for_unlocked_screen("Exporting the App Store build") if with_account
         build_app(
           **common,
           skip_build_archive: true,
           export_xcargs: skylab_provisioning_xcargs,
           export_options: {
-            method: "app-store-connect",
+            method: "app-store", # fastlane 2.242 rejects "app-store-connect"; Xcode accepts both
             teamID: identity[:team],
             signingStyle: "automatic",
             uploadSymbols: true,
@@ -298,25 +304,50 @@ platform :ios do
       next
     end
 
-    skylab_build(options)
+    if options[:skip_build]
+      # Upload the IPA of an earlier skylab_build run (same build number) instead of building again.
+      ipa = File.expand_path("../../build/skylab/SkyLabPhotos.ipa", __dir__)
+      UI.user_error!("#{ipa} does not exist. Run skylab_build first.") unless File.exist?(ipa)
+      built = FastlaneCore::IpaFileAnalyser.fetch_app_build(ipa).to_s
+      UI.user_error!("#{ipa} holds build #{built}, not #{build_number}") unless built == build_number
+      lane_context[SharedValues::IPA_OUTPUT_PATH] = ipa
+    else
+      skylab_build(options)
+    end
     skylab_validate
-
-    changelog_path = options[:changelog_path] || ENV["SKYLAB_CHANGELOG_PATH"]
-    changelog = File.read(changelog_path)[0, 3900] if changelog_path && File.exist?(changelog_path)
 
     upload_to_testflight(
       api_key: skylab_api_key,
       app_identifier: identity[:bundle],
       ipa: lane_context[SharedValues::IPA_OUTPUT_PATH],
-      changelog: changelog,
       # Wait until Apple has processed the build, so a build Apple rejects fails the release.
       skip_waiting_for_build_processing: false,
       wait_processing_timeout_duration: 2400,
-      # Internal testing only: nothing is submitted for Beta App Review or sent to external testers.
-      distribute_external: false,
-      notify_external_testers: false,
-      uses_non_exempt_encryption: false
+      # Upload only. Nothing is submitted for Beta App Review or offered to external testers
+      # (the build is also exported as internal-only), and no setting of the app is changed.
+      skip_submission: true,
+      distribute_external: false
     )
+
+    # "What to Test". A key without the right to edit it must not fail a finished upload.
+    changelog_path = options[:changelog_path] || ENV["SKYLAB_CHANGELOG_PATH"]
+    changelog = File.read(changelog_path)[0, 3900] if changelog_path && File.exist?(changelog_path)
+    unless changelog.to_s.strip.empty?
+      begin
+        upload_to_testflight(
+          api_key: skylab_api_key,
+          app_identifier: identity[:bundle],
+          distribute_only: true,
+          app_version: skylab_marketing_version,
+          build_number: build_number,
+          changelog: changelog,
+          skip_submission: true,
+          distribute_external: false
+        )
+      rescue => error
+        UI.important("The build is uploaded, but its \"What to Test\" text could not be set (#{error.message.lines.first.to_s.strip}).")
+      end
+    end
 
     skylab_connect
     build = Spaceship::ConnectAPI::Build.all(app_id: app.id, version: skylab_marketing_version, build_number: build_number).first
