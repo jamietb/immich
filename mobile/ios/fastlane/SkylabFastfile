@@ -13,7 +13,8 @@
 #   SKYLAB_SIGNING                            "automatic" (default) or "manual"
 #   SKYLAB_PROVISION_WITH_KEY                 "1" lets Xcode provision with the API key (needs an Admin key);
 #                                             otherwise Xcode uses the account signed in under Settings > Accounts
-#   SKYLAB_TESTFLIGHT_GROUP                   internal tester group, default "SkyLab Internal"
+#   SKYLAB_TESTFLIGHT_GROUP                   use this internal tester group only (default: any internal
+#                                             group with automatic distribution; "SkyLab Internal" is created if none)
 
 platform :ios do
   SKYLAB_DEFAULT_GROUP = "SkyLab Internal".freeze
@@ -69,10 +70,6 @@ platform :ios do
   def skylab_connect
     require "spaceship"
     Spaceship::ConnectAPI.token = Spaceship::ConnectAPI::Token.create(**skylab_api_key)
-  end
-
-  def skylab_group_name
-    ENV["SKYLAB_TESTFLIGHT_GROUP"].to_s.empty? ? SKYLAB_DEFAULT_GROUP : ENV["SKYLAB_TESTFLIGHT_GROUP"]
   end
 
   def skylab_marketing_version
@@ -135,29 +132,61 @@ platform :ios do
     )
   end
 
+  # Sets the build's "What to Test" text from the release notes. A key without the right to
+  # edit it must not fail a finished upload, so problems are reported and not raised.
+  def skylab_set_what_to_test(build_number, options)
+    path = options[:changelog_path] || ENV["SKYLAB_CHANGELOG_PATH"]
+    changelog = File.read(path)[0, 3900] if path && File.exist?(path)
+    return if changelog.to_s.strip.empty?
+    upload_to_testflight(
+      api_key: skylab_api_key,
+      app_identifier: skylab_identity[:bundle],
+      app_platform: "ios",
+      distribute_only: true,
+      app_version: skylab_marketing_version,
+      build_number: build_number,
+      changelog: changelog,
+      skip_submission: true,
+      distribute_external: false
+    )
+  rescue => error
+    UI.important("The build is on App Store Connect, but its \"What to Test\" text could not be set (#{error.message.lines.first.to_s.strip}).")
+  end
+
   # Makes sure the processed build reaches the internal testers.
   #
-  # An internal group with automatic distribution receives every build by itself, so
-  # nothing has to be done for it. Otherwise the build is added to the group. A key
-  # without the right to manage groups gets instructions instead of a failed release.
-  def skylab_distribute_internally(app, build)
-    name = skylab_group_name
-    group = app.get_beta_groups(filter: { name: name }).find { |candidate| candidate.name == name }
+  # An internal group with automatic distribution receives every build by itself, so any
+  # such group settles it, whatever it is called. SKYLAB_TESTFLIGHT_GROUP names one group to
+  # use instead. With no usable group, one is created; a key without the right to do that
+  # gets instructions instead of a failed release.
+  def skylab_internal_groups(app)
+    app.get_beta_groups.select(&:is_internal_group)
+  end
 
-    if group.nil?
-      begin
-        group = app.create_beta_group(group_name: name, is_internal_group: true, has_access_to_all_builds: true)
-        UI.success("Created internal TestFlight group \"#{name}\" with automatic distribution. Add testers to it in App Store Connect.")
-        return
-      rescue => error
-        UI.important("The build is uploaded, but there is no TestFlight group \"#{name}\" and this API key may not create one (#{error.message.lines.first.to_s.strip}).")
-        UI.important("Create an internal group \"#{name}\" with automatic distribution in App Store Connect > TestFlight. Future builds then reach it by themselves.")
+  def skylab_distribute_internally(app, build)
+    wanted = ENV["SKYLAB_TESTFLIGHT_GROUP"].to_s
+    groups = skylab_internal_groups(app)
+
+    if wanted.empty?
+      automatic = groups.select(&:has_access_to_all_builds)
+      unless automatic.empty?
+        UI.success("Build #{build.version} is available to the internal group(s) with automatic distribution: #{automatic.map(&:name).join(', ')}.")
         return
       end
     end
 
-    unless group.is_internal_group
-      UI.user_error!("TestFlight group \"#{name}\" is an external group. SkyLab Photos is distributed to internal testers only.")
+    name = wanted.empty? ? SKYLAB_DEFAULT_GROUP : wanted
+    group = groups.find { |candidate| candidate.name == name }
+
+    if group.nil?
+      begin
+        app.create_beta_group(group_name: name, is_internal_group: true, has_access_to_all_builds: true)
+        UI.success("Created internal TestFlight group \"#{name}\" with automatic distribution. Add testers to it in App Store Connect.")
+      rescue => error
+        UI.important("The build is uploaded, but there is no internal TestFlight group \"#{name}\" and this API key may not create one (#{error.message.lines.first.to_s.strip}).")
+        UI.important("Create an internal group with automatic distribution in App Store Connect > TestFlight. Future builds then reach it by themselves.")
+      end
+      return
     end
 
     if group.has_access_to_all_builds
@@ -172,6 +201,16 @@ platform :ios do
     end
   end
 
+  def skylab_report_groups(app)
+    groups = skylab_internal_groups(app)
+    if groups.empty?
+      UI.important("No internal TestFlight group yet. The release will try to create \"#{SKYLAB_DEFAULT_GROUP}\" with automatic distribution.")
+    end
+    groups.each do |group|
+      UI.message("Internal group \"#{group.name}\": automatic distribution=#{group.has_access_to_all_builds}")
+    end
+  end
+
   desc "Check that a release can be made: API key, app record and tester group"
   lane :skylab_preflight do
     identity = skylab_identity
@@ -179,13 +218,7 @@ platform :ios do
     UI.success("App Store Connect API key accepted")
     app = skylab_require_app
     UI.success("App Store Connect app: #{app.name} (#{app.bundle_id})")
-    name = skylab_group_name
-    group = app.get_beta_groups(filter: { name: name }).find { |candidate| candidate.name == name }
-    if group.nil?
-      UI.important("No TestFlight group \"#{name}\" yet. The release will try to create it as an internal group with automatic distribution.")
-    else
-      UI.success("TestFlight group \"#{name}\": internal=#{group.is_internal_group}, automatic distribution=#{group.has_access_to_all_builds}")
-    end
+    skylab_report_groups(app)
     UI.message("Team #{identity[:team]}, App Group #{identity[:group]}")
   end
 
@@ -300,6 +333,8 @@ platform :ios do
     existing = Spaceship::ConnectAPI::Build.all(app_id: app.id, version: skylab_marketing_version, build_number: build_number).first
     if existing
       UI.success("Build #{build_number} is already on App Store Connect (processing=#{existing.processing_state}). Nothing to upload.")
+      skylab_set_what_to_test(build_number, options)
+      skylab_connect
       skylab_distribute_internally(app, existing)
       next
     end
@@ -329,25 +364,7 @@ platform :ios do
       distribute_external: false
     )
 
-    # "What to Test". A key without the right to edit it must not fail a finished upload.
-    changelog_path = options[:changelog_path] || ENV["SKYLAB_CHANGELOG_PATH"]
-    changelog = File.read(changelog_path)[0, 3900] if changelog_path && File.exist?(changelog_path)
-    unless changelog.to_s.strip.empty?
-      begin
-        upload_to_testflight(
-          api_key: skylab_api_key,
-          app_identifier: identity[:bundle],
-          distribute_only: true,
-          app_version: skylab_marketing_version,
-          build_number: build_number,
-          changelog: changelog,
-          skip_submission: true,
-          distribute_external: false
-        )
-      rescue => error
-        UI.important("The build is uploaded, but its \"What to Test\" text could not be set (#{error.message.lines.first.to_s.strip}).")
-      end
-    end
+    skylab_set_what_to_test(build_number, options)
 
     skylab_connect
     build = Spaceship::ConnectAPI::Build.all(app_id: app.id, version: skylab_marketing_version, build_number: build_number).first
@@ -365,12 +382,6 @@ platform :ios do
     builds.each do |build|
       UI.message("#{build.app_version} (#{build.version})  processing=#{build.processing_state}  uploaded=#{build.uploaded_date}")
     end
-    name = skylab_group_name
-    group = app.get_beta_groups(filter: { name: name }).find { |candidate| candidate.name == name }
-    if group
-      UI.message("Group \"#{name}\": internal=#{group.is_internal_group}, automatic distribution=#{group.has_access_to_all_builds}")
-    else
-      UI.important("No TestFlight group \"#{name}\"")
-    end
+    skylab_report_groups(app)
   end
 end
