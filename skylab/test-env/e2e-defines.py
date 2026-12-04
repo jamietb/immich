@@ -1,17 +1,39 @@
 #!/usr/bin/env python3
-"""Writes the --dart-define-from-file JSON for the simulator test from the manifest.
+"""Writes the --dart-define-from-file JSON for the simulator tests.
 
 Usage: python3 e2e-defines.py > .state/e2e-defines.json
+
+User IDs and credentials come from the manifest. The timeline counts are asked from the test
+server itself, so the tests compare what the app shows with what the server holds.
 Only dummy test-server values are written; .state/ is not committed.
 """
 import json
-import pathlib
 
-manifest = json.loads((pathlib.Path(__file__).resolve().parent / ".state" / "manifest.json").read_text())
+import common
+
+manifest = common.load_manifest()
 users = manifest["users"]
+api = common.Api(manifest["server"]["url"], api_key=users["owner"]["apiKey"])
+
+
+def timeline_total(**query) -> int:
+    return sum(bucket["count"] for bucket in api.get("/timeline/buckets", visibility="timeline", **query))
+
+
+outgoing = [share["sharedWith"] for share in manifest["partners"] if share["sharedBy"] == "owner"]
+
 print(json.dumps({
     "SKYLAB_E2E_SERVER": manifest["server"]["url"],
     "SKYLAB_E2E_EMAIL": users["owner"]["email"],
     "SKYLAB_E2E_PASSWORD": users["owner"]["password"],
     **{f"SKYLAB_E2E_{key.upper()}_ID": users[key]["id"] for key in ("owner", "alex", "blake", "casey")},
+    # What the main timeline must hold: the user's assets and those of partners shown in the timeline.
+    "SKYLAB_E2E_TIMELINE_COUNT": str(timeline_total(withPartners="true", withStacked="true")),
+    "SKYLAB_E2E_OWNER_COUNT": str(timeline_total(withStacked="true")),
+    "SKYLAB_E2E_ALEX_COUNT": str(timeline_total(userId=users["alex"]["id"])),
+    "SKYLAB_E2E_BLAKE_COUNT": str(timeline_total(userId=users["blake"]["id"])),
+    "SKYLAB_E2E_ALEX_NAME": users["alex"]["name"],
+    # The people the user shares their own library with (outgoing shares).
+    "SKYLAB_E2E_OUTGOING_IDS": ",".join(users[key]["id"] for key in outgoing),
+    "SKYLAB_E2E_OUTGOING_NAMES": ",".join(users[key]["name"] for key in outgoing),
 }, indent=2))
