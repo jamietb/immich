@@ -25,15 +25,22 @@ class AppScopeNotice extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    // With all libraries shown this line is not there, and it must not rebuild either: it is a
+    // sliver of the timeline, and the partner list changes exactly when the database is emptied
+    // at sign-out. So the cheap questions come first and the partner list is only watched when
+    // there is something to say.
+    final loaded = ref.watch(skylabLibraryPrefsProvider.select((state) => state.loaded));
+    final restricted = ref.watch(skylabLibraryPrefsProvider.select((state) => !state.prefs.global.isAll));
+    final hasNotice = ref.watch(skylabLibraryPrefsProvider.select((state) => state.removedLibraryNames.isNotEmpty));
+    if (!loaded || (!restricted && !hasNotice)) {
+      return const SliverToBoxAdapter(child: SizedBox.shrink());
+    }
+
     final prefsState = ref.watch(skylabLibraryPrefsProvider);
     final scope = ref.watch(skylabGlobalScopeProvider);
     final directory = ref.watch(skylabLibraryDirectoryProvider);
     final ownUserId = ref.watch(currentUserProvider.select((user) => user?.id));
     final removed = prefsState.removedLibraryNames;
-
-    if (!prefsState.loaded || (!scope.isRestricted && removed.isEmpty)) {
-      return const SliverToBoxAdapter(child: SizedBox.shrink());
-    }
 
     final label = libraryScopeLabel(context, scope.scope, ownUserId: ownUserId, directory: directory);
     final String? problem = switch (scope.problem) {

@@ -130,9 +130,20 @@ class Harness {
   ScopeResolver get searchResolver => container.read(skylabSearchScopeResolverProvider);
   ScopeResolver get appResolver => container.read(globalResolverProvider);
 
+  /// What the app's database holds, which the sync keeps current. On its own it never removes a
+  /// library from a stored choice: see [shareEnded].
   Future<void> emitPartners(Iterable<Partner> list) async {
     partners.add(list);
     await pumpEventQueue();
+  }
+
+  /// A share ended and [remaining] are the partners left: the sync brings that to the database
+  /// and the server, asked whether it is true, says the same.
+  Future<void> shareEnded(Iterable<Partner> remaining) async {
+    serverPartners = [
+      for (final partner in remaining) partnerLibrary(partner.id, partner.name, inTimeline: partner.inTimeline),
+    ];
+    await emitPartners(remaining);
   }
 
   Future<void> signIn(UserDto user) async {
@@ -268,7 +279,7 @@ void main() {
       harness = Harness();
       await harness.emitPartners([partner(alexId, 'Alex Partner'), partner(blakeId, 'Blake Partner')]);
       await harness.notifier.setGlobal(LibraryScope.custom(const {alexId, blakeId}));
-      await harness.emitPartners([partner(blakeId, 'Blake Partner')]);
+      await harness.shareEnded([partner(blakeId, 'Blake Partner')]);
       expect(harness.state.removedLibraryNames, ['Alex Partner']);
 
       await harness.signIn(userDto(caseyId, 'Casey Hidden'));
@@ -420,7 +431,7 @@ void main() {
     test('libraries that stopped sharing in the meantime are pruned as soon as the choices are read', () async {
       await store.inner.write(ownerKey, LibraryPreferences(global: LibraryScope.custom(const {alexId, blakeId})));
       harness = Harness(store: store);
-      await harness.emitPartners([partner(blakeId, 'Blake Partner')]);
+      await harness.shareEnded([partner(blakeId, 'Blake Partner')]);
       expect(harness.state.loaded, isFalse);
 
       gate.complete();
@@ -814,6 +825,100 @@ void main() {
     });
   });
 
+  group('the database alone never removes a library from a stored choice', () {
+    final both = [partner(alexId, 'Alex Partner'), partner(blakeId, 'Blake Partner')];
+
+    test('signing out empties the database: the choice is kept, nothing is shown, nothing is widened', () async {
+      final store = MemoryLibraryScopeStore();
+      harness = Harness(store: store);
+      await harness.emitPartners(both);
+      await harness.notifier.setGlobal(onlyAlex);
+      await harness.notifier.setSearchOverride(LibraryScope.custom(const {ownerId, blakeId}));
+      final stored = await store.read(ownerKey);
+
+      // Sign-out: the tables are emptied while the session is ending, and the server no longer answers.
+      harness.serverPartners = null;
+      await harness.emitPartners(const []);
+
+      expect(harness.prefs.global, onlyAlex, reason: 'the choice itself is untouched');
+      expect(harness.prefs.searchOverride, LibraryScope.custom(const {ownerId, blakeId}));
+      expect(await store.read(ownerKey), stored, reason: 'and so is the file');
+      expect(harness.state.removedLibraryNames, isEmpty, reason: 'nobody stopped sharing');
+      expect(harness.serverRequests, 1, reason: 'the server was asked whether it is true');
+
+      expect(harness.appScope.canSearch, isFalse);
+      expect(harness.appScope.ownerIds, isEmpty, reason: 'nothing of a library the database does not list');
+      expect(harness.searchScope.ownerIds, {ownerId}, reason: 'never widened: only what was chosen and is there');
+      for (final id in [alexId, blakeId]) {
+        expect(harness.appScope.owners.accepts(id), isFalse);
+        expect(harness.searchScope.owners.accepts(id), isFalse);
+      }
+
+      // Signed in again, the sync fills the database: the choices work as before.
+      await harness.emitPartners(both);
+      expect(harness.appScope.ownerIds, {alexId});
+      expect(harness.searchScope.ownerIds, {ownerId, blakeId});
+      expect(await store.read(ownerKey), stored);
+    });
+
+    test('before the first sync the server is asked, and its answer makes the choice usable at once', () async {
+      final store = MemoryLibraryScopeStore();
+      await store.write(ownerKey, LibraryPreferences(global: onlyAlex));
+      harness = Harness(store: store);
+      await harness.notifier.ready;
+      harness.serverPartners = [partnerLibrary(alexId, 'Alex Partner'), partnerLibrary(blakeId, 'Blake Partner')];
+
+      // A fresh sign-in: the database has no partner yet.
+      await harness.emitPartners(const []);
+
+      expect(harness.serverRequests, 1);
+      expect(harness.prefs.global, onlyAlex);
+      expect(harness.appScope.ownerIds, {alexId}, reason: 'the server says Alex shares');
+      expect(harness.state.removedLibraryNames, isEmpty);
+      expect(await store.read(ownerKey), LibraryPreferences(global: onlyAlex));
+    });
+
+    test('the server is not asked when nothing that was chosen is missing', () async {
+      harness = Harness();
+      await harness.emitPartners(both);
+      await harness.notifier.setGlobal(onlyAlex);
+
+      await harness.emitPartners([partner(alexId, 'Alex Partner')]);
+
+      expect(harness.serverRequests, 0, reason: 'Blake was not part of any choice');
+      expect(harness.appScope.ownerIds, {alexId});
+    });
+
+    test('with all libraries shown the database is simply followed, and the server is not asked', () async {
+      harness = Harness();
+      await harness.emitPartners(both);
+      await harness.emitPartners(const []);
+
+      expect(harness.serverRequests, 0);
+      expect(harness.prefs.global, const LibraryScope.all());
+    });
+
+    test('once the server confirms that the share ended, the choice is changed and the library named', () async {
+      final store = MemoryLibraryScopeStore();
+      harness = Harness(store: store);
+      await harness.emitPartners(both);
+      await harness.notifier.setGlobal(LibraryScope.custom(const {alexId, blakeId}));
+
+      // The database says Alex is gone, the server cannot be reached: nothing is decided yet.
+      await harness.emitPartners([partner(blakeId, 'Blake Partner')]);
+      expect(harness.prefs.global, LibraryScope.custom(const {alexId, blakeId}));
+      expect(harness.appScope.ownerIds, {blakeId}, reason: 'but nothing of Alex is shown meanwhile');
+
+      // The next check with the server reaches it.
+      harness.serverPartners = [partnerLibrary(blakeId, 'Blake Partner')];
+      await harness.appResolver(refreshPartners: true);
+
+      expect(harness.prefs.global, onlyBlake);
+      expect(harness.state.removedLibraryNames, ['Alex Partner']);
+      expect(await store.read(ownerKey), LibraryPreferences(global: onlyBlake));
+    });
+  });
+
   group('partner access changes', () {
     test('a revoked partner is removed at the next search and the scope is not widened', () async {
       final store = MemoryLibraryScopeStore();
@@ -848,7 +953,7 @@ void main() {
       await harness.emitPartners([partner(alexId, 'Alex Partner'), partner(blakeId, 'Blake Partner')]);
       await harness.notifier.setGlobal(LibraryScope.custom(const {alexId, blakeId}));
 
-      await harness.emitPartners([partner(blakeId, 'Blake Partner')]);
+      await harness.shareEnded([partner(blakeId, 'Blake Partner')]);
 
       expect(harness.prefs.global, onlyBlake);
       for (final scope in [harness.appScope, harness.searchScope]) {
@@ -866,7 +971,7 @@ void main() {
       await harness.notifier.setGlobal(LibraryScope.custom(const {ownerId, alexId}));
       await harness.notifier.setSearchOverride(LibraryScope.custom(const {alexId, blakeId}));
 
-      await harness.emitPartners([partner(blakeId, 'Blake Partner')]);
+      await harness.shareEnded([partner(blakeId, 'Blake Partner')]);
 
       expect(harness.prefs.global, onlyOwn);
       expect(harness.prefs.searchOverride, onlyBlake);
@@ -890,7 +995,7 @@ void main() {
       await harness.notifier.setGlobal(onlyBlake);
       await harness.notifier.setSearchOverride(LibraryScope.custom(const {alexId}));
 
-      await harness.emitPartners([partner(blakeId, 'Blake Partner')]);
+      await harness.shareEnded([partner(blakeId, 'Blake Partner')]);
 
       expect(harness.prefs.global, onlyBlake);
       expect(harness.prefs.searchOverride, LibraryScope.custom(const {}), reason: 'emptied, not dropped');
@@ -915,7 +1020,7 @@ void main() {
       await harness.emitPartners([partner(alexId, 'Alex Partner'), partner(blakeId, 'Blake Partner')]);
       await harness.notifier.setGlobal(LibraryScope.custom(const {ownerId, alexId, blakeId}));
 
-      await harness.emitPartners(const []);
+      await harness.shareEnded(const []);
 
       expect(harness.state.removedLibraryNames, unorderedEquals(['Alex Partner', 'Blake Partner']));
       expect(harness.prefs.global, onlyOwn);
@@ -925,7 +1030,7 @@ void main() {
       harness = Harness();
       await harness.emitPartners([partner(alexId, 'Alex Partner'), partner(blakeId, 'Blake Partner')]);
       await harness.notifier.setGlobal(LibraryScope.custom(const {alexId, blakeId}));
-      await harness.emitPartners([partner(blakeId, 'Blake Partner')]);
+      await harness.shareEnded([partner(blakeId, 'Blake Partner')]);
 
       await harness.notifier.setGlobal(onlyOwn);
 

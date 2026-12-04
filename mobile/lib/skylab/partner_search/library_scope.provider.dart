@@ -115,11 +115,13 @@ class LibraryDirectoryNotifier extends Notifier<LibraryDirectory?> {
         .watch(partnerServiceProvider)
         .search(userId, PartnerDirection.sharedWith)
         .listen(
+          // What the database holds, which is not the server's word: see [LibraryDirectory.confirmed].
           (partners) => state = LibraryDirectory(
             ownUserId: userId,
             partners: partners.map(
               (partner) => PartnerLibrary(user: _plainUser(partner), inTimeline: partner.inTimeline),
             ),
+            confirmed: false,
           ),
           onError: (Object error, StackTrace stack) => _log.warning('Partner list stream failed', error, stack),
         );
@@ -128,8 +130,13 @@ class LibraryDirectoryNotifier extends Notifier<LibraryDirectory?> {
     return null;
   }
 
+  Future<void>? _refreshing;
+
   /// Fetches the partner list from the server. Failures keep the last known list.
-  Future<void> refresh() async {
+  /// Calls made while a request is under way share it.
+  Future<void> refresh() => _refreshing ??= _refresh().whenComplete(() => _refreshing = null);
+
+  Future<void> _refresh() async {
     final userId = ref.read(currentUserProvider)?.id;
     if (userId == null) {
       return;
@@ -179,6 +186,9 @@ class LibraryPrefsNotifier extends Notifier<LibraryPrefsState> {
   /// Changes made before the stored choices were read, to be applied on top of them.
   final List<LibraryPreferences Function(LibraryPreferences prefs)> _early = [];
 
+  /// Whether the server is being asked if a chosen library is really gone.
+  bool _asking = false;
+
   @override
   LibraryPrefsState build() {
     final accountKey = ref.watch(skylabAccountKeyProvider);
@@ -187,6 +197,7 @@ class LibraryPrefsNotifier extends Notifier<LibraryPrefsState> {
     _ownUserId = ref.read(currentUserProvider)?.id;
     _knownNames.clear();
     _early.clear();
+    _asking = false;
     final ready = _ready = Completer<void>();
 
     ref.listen(skylabLibraryDirectoryProvider, (_, directory) => reconcile(directory));
@@ -272,7 +283,16 @@ class LibraryPrefsNotifier extends Notifier<LibraryPrefsState> {
           ? null
           : resolveLibraryScope(prefs.searchOverride!, ownUserId: ownUserId, directory: directory);
       final removed = {...global.removedOwnerIds, ...?search?.removedOwnerIds};
-      if (removed.isNotEmpty) {
+      if (removed.isNotEmpty && !directory.confirmed) {
+        // The database no longer lists a chosen library. That happens when a share ends, but
+        // also when the database is emptied at sign-out and before the first sync after
+        // sign-in. The stored choice is left alone and the server is asked; its answer comes
+        // back here as a confirmed list. Until then nothing of that library is shown.
+        if (!_asking) {
+          _asking = true;
+          unawaited(ref.read(skylabLibraryDirectoryProvider.notifier).refresh().whenComplete(() => _asking = false));
+        }
+      } else if (removed.isNotEmpty) {
         final pruned = prefs.copyWith(global: global.scope, searchOverride: () => search?.scope);
         final names = removed.map((id) => _knownNames[id] ?? '').where((name) => name.isNotEmpty);
         state = state.copyWith(prefs: pruned, removedLibraryNames: {...state.removedLibraryNames, ...names}.toList());

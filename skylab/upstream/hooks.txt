@@ -25,6 +25,7 @@ mobile/lib/presentation/pages/search/search.page.dart
 mobile/lib/presentation/pages/video.page.dart
 mobile/lib/presentation/widgets/bottom_sheet/map_bottom_sheet.widget.dart
 mobile/lib/presentation/widgets/images/thumbnail_tile.widget.dart
+mobile/lib/providers/auth.provider.dart
 mobile/lib/providers/infrastructure/asset.provider.dart
 mobile/lib/providers/infrastructure/map.provider.dart
 mobile/lib/providers/infrastructure/memory.provider.dart

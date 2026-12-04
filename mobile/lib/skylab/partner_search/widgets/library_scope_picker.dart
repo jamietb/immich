@@ -180,7 +180,9 @@ class AppLibraryScopeButton extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final scope = ref.watch(skylabLibraryPrefsProvider.select((state) => state.prefs.global));
-    final directory = ref.watch(skylabLibraryDirectoryProvider);
+    // "All libraries" needs no names, so the partner list is not watched for it: the button sits
+    // on the timeline and should not rebuild when that list changes for an unrestricted app.
+    final directory = scope.isAll ? null : ref.watch(skylabLibraryDirectoryProvider);
     final ownUserId = ref.watch(currentUserProvider.select((user) => user?.id));
     final label = context.t.skylab_scope_app_button(
       libraries: libraryScopeLabel(context, scope, ownUserId: ownUserId, directory: directory),

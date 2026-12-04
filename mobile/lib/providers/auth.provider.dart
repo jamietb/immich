@@ -19,6 +19,7 @@ import 'package:immich_mobile/services/background_upload.service.dart';
 import 'package:immich_mobile/services/foreground_upload.service.dart';
 import 'package:immich_mobile/services/secure_storage.service.dart';
 import 'package:immich_mobile/services/widget.service.dart';
+import 'package:immich_mobile/skylab/library/widgets/app_scoped.dart';
 import 'package:immich_mobile/utils/debug_print.dart';
 import 'package:logging/logging.dart';
 import 'package:openapi/api.dart';
@@ -97,6 +98,8 @@ class AuthNotifier extends StateNotifier<AuthState> {
   }
 
   Future<void> logout() async {
+    // SKYLAB(SL-002): timelines step aside before the database is emptied under them
+    await skylabBeforeSignOut(_ref);
     try {
       await _secureStorageService.delete(kSecuredPinCode);
       await _widgetService.clearCredentials();
@@ -106,6 +109,7 @@ class AuthNotifier extends StateNotifier<AuthState> {
       _ref.read(foregroundUploadServiceProvider).cancel();
     } finally {
       await _cleanUp();
+      skylabAfterSignOut(_ref);
     }
   }
 

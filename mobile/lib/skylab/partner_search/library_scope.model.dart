@@ -180,7 +180,14 @@ class LibraryDirectory {
   final String ownUserId;
   final List<PartnerLibrary> partners;
 
-  LibraryDirectory({required this.ownUserId, required Iterable<PartnerLibrary> partners})
+  /// Whether the server itself gave this list. A list read from the app's database is not
+  /// confirmed: the database is emptied at sign-out and is empty before the first sync, and
+  /// neither says anything about who shares. Only a confirmed list may remove a library from a
+  /// stored choice. An unconfirmed one still decides what is shown, so nothing is ever shown of
+  /// a library that is missing from it.
+  final bool confirmed;
+
+  LibraryDirectory({required this.ownUserId, required Iterable<PartnerLibrary> partners, this.confirmed = true})
     : partners = List.unmodifiable(
         // The user can never be their own partner, and one partner appears once.
         {
@@ -204,10 +211,11 @@ class LibraryDirectory {
   bool operator ==(Object other) =>
       other is LibraryDirectory &&
       other.ownUserId == ownUserId &&
+      other.confirmed == confirmed &&
       const ListEquality<PartnerLibrary>().equals(other.partners, partners);
 
   @override
-  int get hashCode => Object.hash(ownUserId, const ListEquality<PartnerLibrary>().hash(partners));
+  int get hashCode => Object.hash(ownUserId, confirmed, const ListEquality<PartnerLibrary>().hash(partners));
 }
 
 /// Why a scope cannot be shown or searched right now.

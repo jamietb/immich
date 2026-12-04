@@ -13,7 +13,9 @@ import 'package:immich_mobile/domain/models/timeline.model.dart';
 import 'package:immich_mobile/domain/services/timeline.service.dart';
 import 'package:immich_mobile/models/search/search_filter.model.dart';
 import 'package:immich_mobile/skylab/library/scoped_screens.dart';
+import 'package:immich_mobile/skylab/library/widgets/app_scoped.dart';
 import 'package:immich_mobile/skylab/partner_search/library_scope.model.dart';
+import 'package:immich_mobile/skylab/partner_search/library_scope.provider.dart';
 import 'package:immich_mobile/skylab/search/advanced_criteria.dart';
 import 'package:immich_mobile/skylab/search/local_search.dart';
 import 'package:immich_mobile/skylab/search/skylab_query.dart';
@@ -142,6 +144,52 @@ void main() {
       expect(call.origin, TimelineOrigin.place);
       expect(call.groupBy, GroupAssetsBy.month, reason: 'grouped like every other timeline');
       expect(call.collapseStacks, isFalse);
+    });
+  });
+
+  group('with all libraries shown the fork stays out of the timeline\'s way', () {
+    // When the app signs out, its database is emptied while the timeline is still on screen,
+    // and the partner list goes with it. A timeline that is rebuilt at that moment asks for
+    // assets that are gone. Upstream rebuilds its timeline only for its own reasons; the fork
+    // must not add one.
+    Future<void> partnerListBecomes(LibraryDirectory directory) async {
+      harness.directory.onRefresh = () => directory;
+      await harness.directory.refresh();
+      await pumpEventQueue();
+    }
+
+    test('a change of the partner list does not rebuild the main timeline', () async {
+      await start();
+      var builds = 0;
+      final counted = Provider<TimelineService?>((ref) {
+        builds++;
+        return skylabMainTimeline(ref);
+      });
+      final watching = harness.container.listen(counted, (_, _) {});
+      expect(watching.read(), isNull);
+      expect(builds, 1);
+      expect(read(skylabAppScopeIdentityProvider), 'all');
+
+      await partnerListBecomes(LibraryDirectory(ownUserId: ownerId, partners: const [], confirmed: false));
+      await partnerListBecomes(directoryOf([partnerLibrary(alexId, 'Alex Partner')]));
+
+      expect(watching.read(), isNull);
+      expect(builds, 1, reason: 'nothing the hook watches changed');
+      expect(read(skylabAppScopeIdentityProvider), 'all', reason: 'so the timeline is not replaced either');
+      expectNothingWasAsked();
+    });
+
+    test('a limited app does follow the partner list', () async {
+      await start(app: onlyAlex);
+      final before = read(skylabAppScopeIdentityProvider);
+      expect(before, isNot('all'));
+
+      // The database no longer lists the chosen partner: nothing of that library is shown.
+      await partnerListBecomes(LibraryDirectory(ownUserId: ownerId, partners: const [], confirmed: false));
+
+      expect(read(skylabAppScopeIdentityProvider), isNot(before));
+      expectEmptyTimeline(read(mainTimeline), TimelineOrigin.main);
+      expect(harness.container.read(skylabLibraryPrefsProvider).prefs.global, onlyAlex, reason: 'the choice is kept');
     });
   });
 

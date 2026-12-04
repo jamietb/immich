@@ -33,6 +33,13 @@ ResolvedLibraryScope? _appScope(Ref ref) {
   return loaded ? ref.watch(skylabGlobalScopeProvider) : null;
 }
 
+/// Whether the app is limited to chosen libraries. Null until the stored choice has been read.
+/// It depends on the choice alone, not on who shares at the moment.
+bool? skylabAppRestricted(Ref ref) {
+  final loaded = ref.watch(skylabLibraryPrefsProvider.select((state) => state.loaded));
+  return loaded ? ref.watch(skylabLibraryPrefsProvider.select((state) => !state.prefs.global.isAll)) : null;
+}
+
 TimelineService _empty(Ref ref, TimelineOrigin origin) {
   final service = ref.watch(timelineFactoryProvider).fromAssets(const [], origin);
   ref.onDispose(service.dispose);
@@ -68,12 +75,16 @@ TimelineService _fromDatabase(
 
 /// The main timeline under the app-wide choice, or null to use upstream's own.
 TimelineService? skylabMainTimeline(Ref ref) {
-  final scope = _appScope(ref);
-  if (scope == null || (scope.isRestricted && !scope.canSearch)) {
-    return _empty(ref, TimelineOrigin.main);
-  }
-  if (!scope.isRestricted) {
+  // With all libraries shown this must rebuild upstream's timeline exactly when upstream would,
+  // and never because the partner list changed: at sign-out the database is emptied under the
+  // timeline, and a timeline created at that moment asks for assets that are gone.
+  final restricted = skylabAppRestricted(ref);
+  if (restricted == false) {
     return null;
+  }
+  final scope = _appScope(ref);
+  if (scope == null || !scope.canSearch) {
+    return _empty(ref, TimelineOrigin.main);
   }
   if (scope.includesOwn) {
     // The user's own library is in: upstream's timeline does the job for the chosen owners,
