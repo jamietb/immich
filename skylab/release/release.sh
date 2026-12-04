@@ -142,7 +142,10 @@ say "Tagging $RELEASE_TAG"
 git tag -a "$RELEASE_TAG" -m "SkyLab Photos $MARKETING_VERSION build $BUILD_NUMBER" -m "$(cat "$notes_file")"
 git push origin "$RELEASE_TAG"
 if command -v gh > /dev/null; then
-  gh release create "$RELEASE_TAG" --title "SkyLab Photos $MARKETING_VERSION ($BUILD_NUMBER)" --notes-file "$notes_file" --verify-tag \
+  # Name the repository: in a fork gh otherwise picks the parent (upstream) repository.
+  origin_repo="$(git remote get-url origin | sed -E 's#^(git@github\.com:|https://github\.com/)##; s#\.git$##')"
+  gh release create "$RELEASE_TAG" --repo "$origin_repo" --title "SkyLab Photos $MARKETING_VERSION ($BUILD_NUMBER)" \
+    --notes-file "$notes_file" --verify-tag \
     || echo "release: the GitHub release could not be created; the tag is pushed" >&2
 fi
 
