@@ -96,13 +96,26 @@ or provisioning profiles through the API needs **App Manager**.
 | Release on GitHub (`skylab-release.yml`) | Manual | The same certificate as a `.p12` in the `testflight` environment's secrets | Fetched, or created once, by fastlane with an App Manager API key |
 | Simulator builds, CI validation | None | – | – |
 
-GitHub releases need five secrets in the `testflight` environment. Install them yourself with
-`skylab/release/install-ci-secrets.sh` (it asks for a `.p8`, the issuer ID and an exported `.p12`).
-Until then the workflow reports that credentials are missing and builds nothing.
+GitHub releases need five secrets in the `testflight` environment.
+`skylab/release/install-ci-secrets.sh --key AuthKey_<id>.p8 --issuer <issuer ID>` installs them. It
+takes the one Apple Distribution identity from the login keychain itself (macOS asks for the login
+password before releasing the private key) and protects it with a random password that only
+GitHub receives. Until the secrets exist the workflow reports that credentials are missing and
+builds nothing.
+
+Every exported build sets `testFlightInternalTestingOnly`, so Apple refuses to offer it to
+external testers or to the App Store.
 
 Existing certificates, profiles and keys of other projects are not touched by any of this.
 
 ## Local gotchas
+
+- **Signed builds need an unlocked screen.** Xcode keeps its account in a keychain that macOS
+  locks with the screen. `xcodebuild -allowProvisioningUpdates` started against a locked screen
+  fails with "No Accounts" and removes the account from Xcode's list; sign in to Xcode again if
+  that happens. `release.sh` checks for this, and the lanes wait for an unlock before the archive
+  and the export (set `SKYLAB_UNLOCK_WAIT_MINUTES`, default 60). Compiling in between does not
+  need the account. Releases on GitHub do not depend on the Mac at all.
 
 - Swift package downloads inside `xcodebuild` wait for a Keychain prompt about `github.com` that
   nobody answers when run from a script. The release lanes pass

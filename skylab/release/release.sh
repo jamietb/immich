@@ -76,8 +76,16 @@ if ! security find-identity -v -p codesigning | grep -q "Apple Distribution: .*(
 fi
 
 if [ "${SKYLAB_PROVISION_WITH_KEY:-0}" != "1" ] && [ "${SKYLAB_SIGNING:-automatic}" = "automatic" ]; then
-  if ! defaults read com.apple.dt.Xcode DVTDeveloperAccountManagerAppleIDLists 2> /dev/null | grep -q '@'; then
-    fail "Xcode has no Apple ID signed in. Open Xcode > Settings > Accounts and sign in to the team, then run this again. (docs/skylab/signing.md)"
+  # A locked screen locks the keychain that holds Xcode's account. xcodebuild then fails with
+  # "No Accounts" and, worse, removes the account from Xcode's list. Never start in that state.
+  if ioreg -n Root -d1 -a 2> /dev/null | grep -q CGSSessionScreenIsLocked; then
+    fail "the Mac's screen is locked. Unlock it and keep it unlocked until the build is exported: Xcode's account cannot be read while it is locked. (docs/skylab/signing.md)"
+  fi
+  # Older Xcodes list the Apple ID itself; Xcode 27 lists an opaque account identifier.
+  # Only a warning: the list is Xcode's private format, and xcodebuild is the real judge.
+  if ! defaults read com.apple.dt.Xcode DVTDeveloperAccountManagerAppleIDLists 2> /dev/null | grep -q -E '@|identifier *='; then
+    echo "release: warning: Xcode does not list a signed-in account. If signing fails with \"No Accounts\"," >&2
+    echo "         open Xcode > Settings > Accounts and sign in to the team. (docs/skylab/signing.md)" >&2
   fi
 fi
 

@@ -30,8 +30,12 @@ account owner (see "Waiting for the account owner").
 
 One-time, about 15 minutes. Details and reasons in [signing.md](signing.md).
 
-1. Xcode → Settings → Accounts: sign in with the SkyLab Apple ID.
-2. Run `skylab/release/release.sh --build-only` (registers App IDs, App Group, profiles; signed IPA).
+1. Xcode → Settings → Accounts: sign in with the SkyLab Apple ID. Done on 4 December 2026, but the
+   Mac's screen was locked seconds later and the first signed build ran against the locked screen:
+   `xcodebuild` could not read the account and removed it from Xcode's list (see the incident log).
+   **Unlock the Mac; if Xcode → Settings → Accounts shows no account, sign in again.**
+2. With the Mac unlocked, run `skylab/release/release.sh --build-only` (registers App IDs, App
+   Group, profiles; signed IPA). Keep it unlocked until the IPA is exported, about 15 minutes.
 3. App Store Connect → New App: iOS, "SkyLab Photos", bundle ID `uk.co.skylabcards.immich`,
    SKU `skylab-photos-ios`.
 4. TestFlight → Internal Testing → new group "SkyLab Internal" with automatic distribution; add testers.
@@ -120,6 +124,13 @@ background tasks and notifications. Those need a real iPhone.
 - The location, camera and people pickers are not scope-aware ([partner-search.md](partner-search.md)).
 
 ## Incident log
+
+- 4 Dec 2026: the first signed build was started while the Mac's screen was locked. macOS locks
+  the keychain that holds Xcode's account together with the screen, so `xcodebuild` failed with
+  "No Accounts" and removed the account's entry from Xcode's account list (twice; the entry was
+  put back once in between, to the value it had). The system log shows no deletion of the
+  credentials themselves. `release.sh` now refuses to start with a locked screen, and the release
+  lanes wait for an unlocked screen before the archive and export steps.
 
 - 1 Dec 2026: while the test environment was being built, the active Docker context on the Mac
   was reset from `colima-skylab-ios` to `default` for about a minute by a `colima stop` side

@@ -18,6 +18,9 @@
 platform :ios do
   SKYLAB_DEFAULT_GROUP = "SkyLab Internal".freeze
 
+  # Every export sets testFlightInternalTestingOnly: Apple then refuses to give the build to
+  # external testers or to the App Store, whatever is clicked in App Store Connect later.
+
   # netrc keeps Swift package downloads from waiting on a macOS Keychain prompt.
   SKYLAB_COMMON_XCARGS = "-skipMacroValidation -skipPackagePluginValidation -packageAuthorizationProvider netrc".freeze
 
@@ -91,6 +94,23 @@ platform :ios do
       "-authenticationKeyPath '#{ENV['ASC_KEY_PATH']}' " \
       "-authenticationKeyID #{ENV['ASC_KEY_ID']} " \
       "-authenticationKeyIssuerID #{ENV['ASC_ISSUER_ID']}"
+  end
+
+  # Xcode keeps its account in a keychain that macOS locks together with the screen. Started
+  # while the screen is locked, xcodebuild reports "No Accounts" and also removes the account
+  # from Xcode's list. So the two steps that need the account wait for an unlocked screen.
+  def skylab_screen_locked?
+    `ioreg -n Root -d1 -a 2>/dev/null`.include?("CGSSessionScreenIsLocked")
+  end
+
+  def skylab_wait_for_unlocked_screen(step)
+    return unless skylab_screen_locked?
+    minutes = (ENV["SKYLAB_UNLOCK_WAIT_MINUTES"] || "60").to_i
+    UI.important("The Mac's screen is locked. #{step} needs Xcode's account, which is unreadable until the screen is unlocked. Waiting up to #{minutes} minutes...")
+    deadline = Time.now + (minutes * 60)
+    sleep(5) while skylab_screen_locked? && Time.now < deadline
+    UI.user_error!("The screen stayed locked. Unlock the Mac and run the release again.") if skylab_screen_locked?
+    UI.success("Screen unlocked, continuing")
   end
 
   def skylab_with_version(build_number)
@@ -216,20 +236,31 @@ platform :ios do
             teamID: identity[:team],
             signingStyle: "manual",
             provisioningProfiles: profiles,
+            testFlightInternalTestingOnly: true,
           }
         )
       else
         # A Mac with the team's distribution certificate in its keychain: Xcode manages the
-        # App IDs, the App Group and the profiles.
+        # App IDs, the App Group and the profiles. Archive and export are separate steps so
+        # that each can wait for an unlocked screen; compiling in between does not need one.
+        with_account = ENV["SKYLAB_PROVISION_WITH_KEY"] != "1"
+        skylab_wait_for_unlocked_screen("Signing") if with_account
         build_app(
           **common,
-          xcargs: "#{SKYLAB_COMMON_XCARGS} #{skylab_provisioning_xcargs}",
+          skip_package_ipa: true,
+          xcargs: "#{SKYLAB_COMMON_XCARGS} #{skylab_provisioning_xcargs}"
+        )
+        skylab_wait_for_unlocked_screen("Exporting the App Store build") if with_account
+        build_app(
+          **common,
+          skip_build_archive: true,
           export_xcargs: skylab_provisioning_xcargs,
           export_options: {
             method: "app-store-connect",
             teamID: identity[:team],
             signingStyle: "automatic",
             uploadSymbols: true,
+            testFlightInternalTestingOnly: true,
           }
         )
       end

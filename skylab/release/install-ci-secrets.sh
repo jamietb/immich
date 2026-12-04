@@ -1,41 +1,81 @@
 #!/usr/bin/env bash
-# One-time: gives the "SkyLab Release" workflow on GitHub what it needs to sign and upload.
-# Run it yourself on the Mac that holds the Apple Distribution certificate. Nothing is printed
-# or written to the repository; values go straight into the `testflight` environment's secrets.
+# Gives the "SkyLab Release" workflow on GitHub what it needs to sign and upload: an App Store
+# Connect API key and the Apple Distribution identity. Run it on the Mac that holds that
+# identity. Nothing is printed or written to the repository; the values go straight into the
+# secrets of the `testflight` environment, which only skylab/main, skylab/release and
+# skylab-v* tags can use.
 #
-#   skylab/release/install-ci-secrets.sh --key ~/Downloads/AuthKey_XXXXXXXXXX.p8 --issuer <issuer-id> --p12 <exported.p12>
+#   skylab/release/install-ci-secrets.sh --key ~/Downloads/AuthKey_XXXXXXXXXX.p8 --issuer <issuer-id>
+#   skylab/release/install-ci-secrets.sh --keychain-key
 #
-#   --key     an App Store Connect API key with the App Manager role (it must be able to create
-#             provisioning profiles; the Developer role is not enough)
-#   --issuer  the issuer ID shown above the keys in App Store Connect
-#   --p12     the Apple Distribution certificate and private key, exported from Keychain Access
-#             (you are asked for its export password)
+#   --key, --issuer  an App Store Connect API key file and the issuer ID shown above the keys in
+#                    App Store Connect. Role App Manager: the workflow creates its own
+#                    provisioning profiles the first time, which the Developer role may not do.
+#   --keychain-key   use the key that release.sh uses (login keychain, see asc-key.sh) instead
+#   --p12 FILE       use this exported .p12 (you are asked for its password) instead of taking
+#                    the Apple Distribution identity from the login keychain
 #
-# The workflow can then release from GitHub. Releases from the Mac (release.sh) do not need this.
+# Without --p12, macOS asks for the login keychain password before it releases the private key
+# of the one Apple Distribution identity. Other identities are not touched.
 set -euo pipefail
 
-key="" issuer="" p12=""
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+root="$(git -C "$here" rev-parse --show-toplevel)"
+usage() { sed -n '2,19p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2; }
+fail() { echo "install-ci-secrets: $*" >&2; exit 1; }
+
+key="" issuer="" p12="" from_keychain=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --key) key="${2:-}"; shift 2 ;;
     --issuer) issuer="${2:-}"; shift 2 ;;
     --p12) p12="${2:-}"; shift 2 ;;
-    *) echo "install-ci-secrets: unknown option $1" >&2; exit 2 ;;
+    --keychain-key) from_keychain=1; shift ;;
+    *) usage ;;
   esac
 done
-[ -r "$key" ] && [ -n "$issuer" ] && [ -r "$p12" ] || { sed -n '2,15p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2; }
 
-[[ "$(basename "$key")" =~ ^AuthKey_([A-Z0-9]{10})\.p8$ ]] || { echo "install-ci-secrets: the key file must be named AuthKey_<key ID>.p8" >&2; exit 1; }
-key_id="${BASH_REMATCH[1]}"
-head -1 "$key" | grep -q -- '-----BEGIN PRIVATE KEY-----' || { echo "install-ci-secrets: $key is not a private key" >&2; exit 1; }
-[[ "$issuer" =~ ^[0-9a-fA-F-]{36}$ ]] || { echo "install-ci-secrets: the issuer ID is a UUID" >&2; exit 1; }
+if [ -f "$here/local.env" ]; then
+  set -a; . "$here/local.env"; set +a
+fi
+. "$here/asc-key.sh"
+work="$(mktemp -d "${TMPDIR:-/tmp}/skylab-ci-secrets.XXXXXX")"
+chmod 700 "$work"
+trap 'skylab_asc_cleanup; rm -rf "$work"' EXIT
 
-repo="$(gh repo view --json nameWithOwner --jq .nameWithOwner)"
-read -r -s -p "Export password of $(basename "$p12"): " p12_password; echo
+# ---- API key ------------------------------------------------------------------------------------
+if [ "$from_keychain" -eq 1 ]; then
+  [ -z "$key$issuer" ] || fail "use either --keychain-key or --key with --issuer"
+  skylab_asc_load || fail "no API key in the login keychain (docs/skylab/signing.md)"
+  key="$ASC_KEY_PATH" key_id="$ASC_KEY_ID" issuer="$ASC_ISSUER_ID"
+else
+  { [ -r "$key" ] && [ -n "$issuer" ]; } || usage
+  [[ "$(basename "$key")" =~ ^AuthKey_([A-Z0-9]{10})\.p8$ ]] || fail "the key file must be named AuthKey_<key ID>.p8"
+  key_id="${BASH_REMATCH[1]}"
+fi
+head -1 "$key" | grep -q -- '-----BEGIN PRIVATE KEY-----' || fail "$key is not a private key"
+[[ "$issuer" =~ ^[0-9a-fA-F-]{36}$ ]] || fail "the issuer ID is a UUID"
+
+# ---- Signing identity ---------------------------------------------------------------------------
+if [ -n "$p12" ]; then
+  [ -r "$p12" ] || fail "cannot read $p12"
+  read -r -s -p "Export password of $(basename "$p12"): " p12_password; echo
+else
+  team="$(sed -n 's/^IMMICH_TEAM_ID *= *//p' "$root/mobile/ios/Skylab.xcconfig")"
+  sha1="$(security find-identity -v -p codesigning | sed -n "s/^ *[0-9]*) \([0-9A-F]\{40\}\) \"Apple Distribution: .*($team)\"\$/\1/p" | head -1)"
+  [ -n "$sha1" ] || fail "no valid Apple Distribution identity for team $team in the keychain"
+  p12="$work/distribution.p12"
+  p12_password="$(openssl rand -base64 30 | tr -d '\n')"
+  echo "install-ci-secrets: macOS now asks for your login keychain password to release the Apple Distribution private key."
+  printf '%s\n' "$p12_password" | xcrun swift "$here/export-identity.swift" "$sha1" "$p12" \
+    || fail "the Apple Distribution identity was not exported; nothing was changed on GitHub"
+fi
 openssl pkcs12 -in "$p12" -nokeys -passin "pass:$p12_password" -legacy > /dev/null 2>&1 \
   || openssl pkcs12 -in "$p12" -nokeys -passin "pass:$p12_password" > /dev/null 2>&1 \
-  || { echo "install-ci-secrets: that password does not open the .p12" >&2; exit 1; }
+  || fail "that password does not open the .p12"
 
+# ---- GitHub -------------------------------------------------------------------------------------
+repo="$(gh repo view --json nameWithOwner --jq .nameWithOwner)"
 set_secret() { gh secret set "$1" --repo "$repo" --env testflight; }
 printf '%s' "$key_id" | set_secret ASC_KEY_ID
 printf '%s' "$issuer" | set_secret ASC_ISSUER_ID
@@ -45,4 +85,4 @@ printf '%s' "$p12_password" | set_secret IOS_DIST_CERT_PASSWORD
 p12_password=""
 
 echo "install-ci-secrets: five secrets are set in the testflight environment of $repo."
-echo "install-ci-secrets: delete the downloaded .p8 and the exported .p12 now; GitHub holds the only other copy."
+echo "install-ci-secrets: if you passed a downloaded .p8 or an exported .p12, delete those files now."
