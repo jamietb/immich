@@ -7,6 +7,7 @@ import 'package:immich_mobile/extensions/build_context_extensions.dart';
 import 'package:immich_mobile/presentation/widgets/album/album_selector.widget.dart';
 import 'package:immich_mobile/providers/infrastructure/album.provider.dart';
 import 'package:immich_mobile/routing/router.dart';
+import 'package:immich_mobile/skylab/collections/widgets/smart_collections_section.dart';
 import 'package:immich_mobile/widgets/common/immich_sliver_app_bar.dart';
 
 @RoutePage()
@@ -51,6 +52,8 @@ class _AlbumsPageState extends ConsumerState<AlbumsPage> {
           ],
           showUploadButton: false,
         ),
+        // SKYLAB(SL-003): saved searches, shown above the ordinary albums
+        const SmartCollectionsSection(),
         AlbumSelector(
           onAlbumSelected: (album) {
             unawaited(context.router.push(RemoteAlbumRoute(album: album)));

@@ -9,6 +9,7 @@ import 'package:immich_mobile/presentation/widgets/people/person_option_sheet.wi
 import 'package:immich_mobile/presentation/widgets/timeline/timeline.widget.dart';
 import 'package:immich_mobile/providers/infrastructure/timeline.provider.dart';
 import 'package:immich_mobile/providers/user.provider.dart';
+import 'package:immich_mobile/skylab/library/scoped_screens.dart';
 import 'package:immich_mobile/utils/people.utils.dart';
 import 'package:immich_mobile/widgets/common/person_sliver_app_bar.dart';
 
@@ -80,6 +81,12 @@ class _PersonPageState extends ConsumerState<PersonPage> {
           final user = ref.watch(currentUserProvider);
           if (user == null) {
             throw Exception('User must be logged in to view person timeline');
+          }
+
+          // SKYLAB(SL-002): the libraries chosen for the app
+          final scoped = skylabPersonTimeline(ref, _person);
+          if (scoped != null) {
+            return scoped;
           }
 
           final timelineService = ref.watch(timelineFactoryProvider).person(user.id, _person.id);

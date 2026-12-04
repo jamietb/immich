@@ -13,6 +13,7 @@ import 'package:immich_mobile/presentation/widgets/map/map.state.dart';
 import 'package:immich_mobile/presentation/widgets/timeline/timeline.widget.dart';
 import 'package:immich_mobile/providers/infrastructure/timeline.provider.dart';
 import 'package:immich_mobile/providers/user.provider.dart';
+import 'package:immich_mobile/skylab/library/scoped_screens.dart';
 
 class MapBottomSheet extends StatelessWidget {
   final Key? sheetKey;
@@ -50,7 +51,10 @@ class _ScopedMapTimeline extends StatelessWidget {
           }
 
           final withPartners = ref.watch(mapStateProvider.select((s) => s.withPartners));
-          final users = withPartners ? ref.watch(timelineUsersProvider).valueOrNull ?? [user.id] : [user.id];
+          // SKYLAB(SL-002): the libraries chosen for the app take precedence over the partner switch
+          final users =
+              skylabMapUsers(ref) ??
+              (withPartners ? ref.watch(timelineUsersProvider).valueOrNull ?? [user.id] : [user.id]);
 
           final optionsController = StreamController<TimelineMapOptions>.broadcast();
           ref.onDispose(optionsController.close);

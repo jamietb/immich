@@ -6,6 +6,9 @@ import 'package:immich_mobile/presentation/widgets/bottom_sheet/favorite_bottom_
 import 'package:immich_mobile/presentation/widgets/timeline/timeline.widget.dart';
 import 'package:immich_mobile/providers/infrastructure/timeline.provider.dart';
 import 'package:immich_mobile/providers/user.provider.dart';
+import 'package:immich_mobile/skylab/library/scoped_screens.dart';
+import 'package:immich_mobile/skylab/library/widgets/app_scope_notice.dart';
+import 'package:immich_mobile/skylab/library/widgets/app_scoped.dart';
 import 'package:immich_mobile/widgets/common/mesmerizing_sliver_app_bar.dart';
 
 @RoutePage()
@@ -22,14 +25,23 @@ class FavoritePage extends StatelessWidget {
             throw Exception('User must be logged in to access favorite');
           }
 
+          // SKYLAB(SL-002): the libraries chosen for the app
+          final scoped = skylabCategoryTimeline(ref, ScopedCategory.favourites);
+          if (scoped != null) {
+            return scoped;
+          }
+
           final timelineService = ref.watch(timelineFactoryProvider).favorite(user.id);
           ref.onDispose(timelineService.dispose);
           return timelineService;
         }),
       ],
-      child: Timeline(
-        appBar: MesmerizingSliverAppBar(title: context.t.favorites),
-        bottomSheet: const FavoriteBottomSheet(),
+      child: AppScoped(
+        child: Timeline(
+          appBar: MesmerizingSliverAppBar(title: context.t.favorites),
+          topSliverWidget: const AppScopeNotice(ownLibraryOnly: true),
+          bottomSheet: const FavoriteBottomSheet(),
+        ),
       ),
     );
   }

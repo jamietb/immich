@@ -17,20 +17,26 @@ import 'package:immich_mobile/skylab/partner_search/library_scope.provider.dart'
 import 'package:immich_mobile/skylab/partner_search/scoped_search.service.dart';
 import 'package:immich_mobile/skylab/partner_search/widgets/library_scope_picker.dart';
 
-/// Shown under the filter chips while a restricted scope is in effect, on the
-/// search screen and above the results alike.
+/// Shown under the filter chips while the search covers less than everything,
+/// on the search screen and above the results alike. Says whether the choice is
+/// the search screen's own or the app-wide one, and offers the way back.
 class LibraryScopeBanner extends ConsumerWidget {
   const LibraryScopeBanner({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final scopeState = ref.watch(skylabLibraryScopeProvider);
+    final prefsState = ref.watch(skylabLibraryPrefsProvider);
     final directory = ref.watch(skylabLibraryDirectoryProvider);
     final ownUserId = ref.watch(currentUserProvider.select((user) => user?.id));
-    final scope = scopeState.scope;
-    final removed = scopeState.removedLibraryNames;
+    final edited = ref.watch(skylabEditedSearchScopeProvider);
+    final scope = searchScopeOf(prefsState.prefs, edited);
+    // A choice that is not the app-wide one: the search screen's own, or the edited saved search's.
+    final isOwnChoice = edited == null ? prefsState.prefs.searchOverride != null : edited.fixed != null;
+    final removed = prefsState.removedLibraryNames;
 
-    if (scope.isAll && removed.isEmpty) {
+    // An own choice of "all libraries" still deserves a line when the rest of the app is narrower.
+    final overridesNarrowerApp = isOwnChoice && scope.isAll && !prefsState.prefs.global.isAll;
+    if (scope.isAll && removed.isEmpty && !overridesNarrowerApp) {
       return const SliverToBoxAdapter(child: SizedBox.shrink());
     }
 
@@ -59,27 +65,54 @@ class LibraryScopeBanner extends ConsumerWidget {
                     IconButton(
                       icon: const Icon(Icons.close_rounded, size: 18),
                       tooltip: context.t.close,
-                      onPressed: () => ref.read(skylabLibraryScopeProvider.notifier).acknowledgeRemovedLibraries(),
+                      onPressed: () => ref.read(skylabLibraryPrefsProvider.notifier).acknowledgeRemovedLibraries(),
                     ),
                   ],
                 ),
               ),
-            if (!scope.isAll)
+            if (!scope.isAll || overridesNarrowerApp)
               Row(
                 children: [
                   Icon(Icons.filter_alt_outlined, size: 18, color: context.colorScheme.primary),
                   const SizedBox(width: 8),
                   Expanded(
-                    child: Text(
-                      context.t.skylab_scope_banner(libraries: label),
-                      key: const Key('skylab_scope_banner'),
-                      style: context.textTheme.bodyMedium,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          context.t.skylab_scope_banner(libraries: label),
+                          key: const Key('skylab_scope_banner'),
+                          style: context.textTheme.bodyMedium,
+                        ),
+                        if (isOwnChoice)
+                          Text(
+                            context.t.skylab_scope_search_only,
+                            key: const Key('skylab_scope_search_only'),
+                            style: context.textTheme.bodySmall?.copyWith(color: context.colorScheme.onSurfaceVariant),
+                          ),
+                      ],
                     ),
                   ),
-                  TextButton(
-                    key: const Key('skylab_scope_banner_reset'),
-                    onPressed: () => unawaited(ref.read(skylabLibraryScopeProvider.notifier).reset()),
-                    child: Text(context.t.reset),
+                  // With a choice of its own the search returns to the app-wide one. Without, the
+                  // restriction is the app's, and the way to search wider is to choose here.
+                  // Flexible, so that at large text sizes the label wraps instead of overflowing.
+                  Flexible(
+                    child: TextButton(
+                      key: const Key('skylab_scope_banner_reset'),
+                      onPressed: () {
+                        if (!isOwnChoice) {
+                          unawaited(chooseSearchLibraries(context, ref));
+                        } else if (edited != null) {
+                          ref.read(skylabEditedSearchScopeProvider.notifier).state = const EditedSearchScope(null);
+                        } else {
+                          unawaited(ref.read(skylabLibraryPrefsProvider.notifier).setSearchOverride(null));
+                        }
+                      },
+                      child: Text(
+                        isOwnChoice ? context.t.skylab_scope_use_app_setting : context.t.skylab_scope_change,
+                        textAlign: TextAlign.end,
+                      ),
+                    ),
                   ),
                 ],
               ),
@@ -175,9 +208,15 @@ class ScopedSearchEmptyState extends ConsumerWidget {
             ? context.t.skylab_scope_no_partners
             : context.t.skylab_scope_empty,
         actionLabel: context.t.skylab_scope_choose,
-        onAction: () => unawaited(showLibraryScopeSheet(context)),
+        onAction: () => unawaited(chooseSearchLibraries(context, ref)),
         secondaryLabel: context.t.skylab_scope_all_libraries,
-        onSecondary: () => unawaited(ref.read(skylabLibraryScopeProvider.notifier).reset()),
+        onSecondary: () {
+          if (ref.read(skylabEditedSearchScopeProvider) != null) {
+            ref.read(skylabEditedSearchScopeProvider.notifier).state = const EditedSearchScope(LibraryScope.all());
+          } else {
+            unawaited(ref.read(skylabLibraryPrefsProvider.notifier).setSearchOverride(const LibraryScope.all()));
+          }
+        },
       );
     } else if (status.hasFailed) {
       message = _StatusMessage(

@@ -1,12 +1,16 @@
 // SL-001 – Partner Library Search Filtering.
 //
 // Immich v3.4.2 has no owner filter on its search endpoints (see
-// docs/skylab/partner-search.md), so a search limited to chosen libraries is
-// done here: server pages are fetched in the server's own order and only the
-// assets owned by the chosen libraries are kept. When a page holds too few of
-// them, more pages are fetched, up to a budget, so that sparse matches are still
-// found without downloading a whole library.
+// docs/skylab/partner-search.md), so a server search limited to chosen
+// libraries is done here: server pages are fetched in the server's own order and
+// only the assets owned by the chosen libraries are kept. When a page holds too
+// few of them, more pages are fetched, up to a budget, so that sparse matches
+// are still found without downloading a whole library.
+//
+// Since SL-004 the same scan also checks candidates against conditions the
+// server cannot evaluate (see search_executor.dart): [CandidateCheck].
 
+import 'package:collection/collection.dart';
 import 'package:flutter/foundation.dart';
 import 'package:immich_mobile/domain/models/asset/base_asset.model.dart';
 import 'package:immich_mobile/extensions/asset_extensions.dart';
@@ -17,6 +21,10 @@ import 'package:openapi/api.dart' show SearchResponseDto;
 
 /// Fetches one page of server search results. Matches `SearchApiRepository.search`.
 typedef SearchPageFetcher = Future<SearchResponseDto?> Function(SearchFilter filter, int page, {int? size});
+
+/// Says which of the server's candidates (asset IDs, already limited to the
+/// chosen owners) satisfy the conditions only the device can check.
+typedef CandidateCheck = Future<Set<String>> Function(List<String> assetIds);
 
 /// Why a [ScopedSearchService.fetch] call returned.
 enum ScopedSearchStop {
@@ -99,20 +107,23 @@ class ScopedSearchService {
 
   ScopedSearchService(this._fetchPage, {this.limits = const ScopedSearchLimits()});
 
-  /// Fetches server pages from [startPage] and keeps the assets [owners] accepts.
+  /// Fetches server pages from [startPage] and keeps the assets [owners] accepts
+  /// and, when given, [check] confirms.
   ///
-  /// With an unrestricted filter exactly one page is fetched, as upstream does.
-  /// Otherwise pages are fetched until [ScopedSearchLimits.minMatches] results
-  /// are in scope, the server runs out, or the budget is spent. [isCancelled] is
-  /// checked between requests so a superseded search stops early.
+  /// With an unrestricted filter and no check exactly one page is fetched, as
+  /// upstream does. Otherwise pages are fetched until
+  /// [ScopedSearchLimits.minMatches] results are kept, the server runs out, or
+  /// the budget is spent. [isCancelled] is checked between requests so a
+  /// superseded search stops early.
   Future<ScopedSearchResult> fetch({
     required SearchFilter filter,
     required OwnerFilter owners,
     required int startPage,
+    CandidateCheck? check,
     bool Function()? isCancelled,
   }) async {
     final smart = isSmartSearch(filter);
-    final restricted = !owners.isUnrestricted;
+    final restricted = !owners.isUnrestricted || check != null;
     final maxPages = !restricted ? 1 : (smart ? limits.maxSmartPages : limits.maxMetadataPages);
     final size = restricted && smart ? limits.smartPageSize : null;
 
@@ -143,14 +154,30 @@ class ScopedSearchService {
         return result(ScopedSearchStop.error, error: error);
       }
 
-      pagesFetched++;
       final items = response?.assets.items ?? const [];
-      scanned += items.length;
-      for (final item in items) {
-        if (owners.accepts(item.ownerId)) {
-          assets.add(item.toDto());
+      final inScope = [
+        for (final item in items)
+          if (owners.accepts(item.ownerId)) item,
+      ];
+      if (check == null || inScope.isEmpty) {
+        assets.addAll(inScope.map((item) => item.toDto()));
+      } else {
+        final Set<String> confirmed;
+        try {
+          confirmed = await check([for (final item in inScope) item.id]);
+        } catch (error, stack) {
+          _log.severe('Checking search candidates failed on page $page', error, stack);
+          return result(ScopedSearchStop.error, error: error);
         }
+        if (isCancelled?.call() ?? false) {
+          return result(ScopedSearchStop.cancelled);
+        }
+        // The server's order is kept.
+        assets.addAll(inScope.where((item) => confirmed.contains(item.id)).map((item) => item.toDto()));
       }
+      // Counted only now: a page whose check failed is fetched again on a retry.
+      pagesFetched++;
+      scanned += items.length;
 
       page = int.tryParse(response?.assets.nextPage ?? '');
       if (page == null || items.isEmpty) {
@@ -167,7 +194,7 @@ class ScopedSearchService {
   }
 }
 
-/// What the search screen needs to know about the current search besides its results.
+/// What a results screen needs to know about a search besides its results.
 @immutable
 class ScopedSearchStatus {
   /// How the latest fetch ended. Null before the first fetch completes.
@@ -176,7 +203,7 @@ class ScopedSearchStatus {
   /// Server results examined so far in this search.
   final int scanned;
 
-  /// Whether results are being filtered by owner.
+  /// Whether results are being filtered on the device (by owner or by other conditions).
   final bool restricted;
 
   /// Whether this is a smart (ranked) search.
@@ -185,18 +212,45 @@ class ScopedSearchStatus {
   /// Set when the chosen scope cannot be searched; no request was made.
   final ScopeProblem problem;
 
+  /// Whether the device's own database answered the search. Such a search is
+  /// complete, and [total] is exact.
+  final bool local;
+
+  /// The exact number of matches, when it is known.
+  final int? total;
+
+  /// Chosen libraries this search could not cover: the server leaves partners
+  /// that are hidden from the timeline out of smart search and text recognition.
+  final Set<String> uncoveredOwnerIds;
+
+  /// Whether a sort order was applied on the device to server results. It then
+  /// only orders what has been found so far.
+  final bool sortedOnDevice;
+
+  /// Whether the chosen sort order could not be applied: a server search does
+  /// not return file sizes or ratings to sort by.
+  final bool sortUnavailable;
+
   const ScopedSearchStatus({
     this.lastStop,
     this.scanned = 0,
     this.restricted = false,
     this.smart = false,
     this.problem = ScopeProblem.none,
+    this.local = false,
+    this.total,
+    this.uncoveredOwnerIds = const {},
+    this.sortedOnDevice = false,
+    this.sortUnavailable = false,
   });
 
   /// The scan stopped at its budget: more matches may exist further on.
   bool get isIncomplete => lastStop == ScopedSearchStop.budget;
 
   bool get hasFailed => lastStop == ScopedSearchStop.error;
+
+  /// Nothing that matches is missing from what the search has found or can still page to.
+  bool get isComplete => !hasFailed && (local || lastStop == ScopedSearchStop.exhausted);
 
   @override
   bool operator ==(Object other) =>
@@ -205,8 +259,24 @@ class ScopedSearchStatus {
       other.scanned == scanned &&
       other.restricted == restricted &&
       other.smart == smart &&
-      other.problem == problem;
+      other.problem == problem &&
+      other.local == local &&
+      other.total == total &&
+      other.sortedOnDevice == sortedOnDevice &&
+      other.sortUnavailable == sortUnavailable &&
+      const SetEquality<String>().equals(other.uncoveredOwnerIds, uncoveredOwnerIds);
 
   @override
-  int get hashCode => Object.hash(lastStop, scanned, restricted, smart, problem);
+  int get hashCode => Object.hash(
+    lastStop,
+    scanned,
+    restricted,
+    smart,
+    problem,
+    local,
+    total,
+    sortedOnDevice,
+    sortUnavailable,
+    const SetEquality<String>().hash(uncoveredOwnerIds),
+  );
 }

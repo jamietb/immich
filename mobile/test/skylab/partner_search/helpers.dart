@@ -1,9 +1,17 @@
-// Shared builders for the SL-001 tests: synthetic owners, assets and server pages.
+// Shared builders and fakes for the SkyLab tests (SL-001, SL-002, SL-004): synthetic owners,
+// assets, server pages, a fake search endpoint and a fake device database.
 
+import 'dart:async';
+
+import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:immich_mobile/domain/models/asset/base_asset.model.dart';
+import 'package:immich_mobile/domain/models/timeline.model.dart';
 import 'package:immich_mobile/domain/models/user.model.dart';
+import 'package:immich_mobile/domain/services/timeline.service.dart';
 import 'package:immich_mobile/models/search/search_filter.model.dart';
 import 'package:immich_mobile/skylab/partner_search/library_scope.model.dart';
+import 'package:immich_mobile/skylab/partner_search/library_scope.provider.dart';
+import 'package:immich_mobile/skylab/search/local_search.dart';
 import 'package:openapi/api.dart' as api;
 
 /// Stable synthetic user IDs. Tests assert on these, never on names.
@@ -13,30 +21,34 @@ const blakeId = '00000000-0000-4000-8000-0000000000b1';
 const caseyId = '00000000-0000-4000-8000-0000000000c1';
 const evanId = '00000000-0000-4000-8000-0000000000e1';
 
-User testUser(String id, String name) => User(
+User testUser(String id, String name, {AvatarColor avatarColor = AvatarColor.primary}) => User(
   id: id,
   name: name,
   email: '${name.toLowerCase().replaceAll(' ', '.')}@skylab.test',
   profileChangedAt: DateTime.utc(2026, 1, 1),
   hasProfileImage: false,
+  avatarColor: avatarColor,
 );
 
-PartnerLibrary partnerLibrary(String id, String name, {bool searchable = true}) =>
-    PartnerLibrary(user: testUser(id, name), searchable: searchable);
+PartnerLibrary partnerLibrary(String id, String name, {bool inTimeline = true}) =>
+    PartnerLibrary(user: testUser(id, name), inTimeline: inTimeline);
 
-LibraryDirectory directoryOf(Iterable<PartnerLibrary> partners) =>
-    LibraryDirectory(ownUserId: ownerId, partners: partners);
+LibraryDirectory directoryOf(Iterable<PartnerLibrary> partners, {String ownUserId = ownerId}) =>
+    LibraryDirectory(ownUserId: ownUserId, partners: partners);
 
-/// Alex and Blake are searchable, Casey shares but is not shown in the timeline.
-LibraryDirectory standardDirectory() => directoryOf([
+/// Alex and Blake are shown in the timeline, Casey shares but is hidden from it.
+/// Evan is nobody's partner: a stranger, or somebody who stopped sharing.
+LibraryDirectory standardDirectory({String ownUserId = ownerId}) => directoryOf([
   partnerLibrary(alexId, 'Alex Partner'),
   partnerLibrary(blakeId, 'Blake Partner'),
-  partnerLibrary(caseyId, 'Casey Hidden', searchable: false),
-]);
+  partnerLibrary(caseyId, 'Casey Hidden', inTimeline: false),
+], ownUserId: ownUserId);
 
-SearchFilter textFilter({String? filename, String? context}) => SearchFilter(
+SearchFilter textFilter({String? filename, String? context, String? description, String? ocr}) => SearchFilter(
   filename: filename,
   context: context,
+  description: description,
+  ocr: ocr,
   people: const {},
   location: const SearchLocationFilter(),
   camera: const SearchCameraFilter(),
@@ -80,6 +92,44 @@ api.AssetResponseDto assetDto(String owner, {String? id, String? checksum, Strin
   );
 }
 
+List<api.AssetResponseDto> ownedBy(String owner, int count) => [for (var i = 0; i < count; i++) assetDto(owner)];
+
+/// An asset as the device's database holds it. Every call makes a distinct
+/// asset unless [id] is given; later calls are older, like [assetDto].
+RemoteAsset remoteAsset(
+  String owner, {
+  String? id,
+  String? name,
+  DateTime? createdAt,
+  DateTime? uploadedAt,
+  int? width = 100,
+  int? height = 100,
+  int? durationMs,
+  AssetType type = AssetType.image,
+}) {
+  final n = _assetCounter++;
+  final assetId = id ?? 'asset-${n.toString().padLeft(6, '0')}';
+  final date = createdAt ?? DateTime.utc(2025, 1, 1).subtract(Duration(minutes: n));
+  return RemoteAsset(
+    id: assetId,
+    name: name ?? '$assetId.jpg',
+    ownerId: owner,
+    checksum: 'checksum-$assetId',
+    type: type,
+    createdAt: date,
+    updatedAt: date,
+    uploadedAt: uploadedAt,
+    width: width,
+    height: height,
+    durationMs: durationMs,
+    isEdited: false,
+  );
+}
+
+List<RemoteAsset> storedFor(String owner, int count, {String? name}) => [
+  for (var i = 0; i < count; i++) remoteAsset(owner, name: name),
+];
+
 api.SearchResponseDto searchResponse(List<api.AssetResponseDto> items, {int? nextPage}) => api.SearchResponseDto(
   albums: api.SearchAlbumResponseDto(count: 0, total: 0),
   assets: api.SearchAssetResponseDto(
@@ -109,6 +159,8 @@ class FakeSearchServer {
 
   FakeSearchServer(this.pages, {Set<int>? failingPages}) : failingPages = failingPages ?? {};
 
+  List<int> get requestedPages => [for (final request in requests) request.page];
+
   Future<api.SearchResponseDto?> fetch(SearchFilter filter, int page, {int? size}) async {
     requests.add((filter: filter, page: page, size: size));
     await beforeServe?.call(page);
@@ -121,6 +173,191 @@ class FakeSearchServer {
     return searchResponse(pages[page - 1], nextPage: page < pages.length ? page + 1 : null);
   }
 }
+
+/// What the fake device database was asked.
+enum LocalCallKind { count, page, filterIds, facets, timeline, places, personIdsIn }
+
+/// One recorded call to [FakeLocalSearch].
+class LocalCall {
+  final LocalCallKind kind;
+
+  /// The owners the call was limited to.
+  final Set<String> ownerIds;
+  final LocalSearchRequest? request;
+  final int? offset;
+  final int? limit;
+
+  /// The candidates of a `filterIds` call.
+  final List<String>? assetIds;
+
+  // Only for `timeline` calls.
+  final GroupAssetsBy? groupBy;
+  final TimelineOrigin? origin;
+  final bool? collapseStacks;
+
+  const LocalCall(
+    this.kind, {
+    required this.ownerIds,
+    this.request,
+    this.offset,
+    this.limit,
+    this.assetIds,
+    this.groupBy,
+    this.origin,
+    this.collapseStacks,
+  });
+
+  @override
+  String toString() => 'LocalCall(${kind.name}, ${ownerIds.length} owners, offset $offset, limit $limit)';
+}
+
+/// A hand-written stand-in for the device's database.
+///
+/// Like the real table it holds assets of every owner it ever saw, including
+/// people who do not share (any more), so a test notices when a query is not
+/// limited to the owners it was given. An asset matches a request when its
+/// owner is one of `request.ownerIds`, its name contains the file-name text of
+/// the base filter (if any) and [matches] agrees. Results are newest first.
+class FakeLocalSearch implements LocalAssetSearch {
+  final List<RemoteAsset> assets;
+
+  /// Decides the conditions this fake does not evaluate itself (advanced criteria and so on).
+  bool Function(LocalSearchRequest request, RemoteAsset asset)? matches;
+
+  /// Called before a call is answered: to delay it, to fail it or to cancel the search.
+  Future<void> Function(LocalCall call)? before;
+
+  final List<LocalCall> calls = [];
+
+  Map<String, List<ScopedPlace>> placesByOwner = {};
+  Map<String, Set<String>> peopleByOwner = {};
+  SearchFacets facetsAnswer = const SearchFacets();
+
+  FakeLocalSearch([Iterable<RemoteAsset> assets = const []]) : assets = assets.toList();
+
+  Iterable<LocalCall> callsOf(LocalCallKind kind) => calls.where((call) => call.kind == kind);
+
+  /// Every owner ID that appeared in any call.
+  Set<String> get requestedOwnerIds => {for (final call in calls) ...call.ownerIds};
+
+  List<RemoteAsset> _matching(LocalSearchRequest request) {
+    final text = request.query.base.filename?.toLowerCase() ?? '';
+    return assets
+        .where(
+          (asset) =>
+              request.ownerIds.contains(asset.ownerId) &&
+              (text.isEmpty || asset.name.toLowerCase().contains(text)) &&
+              (matches?.call(request, asset) ?? true),
+        )
+        .toList()
+      ..sort((a, b) {
+        final newest = b.createdAt.compareTo(a.createdAt);
+        return newest != 0 ? newest : a.id.compareTo(b.id);
+      });
+  }
+
+  Future<void> _record(LocalCall call) async {
+    calls.add(call);
+    await before?.call(call);
+  }
+
+  @override
+  Future<List<RemoteAsset>> page(LocalSearchRequest request, {required int offset, required int limit}) async {
+    await _record(
+      LocalCall(LocalCallKind.page, ownerIds: request.ownerIds, request: request, offset: offset, limit: limit),
+    );
+    return _matching(request).skip(offset).take(limit).toList();
+  }
+
+  @override
+  Future<int> count(LocalSearchRequest request) async {
+    await _record(LocalCall(LocalCallKind.count, ownerIds: request.ownerIds, request: request));
+    return _matching(request).length;
+  }
+
+  @override
+  Future<Set<String>> filterIds(LocalSearchRequest request, Iterable<String> assetIds) async {
+    final candidates = assetIds.toList();
+    await _record(
+      LocalCall(LocalCallKind.filterIds, ownerIds: request.ownerIds, request: request, assetIds: candidates),
+    );
+    final known = {for (final asset in _matching(request)) asset.id};
+    return candidates.where(known.contains).toSet();
+  }
+
+  @override
+  Future<SearchFacets> facets(Set<String> ownerIds) async {
+    await _record(LocalCall(LocalCallKind.facets, ownerIds: ownerIds));
+    return facetsAnswer;
+  }
+
+  @override
+  TimelineQuery timeline(
+    LocalSearchRequest request, {
+    required GroupAssetsBy groupBy,
+    required TimelineOrigin origin,
+    bool collapseStacks = false,
+  }) {
+    calls.add(
+      LocalCall(
+        LocalCallKind.timeline,
+        ownerIds: request.ownerIds,
+        request: request,
+        groupBy: groupBy,
+        origin: origin,
+        collapseStacks: collapseStacks,
+      ),
+    );
+    return (
+      assetSource: (int index, int count) async => _matching(request).skip(index).take(count).toList(),
+      bucketSource: () => Stream.value([Bucket(assetCount: _matching(request).length)]),
+      origin: origin,
+    );
+  }
+
+  @override
+  Future<List<ScopedPlace>> places(Set<String> ownerIds) async {
+    await _record(LocalCall(LocalCallKind.places, ownerIds: ownerIds));
+    return [for (final owner in ownerIds.toList()..sort()) ...?placesByOwner[owner]];
+  }
+
+  @override
+  Future<Set<String>> personIdsIn(Set<String> ownerIds) async {
+    await _record(LocalCall(LocalCallKind.personIdsIn, ownerIds: ownerIds));
+    return {for (final owner in ownerIds) ...?peopleByOwner[owner]};
+  }
+}
+
+/// A partner list the test controls directly, standing in for the synced database.
+class FixedDirectory extends LibraryDirectoryNotifier {
+  FixedDirectory(this._initial);
+
+  final LibraryDirectory? _initial;
+
+  /// How often the server was asked for the partner list.
+  int refreshes = 0;
+
+  /// What a refresh from the server brings, when set.
+  LibraryDirectory? Function()? onRefresh;
+
+  @override
+  LibraryDirectory? build() => _initial;
+
+  @override
+  Future<void> refresh() async {
+    refreshes++;
+    final fresh = onRefresh?.call();
+    if (fresh != null) {
+      state = fresh;
+    }
+  }
+
+  void replace(LibraryDirectory? directory) => state = directory;
+}
+
+/// The override that puts [directory] in place of the partner list.
+Override fixedDirectoryOverride(FixedDirectory directory) =>
+    skylabLibraryDirectoryProvider.overrideWith(() => directory);
 
 extension OwnerIds on Iterable<BaseAsset> {
   /// Owner IDs of the results, in result order.

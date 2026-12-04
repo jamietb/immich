@@ -4,6 +4,7 @@ import 'package:immich_mobile/providers/infrastructure/db.provider.dart';
 import 'package:immich_mobile/providers/user.provider.dart';
 import 'package:immich_mobile/repositories/asset_api.repository.dart';
 import 'package:immich_mobile/repositories/asset_media.repository.dart';
+import 'package:immich_mobile/skylab/library/scoped_screens.dart';
 
 final assetServiceProvider = Provider((ref) {
   final db = ref.watch(driftProvider);
@@ -23,6 +24,12 @@ final placesProvider = FutureProvider<List<(String, String)>>((ref) {
 
   if (auth == null) {
     return Future.value(const []);
+  }
+
+  // SKYLAB(SL-002): the libraries chosen for the app
+  final scoped = skylabPlaces(ref);
+  if (scoped != null) {
+    return scoped;
   }
 
   return assetService.getPlaces(auth.id);

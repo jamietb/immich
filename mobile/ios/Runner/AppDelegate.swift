@@ -33,6 +33,8 @@ import native_video_player
     BackgroundWorkerFgHostApiSetup.setUp(binaryMessenger: messenger, api: BackgroundWorkerApiImpl())
     ConnectivityApiSetup.setUp(binaryMessenger: messenger, api: ConnectivityApiImpl())
     NetworkApiSetup.setUp(binaryMessenger: messenger, api: NetworkApiImpl())
+    // SKYLAB(SL-003): file picker for importing smart collections
+    SkylabFilesApi.register(messenger: messenger)
   }
 
   public static func cancelPlugins(with engine: FlutterEngine) {

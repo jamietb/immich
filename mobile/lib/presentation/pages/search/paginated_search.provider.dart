@@ -7,6 +7,9 @@ import 'package:immich_mobile/models/search/search_filter.model.dart';
 import 'package:immich_mobile/providers/infrastructure/db.provider.dart';
 import 'package:immich_mobile/skylab/partner_search/library_scope.provider.dart';
 import 'package:immich_mobile/skylab/partner_search/scoped_search.service.dart';
+import 'package:immich_mobile/skylab/search/search_executor.dart';
+import 'package:immich_mobile/skylab/search/search_session.provider.dart';
+import 'package:immich_mobile/skylab/search/skylab_query.dart';
 
 final searchPreFilterProvider = NotifierProvider<SearchFilterProvider, SearchFilter?>(SearchFilterProvider.new);
 
@@ -42,31 +45,31 @@ class SearchState {
 }
 
 final paginatedSearchProvider = StateNotifierProvider<PaginatedSearchNotifier, SearchState>(
-  // SKYLAB(SL-001): searches go through the scoped search so the chosen libraries are honoured
+  // SKYLAB(SL-001, SL-004): searches run through the fork's executor, so the chosen libraries
+  // and the advanced filters are honoured
   (ref) => PaginatedSearchNotifier(
-    ref.watch(skylabScopedSearchServiceProvider),
+    ref.watch(skylabSearchExecutorProvider),
     ref.watch(driftProvider).remoteAssetRepository,
     ref.watch(skylabSearchScopeResolverProvider),
+    () => ref.read(skylabSearchExtrasProvider),
   ),
 );
 
 class PaginatedSearchNotifier extends StateNotifier<SearchState> {
-  final ScopedSearchService _scopedSearch;
+  final SkylabSearchExecutor _executor;
   final RemoteAssetRepository _remoteAssetRepository;
   final SearchScopeResolver _resolveScope;
+  final SearchScreenExtras Function() _readExtras;
   final _assetCountController = StreamController<int>.broadcast();
 
   StreamSubscription<Set<String>>? _deletedIdsSubscription;
-  List<BaseAsset> _results = const [];
-  int? _nextPage = 1;
 
   // SKYLAB(SL-001): bumped by [clear] so a superseded search can tell its results are stale
   int _generation = 0;
-  ScopedSearchStatus _status = const ScopedSearchStatus();
+  final SearchAccumulator _accumulator = SearchAccumulator();
   Set<String> _deletedIds = const {};
-  final Set<String> _seenIds = {};
 
-  PaginatedSearchNotifier(this._scopedSearch, this._remoteAssetRepository, this._resolveScope)
+  PaginatedSearchNotifier(this._executor, this._remoteAssetRepository, this._resolveScope, this._readExtras)
     : super(const SearchState());
 
   Stream<int> get assetCount => _assetCountController.stream.distinct();
@@ -76,48 +79,35 @@ class PaginatedSearchNotifier extends StateNotifier<SearchState> {
       return;
     }
 
-    // SKYLAB(SL-001): the rest of this method differs from upstream. Results are filtered to the
-    // chosen libraries, a superseded search is dropped, and failures are reported instead of hidden.
+    // SKYLAB(SL-001, SL-004): the rest of this method differs from upstream. The search is
+    // planned and run by the fork's executor, a superseded search is dropped, and failures are
+    // reported instead of hidden.
     final generation = _generation;
     bool isStale() => !mounted || generation != _generation;
-    final startPage = state.nextPage!;
-    final smart = isSmartSearch(filter);
+    final isFirstBatch = _accumulator.cursor == null;
+    final extras = _readExtras();
+    final query = SkylabQuery(base: filter, advanced: extras.criteria, sort: extras.sort);
 
-    state = SearchState(assets: state.assets, nextPage: startPage, isLoading: true, skylab: state.skylab);
+    state = SearchState(assets: state.assets, nextPage: state.nextPage, isLoading: true, skylab: state.skylab);
 
-    final scope = await _resolveScope(refreshPartners: startPage == 1);
+    final scope = await _resolveScope(refreshPartners: isFirstBatch);
     if (isStale()) {
       return;
     }
 
     if (!scope.canSearch) {
       // Nothing is requested: an unusable scope is never widened to other libraries.
-      _status = ScopedSearchStatus(restricted: true, smart: smart, problem: scope.problem);
+      _accumulator.applyProblem(scope.problem, ranked: filter.isRanked);
       _emit(_deletedIds);
       return;
     }
 
-    final result = await _scopedSearch.fetch(
-      filter: filter,
-      owners: scope.owners,
-      startPage: startPage,
-      isCancelled: isStale,
-    );
-    if (isStale() || result.stop == ScopedSearchStop.cancelled) {
+    final batch = await _executor.fetch(query: query, scope: scope, cursor: _accumulator.cursor, isCancelled: isStale);
+    if (isStale() || batch.stop == ScopedSearchStop.cancelled) {
       return;
     }
 
-    // Offset paging can repeat an asset when the library changes between requests. Only the same
-    // asset ID counts as a repeat: equal checksums under different owners are distinct results.
-    final fresh = result.assets.where((asset) => _seenIds.add(asset.id)).toList(growable: false);
-    _results = [..._results, ...fresh];
-    _nextPage = result.nextPage;
-    _status = ScopedSearchStatus(
-      lastStop: result.stop,
-      scanned: _status.scanned + result.scanned,
-      restricted: scope.isRestricted,
-      smart: smart,
-    );
+    _accumulator.apply(batch, query: query);
     _emit(_deletedIds);
     _watchDeletedIds(filter.display.isArchive ? AssetVisibility.archive : AssetVisibility.timeline);
   }
@@ -125,29 +115,31 @@ class PaginatedSearchNotifier extends StateNotifier<SearchState> {
   void clear() {
     unawaited(_deletedIdsSubscription?.cancel());
     _deletedIdsSubscription = null;
-    _results = const [];
-    _nextPage = 1;
     // SKYLAB(SL-001)
     _generation++;
-    _status = const ScopedSearchStatus();
-    _seenIds.clear();
+    _accumulator.reset();
     _emit(const {});
   }
 
   void _watchDeletedIds(AssetVisibility visibility) {
     unawaited(_deletedIdsSubscription?.cancel());
 
-    final ids = _results.whereType<RemoteAsset>().map((asset) => asset.id);
+    final ids = _accumulator.results.map((asset) => asset.id);
     _deletedIdsSubscription = _remoteAssetRepository.watchDeletedAssetIds(ids, visibility).listen(_emit);
   }
 
   void _emit(Set<String> deletedIds) {
     _deletedIds = deletedIds;
-    final visible = deletedIds.isEmpty
-        ? _results
-        : _results.where((asset) => asset is! RemoteAsset || !deletedIds.contains(asset.id)).toList(growable: false);
+    final results = _accumulator.results;
+    final List<BaseAsset> visible = deletedIds.isEmpty
+        ? results
+        : results.where((asset) => !deletedIds.contains(asset.id)).toList(growable: false);
 
-    state = SearchState(assets: visible, nextPage: _nextPage, skylab: _status);
+    state = SearchState(
+      assets: visible,
+      nextPage: _accumulator.hasMore ? (_accumulator.cursor?.position ?? 1) : null,
+      skylab: _accumulator.status,
+    );
     _assetCountController.add(visible.length);
   }
 

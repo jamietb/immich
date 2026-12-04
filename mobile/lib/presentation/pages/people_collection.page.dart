@@ -10,6 +10,7 @@ import 'package:immich_mobile/extensions/string_extensions.dart';
 import 'package:immich_mobile/generated/translations.g.dart';
 import 'package:immich_mobile/presentation/widgets/images/remote_image_provider.dart';
 import 'package:immich_mobile/routing/router.dart';
+import 'package:immich_mobile/skylab/library/scoped_screens.dart';
 import 'package:immich_mobile/utils/image_url_builder.dart';
 import 'package:immich_mobile/utils/people.utils.dart';
 import 'package:immich_mobile/widgets/common/search_field.dart';
@@ -35,6 +36,8 @@ class _PeopleCollectionPageState extends ConsumerState<PeopleCollectionPage> {
   @override
   Widget build(BuildContext context) {
     final people = ref.watch(Store.people.all());
+    // SKYLAB(SL-002): only people who appear in the libraries chosen for the app
+    final inScope = ref.watch(skylabPeopleInScopeProvider);
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -65,7 +68,8 @@ class _PeopleCollectionPageState extends ConsumerState<PeopleCollectionPage> {
           ),
           body: SafeArea(
             child: people.when(
-              data: (people) {
+              data: (everyone) {
+                final people = everyone.where((person) => skylabPersonShown(inScope, person.id)).toList();
                 final List<Person> filtered;
                 if (_search != null) {
                   filtered = people.where((person) {

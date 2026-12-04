@@ -1,8 +1,12 @@
-// SL-001 – Partner Library Search Filtering.
+// SL-001 / SL-002 – library choices.
 //
-// Remembers the chosen search scope per server and account, in a small JSON file
+// Remembers the chosen libraries per server and account, in a small JSON file
 // in the app's own support directory. It is kept apart from upstream's store so
 // the fork adds no database migration and upstream merges cannot disturb it.
+//
+// File format, version 2: {"version": 2, "accounts": {"<server>|<user id>": <LibraryPreferences>}}.
+// Version 1 (release 001) stored a bare search scope per account; it is read
+// as that account's search choice and rewritten in the new shape on the next save.
 
 import 'dart:async';
 import 'dart:convert';
@@ -22,26 +26,26 @@ String libraryScopeAccountKey({required String? serverUrl, required String userI
 }
 
 abstract interface class LibraryScopeStore {
-  /// The stored scope for [accountKey], or null when nothing was ever chosen.
-  Future<LibraryScope?> read(String accountKey);
+  /// The stored choices for [accountKey], or null when nothing was ever chosen.
+  Future<LibraryPreferences?> read(String accountKey);
 
-  Future<void> write(String accountKey, LibraryScope scope);
+  Future<void> write(String accountKey, LibraryPreferences preferences);
 }
 
-/// Keeps scopes in memory only. Used in tests and as a fallback.
+/// Keeps choices in memory only. Used in tests and as a fallback.
 class MemoryLibraryScopeStore implements LibraryScopeStore {
-  final Map<String, LibraryScope> _scopes = {};
+  final Map<String, LibraryPreferences> _preferences = {};
 
   @override
-  Future<LibraryScope?> read(String accountKey) async => _scopes[accountKey];
+  Future<LibraryPreferences?> read(String accountKey) async => _preferences[accountKey];
 
   @override
-  Future<void> write(String accountKey, LibraryScope scope) async => _scopes[accountKey] = scope;
+  Future<void> write(String accountKey, LibraryPreferences preferences) async => _preferences[accountKey] = preferences;
 }
 
 class FileLibraryScopeStore implements LibraryScopeStore {
   static const _fileName = 'library_scope.json';
-  static const _version = 1;
+  static const _version = 2;
 
   final Future<Directory> Function() _directory;
   final _log = Logger('FileLibraryScopeStore');
@@ -68,8 +72,8 @@ class FileLibraryScopeStore implements LibraryScopeStore {
         return Map<String, Object?>.from(json['accounts'] as Map);
       }
     } catch (error, stack) {
-      // A damaged file means "nothing chosen yet": the search falls back to the default scope.
-      _log.warning('Could not read the stored search scope', error, stack);
+      // A damaged file means "nothing chosen yet": the app falls back to the default scope.
+      _log.warning('Could not read the stored library choices', error, stack);
     }
     return {};
   }
@@ -81,13 +85,13 @@ class FileLibraryScopeStore implements LibraryScopeStore {
   }
 
   @override
-  Future<LibraryScope?> read(String accountKey) =>
-      _enqueue(() async => LibraryScope.fromJson((await _readAccounts())[accountKey]));
+  Future<LibraryPreferences?> read(String accountKey) =>
+      _enqueue(() async => LibraryPreferences.fromJson((await _readAccounts())[accountKey]));
 
   @override
-  Future<void> write(String accountKey, LibraryScope scope) => _enqueue(() async {
+  Future<void> write(String accountKey, LibraryPreferences preferences) => _enqueue(() async {
     final accounts = await _readAccounts();
-    accounts[accountKey] = scope.toJson();
+    accounts[accountKey] = preferences.toJson();
     final file = await _file();
     final temporary = File('${file.path}.tmp');
     await temporary.writeAsString(jsonEncode({'version': _version, 'accounts': accounts}), flush: true);

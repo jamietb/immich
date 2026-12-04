@@ -1,0 +1,352 @@
+// SL-002 / SL-003 / SL-004 – how a search is carried out.
+//
+// One place decides, for every search in the app (the search screen and smart
+// collections alike), who answers it:
+//
+//   * the server alone, exactly as upstream does, when no fork feature is in
+//     use (all libraries, no advanced filter, default order);
+//   * the device's own database, when the search has no part that needs the
+//     server. The answer is exact and complete, has a true count and works
+//     offline;
+//   * the server for candidates plus the device for checking them, when the
+//     search needs something only the server has (smart ranking, text
+//     recognition, tags). Candidates are scanned page by page in the server's
+//     order, within a budget, and the result says honestly whether everything
+//     was checked.
+//
+// See docs/skylab/advanced-search.md.
+
+import 'package:flutter/foundation.dart';
+import 'package:immich_mobile/domain/models/asset/base_asset.model.dart';
+import 'package:immich_mobile/models/search/search_filter.model.dart';
+import 'package:immich_mobile/skylab/partner_search/library_scope.model.dart';
+import 'package:immich_mobile/skylab/partner_search/scoped_search.service.dart';
+import 'package:immich_mobile/skylab/search/local_search.dart';
+import 'package:immich_mobile/skylab/search/skylab_query.dart';
+import 'package:logging/logging.dart';
+
+/// Who supplies the results of a search.
+enum SearchPlanKind {
+  /// The device's database.
+  local,
+
+  /// Server pages, filtered on the device where needed.
+  server,
+}
+
+/// Where the next batch of a search starts.
+@immutable
+class SearchCursor {
+  final SearchPlanKind kind;
+
+  /// A server page number, or an offset into the local result.
+  final int position;
+
+  const SearchCursor(this.kind, this.position);
+
+  @override
+  bool operator ==(Object other) => other is SearchCursor && other.kind == kind && other.position == position;
+
+  @override
+  int get hashCode => Object.hash(kind, position);
+
+  @override
+  String toString() => 'SearchCursor(${kind.name} $position)';
+}
+
+/// One batch of results.
+@immutable
+class SearchBatch {
+  final List<RemoteAsset> assets;
+
+  /// Where to continue, or null when there is nothing more. After an error it
+  /// points at the part that failed, so a retry resumes there.
+  final SearchCursor? next;
+  final SearchPlanKind kind;
+  final ScopedSearchStop stop;
+
+  /// Server results examined for this batch.
+  final int scanned;
+
+  /// The exact number of matches. Only known for local searches, on their first batch.
+  final int? total;
+
+  /// Whether the device filtered anything (owners or other conditions).
+  final bool restricted;
+
+  /// Chosen libraries the server could not cover for this search.
+  final Set<String> uncoveredOwnerIds;
+  final Object? error;
+
+  const SearchBatch({
+    required this.assets,
+    required this.next,
+    required this.kind,
+    required this.stop,
+    this.scanned = 0,
+    this.total,
+    this.restricted = false,
+    this.uncoveredOwnerIds = const {},
+    this.error,
+  });
+}
+
+/// An order the device can apply to results it already holds, or null when the
+/// order needs data the results do not carry (file size and rating live in EXIF).
+Comparator<RemoteAsset>? deviceComparator(SearchSort sort) {
+  int byIdentity(RemoteAsset a, RemoteAsset b) {
+    final newest = b.createdAt.compareTo(a.createdAt);
+    return newest != 0 ? newest : a.id.compareTo(b.id);
+  }
+
+  /// Larger first, unknown last.
+  Comparator<RemoteAsset> descending(num? Function(RemoteAsset asset) value) => (a, b) {
+    final left = value(a);
+    final right = value(b);
+    if (left == null || right == null) {
+      return left == right ? byIdentity(a, b) : (left == null ? 1 : -1);
+    }
+    final order = right.compareTo(left);
+    return order != 0 ? order : byIdentity(a, b);
+  };
+
+  switch (sort) {
+    case SearchSort.automatic:
+    case SearchSort.fileSizeLargest:
+    case SearchSort.ratingHighest:
+      return null;
+    case SearchSort.takenNewest:
+      return byIdentity;
+    case SearchSort.takenOldest:
+      return (a, b) => byIdentity(b, a);
+    case SearchSort.uploadedNewest:
+      return descending((asset) => asset.uploadedAt?.millisecondsSinceEpoch);
+    case SearchSort.fileName:
+      return (a, b) {
+        final order = a.name.toLowerCase().compareTo(b.name.toLowerCase());
+        return order != 0 ? order : byIdentity(a, b);
+      };
+    case SearchSort.resolutionHighest:
+      return descending((asset) => asset.width == null || asset.height == null ? null : asset.width! * asset.height!);
+    case SearchSort.durationLongest:
+      return descending((asset) => asset.durationMs);
+  }
+}
+
+class SkylabSearchExecutor {
+  /// Rows read from the device's database per batch.
+  static const localPageSize = 500;
+
+  final ScopedSearchService _server;
+  final LocalAssetSearch _local;
+  final DateTime Function() _now;
+  final _log = Logger('SkylabSearchExecutor');
+
+  SkylabSearchExecutor({required this._server, required this._local, this._now = DateTime.now});
+
+  /// Who answers [query] under [scope].
+  SearchPlanKind planFor(SkylabQuery query, ResolvedLibraryScope scope) {
+    if (query.base.needsServer) {
+      return SearchPlanKind.server;
+    }
+    // With no fork feature in use the request is exactly upstream's.
+    final upstreamOnly = !scope.isRestricted && query.advanced.isEmpty && query.sort == SearchSort.automatic;
+    return upstreamOnly ? SearchPlanKind.server : SearchPlanKind.local;
+  }
+
+  /// Fetches the next batch of [query] within [scope], from [cursor] (null starts over).
+  ///
+  /// The caller must not call this for an empty query or for a scope with a problem.
+  Future<SearchBatch> fetch({
+    required SkylabQuery query,
+    required ResolvedLibraryScope scope,
+    SearchCursor? cursor,
+    bool Function()? isCancelled,
+  }) {
+    final kind = cursor?.kind ?? planFor(query, scope);
+    return kind == SearchPlanKind.local
+        ? _fetchLocal(query, scope, cursor?.position ?? 0, isCancelled)
+        : _fetchServer(query, scope, cursor?.position ?? 1, isCancelled);
+  }
+
+  Future<SearchBatch> _fetchLocal(
+    SkylabQuery query,
+    ResolvedLibraryScope scope,
+    int offset,
+    bool Function()? isCancelled,
+  ) async {
+    final request = LocalSearchRequest(
+      query: query,
+      ownerIds: scope.ownerIds,
+      currentUserId: scope.ownUserId,
+      now: _now(),
+    );
+    try {
+      final total = offset == 0 ? await _local.count(request) : null;
+      final assets = await _local.page(request, offset: offset, limit: localPageSize);
+      if (isCancelled?.call() ?? false) {
+        return SearchBatch(
+          assets: const [],
+          next: SearchCursor(SearchPlanKind.local, offset),
+          kind: SearchPlanKind.local,
+          stop: ScopedSearchStop.cancelled,
+        );
+      }
+      final more = assets.length == localPageSize;
+      return SearchBatch(
+        assets: assets,
+        next: more ? SearchCursor(SearchPlanKind.local, offset + assets.length) : null,
+        kind: SearchPlanKind.local,
+        stop: more ? ScopedSearchStop.enough : ScopedSearchStop.exhausted,
+        total: total,
+        restricted: scope.isRestricted || !query.advanced.isEmpty,
+      );
+    } catch (error, stack) {
+      _log.severe('Local search failed at offset $offset', error, stack);
+      return SearchBatch(
+        assets: const [],
+        next: SearchCursor(SearchPlanKind.local, offset),
+        kind: SearchPlanKind.local,
+        stop: ScopedSearchStop.error,
+        error: error,
+      );
+    }
+  }
+
+  Future<SearchBatch> _fetchServer(
+    SkylabQuery query,
+    ResolvedLibraryScope scope,
+    int page,
+    bool Function()? isCancelled,
+  ) async {
+    // The server leaves partners that are hidden from the timeline out of its search.
+    final uncovered = scope.isRestricted ? scope.notServerSearchable : const <String>{};
+    final restricted = scope.isRestricted || !query.advanced.isEmpty;
+    if (scope.isRestricted && scope.serverOwnerIds.isEmpty) {
+      return SearchBatch(
+        assets: const [],
+        next: null,
+        kind: SearchPlanKind.server,
+        stop: ScopedSearchStop.exhausted,
+        restricted: true,
+        uncoveredOwnerIds: uncovered,
+      );
+    }
+
+    CandidateCheck? check;
+    if (!query.advanced.isEmpty) {
+      // The server has already applied the upstream filters. Only the extra
+      // conditions are checked here, against the same kind of assets (archived or not).
+      final extras = SkylabQuery(
+        base: emptySearchFilter().copyWith(
+          display: SearchDisplayFilters(
+            isNotInAlbum: false,
+            isArchive: query.base.display.isArchive,
+            isFavorite: false,
+          ),
+        ),
+        advanced: query.advanced,
+      );
+      final request = LocalSearchRequest(
+        query: extras,
+        ownerIds: scope.serverOwnerIds,
+        currentUserId: scope.ownUserId,
+        now: _now(),
+      );
+      check = (assetIds) => _local.filterIds(request, assetIds);
+    }
+
+    final result = await _server.fetch(
+      filter: query.base,
+      owners: scope.owners,
+      startPage: page,
+      check: check,
+      isCancelled: isCancelled,
+    );
+    return SearchBatch(
+      assets: result.assets,
+      next: result.nextPage == null ? null : SearchCursor(SearchPlanKind.server, result.nextPage!),
+      kind: SearchPlanKind.server,
+      stop: result.stop,
+      scanned: result.scanned,
+      restricted: restricted,
+      uncoveredOwnerIds: uncovered,
+      error: result.error,
+    );
+  }
+}
+
+/// Collects the batches of one search into the list a results screen shows.
+///
+/// Offset paging can repeat an asset when the library changes between requests.
+/// Only the same asset ID counts as a repeat: equal pictures under different
+/// owners are distinct results.
+class SearchAccumulator {
+  List<RemoteAsset> _results = const [];
+  final Set<String> _seenIds = {};
+  SearchCursor? _cursor;
+  bool _started = false;
+  ScopedSearchStatus _status = const ScopedSearchStatus();
+
+  List<RemoteAsset> get results => _results;
+
+  SearchCursor? get cursor => _cursor;
+
+  ScopedSearchStatus get status => _status;
+
+  /// Whether another fetch could bring more results.
+  bool get hasMore => !_started || _cursor != null;
+
+  void reset() {
+    _results = const [];
+    _seenIds.clear();
+    _cursor = null;
+    _started = false;
+    _status = const ScopedSearchStatus();
+  }
+
+  /// Records that the scope cannot be searched. Nothing was requested, and what
+  /// was found while it could be searched goes: it may belong to a library that
+  /// is no longer shared.
+  void applyProblem(ScopeProblem problem, {required bool ranked}) {
+    _results = const [];
+    _seenIds.clear();
+    _started = true;
+    _cursor = null;
+    _status = ScopedSearchStatus(restricted: true, smart: ranked, problem: problem);
+  }
+
+  void apply(SearchBatch batch, {required SkylabQuery query}) {
+    _started = true;
+    _cursor = batch.next;
+    final fresh = batch.assets.where((asset) => _seenIds.add(asset.id));
+    var results = [..._results, ...fresh];
+
+    // The device's database returns results in the asked order. Server results
+    // come in the server's order and can only be re-ordered among themselves.
+    var sortedOnDevice = false;
+    var sortUnavailable = false;
+    if (batch.kind == SearchPlanKind.server && query.sort != SearchSort.automatic) {
+      final comparator = deviceComparator(query.sort);
+      if (comparator != null) {
+        results = results..sort(comparator);
+        sortedOnDevice = true;
+      } else {
+        // File size and rating are not part of what the server returns for a search.
+        sortUnavailable = true;
+      }
+    }
+    _results = results;
+    _status = ScopedSearchStatus(
+      lastStop: batch.stop,
+      scanned: _status.scanned + batch.scanned,
+      restricted: batch.restricted,
+      smart: query.base.isRanked,
+      local: batch.kind == SearchPlanKind.local,
+      total: batch.total ?? _status.total,
+      uncoveredOwnerIds: batch.uncoveredOwnerIds,
+      sortedOnDevice: sortedOnDevice,
+      sortUnavailable: sortUnavailable,
+    );
+  }
+}

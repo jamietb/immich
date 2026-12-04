@@ -25,6 +25,10 @@ import 'package:immich_mobile/routing/router.dart';
 import 'package:immich_mobile/skylab/partner_search/library_scope.provider.dart';
 import 'package:immich_mobile/skylab/partner_search/widgets/library_scope_picker.dart';
 import 'package:immich_mobile/skylab/partner_search/widgets/scoped_search_status.dart';
+import 'package:immich_mobile/skylab/search/search_session.provider.dart';
+import 'package:immich_mobile/skylab/search/skylab_query.dart';
+import 'package:immich_mobile/skylab/search/widgets/search_page_extras.dart';
+import 'package:immich_mobile/skylab/search/widgets/search_page_support.dart';
 import 'package:immich_mobile/widgets/common/feature_check.dart';
 import 'package:immich_mobile/widgets/common/search_field.dart';
 import 'package:immich_mobile/widgets/common/tag_picker.dart';
@@ -92,7 +96,8 @@ class SearchPage extends HookConsumerWidget {
 
       ref.read(paginatedSearchProvider.notifier).clear();
 
-      if (!f.isEmpty) {
+      // SKYLAB(SL-004): advanced filters on their own are a search too
+      if (skylabHasSearch(ref, f)) {
         unawaited(ref.read(paginatedSearchProvider.notifier).search(f));
       }
     }
@@ -107,7 +112,18 @@ class SearchPage extends HookConsumerWidget {
         return;
       }
       ref.read(paginatedSearchProvider.notifier).clear();
-      if (!filter.value.isEmpty) {
+      if (skylabHasSearch(ref, filter.value)) {
+        loadMoreSearchResults();
+      }
+    });
+
+    // SKYLAB(SL-004): changed advanced filters or a changed sort order re-run the current search
+    ref.listen(skylabSearchExtrasProvider, (previous, next) {
+      if (previous?.criteria == next.criteria && previous?.sort == next.sort) {
+        return;
+      }
+      ref.read(paginatedSearchProvider.notifier).clear();
+      if (skylabHasSearch(ref, filter.value)) {
         loadMoreSearchResults();
       }
     });
@@ -129,6 +145,20 @@ class SearchPage extends HookConsumerWidget {
           : null;
       final tagLabel = (preFilter.tags ?? const <Tag>{}).map((tag) => tag.value).join(', ');
       tagCurrentFilterWidget.value = tagLabel.isNotEmpty ? Text(tagLabel, style: context.textTheme.labelLarge) : null;
+
+      // SKYLAB(SL-003): a saved search brings its text and all of its filters. Show them on the
+      // search field and on the chips, as if they had been chosen here.
+      final labels = skylabPreFilterLabels(context, preFilter);
+      textSearchController.text = labels.text;
+      selectedTextSearchType.value = labels.textType ?? selectedTextSearchType.value;
+      peopleCurrentFilterWidget.value = skylabChipLabel(context, labels.people);
+      dateRangeCurrentFilterWidget.value = skylabChipLabel(context, labels.date);
+      cameraCurrentFilterWidget.value = skylabChipLabel(context, labels.camera);
+      mediaTypeCurrentFilterWidget.value = skylabChipLabel(context, labels.mediaType);
+      ratingCurrentFilterWidget.value = skylabChipLabel(context, labels.rating);
+      displayOptionCurrentFilterWidget.value = skylabChipLabel(context, labels.display);
+      locationCurrentFilterWidget.value = skylabChipLabel(context, labels.location);
+
       search(preFilter);
     }
 
@@ -672,6 +702,8 @@ class SearchPage extends HookConsumerWidget {
                   children: [
                     // SKYLAB(SL-001)
                     const LibraryScopeChip(),
+                    // SKYLAB(SL-004)
+                    AdvancedSearchChip(ranked: filter.value.isRanked),
                     SearchFilterChip(
                       icon: Icons.people_alt_outlined,
                       onTap: showPeoplePicker,
@@ -728,9 +760,12 @@ class SearchPage extends HookConsumerWidget {
               ),
             ),
           ),
+          // SKYLAB(SL-003, SL-004): active advanced filters, result count, save as smart collection
+          SearchExtrasBar(filter: filter.value),
           // SKYLAB(SL-001)
           const LibraryScopeBanner(),
-          if (filter.value.isEmpty)
+          // SKYLAB(SL-004): advanced filters on their own are a search too
+          if (filter.value.isEmpty && ref.watch(skylabSearchExtrasProvider.select((extras) => extras.criteria.isEmpty)))
             const _SearchSuggestions()
           else
             _SearchResultGrid(onScrollEnd: () => loadMoreSearchResults()),

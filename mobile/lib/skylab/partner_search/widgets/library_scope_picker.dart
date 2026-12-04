@@ -1,8 +1,8 @@
-// SL-001 – Partner Library Search Filtering.
+// SL-001 / SL-002 – choosing libraries.
 //
-// The "Search libraries" control on the search screen: a chip that shows the
-// current scope and a bottom sheet for choosing libraries. Built from the same
-// pieces as the other search filters so it looks and behaves like them.
+// One sheet for every place a set of libraries is chosen: the whole app, the
+// search screen alone, or a smart collection. Built from the same pieces as the
+// other search filters so it looks and behaves like them.
 
 import 'dart:async';
 
@@ -19,7 +19,7 @@ import 'package:immich_mobile/widgets/common/user_circle_avatar.dart';
 import 'package:immich_mobile/widgets/search/search_filter/search_filter_chip.dart';
 import 'package:immich_mobile/widgets/search/search_filter/search_filter_utils.dart';
 
-/// A short description of [scope] for the chip and the results banner.
+/// A short description of [scope] for chips, buttons and banners.
 ///
 /// Partners are named from [directory] by their user ID, so a changed display
 /// name shows up without touching the stored choice.
@@ -55,22 +55,99 @@ String libraryScopeLabel(
   }
 }
 
+/// The names of the libraries in [ownerIds], for messages about them.
+String libraryNames(BuildContext context, Iterable<String> ownerIds, {required LibraryDirectory? directory}) {
+  final names = [
+    for (final id in ownerIds)
+      if (directory?.partner(id) case final partner?) _displayName(partner.user),
+  ];
+  final unnamed = ownerIds.length - names.length;
+  return [...names, if (unnamed > 0) context.t.skylab_scope_library_count(count: unnamed)].join(', ');
+}
+
 String _displayName(User user) => user.name.trim().isNotEmpty ? user.name : user.email;
 
-/// Opens the sheet for choosing which libraries a search covers.
-Future<void> showLibraryScopeSheet(BuildContext context) => showFilterBottomSheet<void>(
+/// What the user chose in the sheet.
+@immutable
+class LibraryScopeChoice {
+  /// The chosen libraries, or null for "same as the rest of the app".
+  final LibraryScope? scope;
+
+  const LibraryScopeChoice(this.scope);
+
+  bool get followsGlobal => scope == null;
+}
+
+/// Opens the sheet for choosing libraries and returns the choice, or null when
+/// it was dismissed.
+///
+/// With [offerFollowGlobal] the sheet also offers "same as the rest of the app";
+/// [followsGlobal] says whether that is the current state.
+Future<LibraryScopeChoice?> showLibraryScopeSheet(
+  BuildContext context, {
+  required String title,
+  required LibraryScope initial,
+  bool offerFollowGlobal = false,
+  bool followsGlobal = false,
+}) => showFilterBottomSheet<LibraryScopeChoice?>(
   context: context,
   isScrollControlled: true,
-  child: const FractionallySizedBox(heightFactor: 0.8, child: LibraryScopeSheet()),
+  child: FractionallySizedBox(
+    heightFactor: 0.8,
+    child: LibraryScopeSheet(
+      title: title,
+      initial: initial,
+      offerFollowGlobal: offerFollowGlobal,
+      followsGlobal: followsGlobal,
+    ),
+  ),
 );
 
-/// The first chip in the search filter row. Shows the scope that is in effect.
+/// Lets the user choose the libraries the whole app shows.
+Future<void> chooseAppLibraries(BuildContext context, WidgetRef ref) async {
+  final choice = await showLibraryScopeSheet(
+    context,
+    title: context.t.skylab_scope_app_title,
+    initial: ref.read(skylabLibraryPrefsProvider).prefs.global,
+  );
+  if (choice?.scope case final scope?) {
+    await ref.read(skylabLibraryPrefsProvider.notifier).setGlobal(scope);
+  }
+}
+
+/// Lets the user choose the libraries the search screen covers, or return it to
+/// following the app-wide choice. While a saved search is being edited the
+/// choice belongs to that saved search and nothing is stored.
+Future<void> chooseSearchLibraries(BuildContext context, WidgetRef ref) async {
+  final prefs = ref.read(skylabLibraryPrefsProvider).prefs;
+  final edited = ref.read(skylabEditedSearchScopeProvider);
+  final choice = await showLibraryScopeSheet(
+    context,
+    title: context.t.skylab_search_libraries_title,
+    initial: searchScopeOf(prefs, edited),
+    offerFollowGlobal: true,
+    followsGlobal: edited == null ? prefs.searchOverride == null : edited.fixed == null,
+  );
+  if (choice == null) {
+    return;
+  }
+  if (edited != null) {
+    ref.read(skylabEditedSearchScopeProvider.notifier).state = EditedSearchScope(choice.scope);
+  } else {
+    await ref.read(skylabLibraryPrefsProvider.notifier).setSearchOverride(choice.scope);
+  }
+}
+
+/// The first chip in the search filter row. Shows the libraries the search covers.
 class LibraryScopeChip extends ConsumerWidget {
   const LibraryScopeChip({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final scope = ref.watch(skylabLibraryScopeProvider.select((state) => state.scope));
+    final scope = searchScopeOf(
+      ref.watch(skylabLibraryPrefsProvider.select((state) => state.prefs)),
+      ref.watch(skylabEditedSearchScopeProvider),
+    );
     final directory = ref.watch(skylabLibraryDirectoryProvider);
     final ownUserId = ref.watch(currentUserProvider.select((user) => user?.id));
     final label = libraryScopeLabel(context, scope, ownUserId: ownUserId, directory: directory);
@@ -83,7 +160,7 @@ class LibraryScopeChip extends ConsumerWidget {
         key: const Key('skylab_library_scope_chip'),
         icon: Icons.photo_library_outlined,
         label: label,
-        onTap: () => unawaited(showLibraryScopeSheet(context)),
+        onTap: () => unawaited(chooseSearchLibraries(context, ref)),
         currentFilter: scope.isAll
             ? null
             : ConstrainedBox(
@@ -95,14 +172,59 @@ class LibraryScopeChip extends ConsumerWidget {
   }
 }
 
+/// The app bar button of the main timeline. A dot marks a restricted choice, so
+/// the state is visible without taking room.
+class AppLibraryScopeButton extends ConsumerWidget {
+  const AppLibraryScopeButton({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final scope = ref.watch(skylabLibraryPrefsProvider.select((state) => state.prefs.global));
+    final directory = ref.watch(skylabLibraryDirectoryProvider);
+    final ownUserId = ref.watch(currentUserProvider.select((user) => user?.id));
+    final label = context.t.skylab_scope_app_button(
+      libraries: libraryScopeLabel(context, scope, ownUserId: ownUserId, directory: directory),
+    );
+
+    return IconButton(
+      key: const Key('skylab_app_scope_button'),
+      tooltip: label,
+      onPressed: () => unawaited(chooseAppLibraries(context, ref)),
+      icon: Badge(
+        isLabelVisible: !scope.isAll,
+        smallSize: 10,
+        backgroundColor: context.colorScheme.primary,
+        child: Icon(
+          scope.isAll ? Icons.photo_library_outlined : Icons.photo_library_rounded,
+          color: scope.isAll ? null : context.colorScheme.primary,
+          semanticLabel: label,
+        ),
+      ),
+    );
+  }
+}
+
 class LibraryScopeSheet extends HookConsumerWidget {
-  const LibraryScopeSheet({super.key});
+  final String title;
+  final LibraryScope initial;
+  final bool offerFollowGlobal;
+  final bool followsGlobal;
+
+  const LibraryScopeSheet({
+    super.key,
+    required this.title,
+    required this.initial,
+    this.offerFollowGlobal = false,
+    this.followsGlobal = false,
+  });
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final currentUser = ref.watch(currentUserProvider);
     final directory = ref.watch(skylabLibraryDirectoryProvider);
-    final selection = useState(ref.read(skylabLibraryScopeProvider).scope);
+    final appScope = ref.watch(skylabLibraryPrefsProvider.select((state) => state.prefs.global));
+    final selection = useState(initial);
+    final following = useState(offerFollowGlobal && followsGlobal);
 
     // Ask the server for the current partner list once, so a share that was
     // added or revoked moments ago is reflected here.
@@ -113,49 +235,52 @@ class LibraryScopeSheet extends HookConsumerWidget {
 
     final ownUserId = currentUser?.id;
     final partners = directory?.partners ?? const <PartnerLibrary>[];
-    final searchablePartnerIds = directory?.searchablePartnerIds ?? const <String>{};
-    final hasUnsearchablePartners = partners.any((partner) => !partner.searchable);
+    final timelinePartnerIds = directory?.searchablePartnerIds ?? const <String>{};
+    final allPartnerIds = directory?.partnerIds ?? const <String>{};
+    final hasHiddenPartners = partners.any((partner) => !partner.inTimeline);
+    // While following the app, the boxes show what the app-wide choice covers.
+    final shown = following.value ? appScope : selection.value;
 
     // What the current selection covers right now, with stale IDs ignored.
-    final effective = ownUserId == null
-        ? null
-        : resolveLibraryScope(selection.value, ownUserId: ownUserId, directory: directory);
-    final canApply = effective != null && effective.canSearch;
+    final effective = ownUserId == null ? null : resolveLibraryScope(shown, ownUserId: ownUserId, directory: directory);
+    final canApply = following.value || (effective != null && effective.canSearch);
 
-    bool isChecked(String userId, {required bool isOwn}) => switch (selection.value.mode) {
-      LibraryScopeMode.all => true,
-      LibraryScopeMode.allPartners => !isOwn,
-      LibraryScopeMode.custom => selection.value.ownerIds.contains(userId),
+    bool isChecked(PartnerLibrary? partner) => switch (shown.mode) {
+      LibraryScopeMode.all => partner == null || partner.inTimeline,
+      LibraryScopeMode.allPartners => partner != null && partner.inTimeline,
+      LibraryScopeMode.custom => shown.ownerIds.contains(partner?.userId ?? ownUserId),
     };
+
+    void choose(LibraryScope scope) {
+      following.value = false;
+      selection.value = scope;
+    }
 
     void toggle(String userId) {
       // Ticking a single box always produces an explicit list of libraries.
-      final explicit = switch (selection.value.mode) {
-        LibraryScopeMode.all => {?ownUserId, ...searchablePartnerIds},
-        LibraryScopeMode.allPartners => {...searchablePartnerIds},
-        LibraryScopeMode.custom => {
-          ...selection.value.ownerIds.where((id) => id == ownUserId || searchablePartnerIds.contains(id)),
-        },
+      final explicit = switch (shown.mode) {
+        LibraryScopeMode.all => {?ownUserId, ...timelinePartnerIds},
+        LibraryScopeMode.allPartners => {...timelinePartnerIds},
+        LibraryScopeMode.custom => {...shown.ownerIds.where((id) => id == ownUserId || allPartnerIds.contains(id))},
       };
       if (!explicit.add(userId)) {
         explicit.remove(userId);
       }
-      selection.value = LibraryScope.custom(explicit);
+      choose(LibraryScope.custom(explicit));
     }
 
-    Future<void> apply() async {
-      final navigator = Navigator.of(context);
-      await ref.read(skylabLibraryScopeProvider.notifier).select(effective?.scope ?? selection.value);
-      navigator.pop();
-    }
+    void apply() =>
+        Navigator.of(context).pop(LibraryScopeChoice(following.value ? null : (effective?.scope ?? selection.value)));
 
-    Future<void> reset() async {
-      final navigator = Navigator.of(context);
-      await ref.read(skylabLibraryScopeProvider.notifier).reset();
-      navigator.pop();
-    }
+    // Back to the default: the rest of the app where that is offered, otherwise everything.
+    void reset() => Navigator.of(context).pop(LibraryScopeChoice(offerFollowGlobal ? null : const LibraryScope.all()));
 
     final noteStyle = context.textTheme.bodySmall?.copyWith(color: context.colorScheme.onSurfaceVariant);
+    final isOnlyOwn =
+        !following.value &&
+        shown.mode == LibraryScopeMode.custom &&
+        shown.ownerIds.length == 1 &&
+        shown.ownerIds.contains(ownUserId);
 
     return SafeArea(
       child: Column(
@@ -163,12 +288,24 @@ class LibraryScopeSheet extends HookConsumerWidget {
         children: [
           Padding(
             padding: const EdgeInsets.all(16.0),
-            child: Text(context.t.skylab_search_libraries_title, style: context.textTheme.headlineSmall),
+            child: Text(title, style: context.textTheme.headlineSmall),
           ),
           Expanded(
             child: ListView(
               key: const Key('skylab_library_scope_list'),
               children: [
+                if (offerFollowGlobal)
+                  SwitchListTile.adaptive(
+                    key: const Key('skylab_scope_follow_app'),
+                    value: following.value,
+                    onChanged: (value) => following.value = value,
+                    title: Text(context.t.skylab_scope_follow_app),
+                    subtitle: Text(
+                      context.t.skylab_scope_follow_app_now(
+                        libraries: libraryScopeLabel(context, appScope, ownUserId: ownUserId, directory: directory),
+                      ),
+                    ),
+                  ),
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
                   child: Wrap(
@@ -178,16 +315,21 @@ class LibraryScopeSheet extends HookConsumerWidget {
                       ChoiceChip(
                         key: const Key('skylab_scope_all_libraries'),
                         label: Text(context.t.skylab_scope_all_libraries),
-                        selected: selection.value.mode == LibraryScopeMode.all,
-                        onSelected: (_) => selection.value = const LibraryScope.all(),
+                        selected: !following.value && shown.mode == LibraryScopeMode.all,
+                        onSelected: (_) => choose(const LibraryScope.all()),
                       ),
+                      if (ownUserId != null)
+                        ChoiceChip(
+                          key: const Key('skylab_scope_only_own'),
+                          label: Text(context.t.skylab_scope_my_library),
+                          selected: isOnlyOwn,
+                          onSelected: (_) => choose(LibraryScope.custom({ownUserId})),
+                        ),
                       ChoiceChip(
                         key: const Key('skylab_scope_all_partners'),
                         label: Text(context.t.skylab_scope_all_partners),
-                        selected: selection.value.mode == LibraryScopeMode.allPartners,
-                        onSelected: searchablePartnerIds.isEmpty
-                            ? null
-                            : (_) => selection.value = const LibraryScope.allPartners(),
+                        selected: !following.value && shown.mode == LibraryScopeMode.allPartners,
+                        onSelected: timelinePartnerIds.isEmpty ? null : (_) => choose(const LibraryScope.allPartners()),
                       ),
                     ],
                   ),
@@ -195,7 +337,7 @@ class LibraryScopeSheet extends HookConsumerWidget {
                 if (currentUser != null)
                   CheckboxListTile(
                     key: const Key('skylab_scope_own_library'),
-                    value: isChecked(currentUser.id, isOwn: true),
+                    value: isChecked(null),
                     onChanged: (_) => toggle(currentUser.id),
                     secondary: currentUser.name.isEmpty ? null : UserCircleAvatar(user: currentUser, size: 36),
                     title: Text(context.t.skylab_scope_my_library),
@@ -204,25 +346,20 @@ class LibraryScopeSheet extends HookConsumerWidget {
                 if (directory != null && partners.isEmpty)
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                    child: Text(context.t.skylab_scope_no_partners, style: noteStyle),
+                    child: Text(context.t.skylab_scope_no_partner_shares, style: noteStyle),
                   ),
                 for (final partner in partners)
                   CheckboxListTile(
                     key: Key('skylab_scope_partner_${partner.userId}'),
-                    value: partner.searchable && isChecked(partner.userId, isOwn: false),
-                    enabled: partner.searchable,
-                    onChanged: partner.searchable ? (_) => toggle(partner.userId) : null,
+                    value: isChecked(partner),
+                    onChanged: (_) => toggle(partner.userId),
                     secondary: partner.user.name.isEmpty
                         ? null
-                        : UserCircleAvatar.fromUser(
-                            user: partner.user,
-                            size: 36,
-                            opacity: partner.searchable ? 1 : 0.5,
-                          ),
+                        : UserCircleAvatar.fromUser(user: partner.user, size: 36),
                     title: Text(_displayName(partner.user)),
-                    subtitle: Text(partner.searchable ? partner.user.email : context.t.skylab_scope_not_searchable),
+                    subtitle: Text(partner.inTimeline ? partner.user.email : context.t.skylab_scope_not_searchable),
                   ),
-                if (hasUnsearchablePartners)
+                if (hasHiddenPartners)
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
                     child: Text(context.t.skylab_scope_not_searchable_help, style: noteStyle),
@@ -232,7 +369,7 @@ class LibraryScopeSheet extends HookConsumerWidget {
                     padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
                     child: Text(context.t.skylab_scope_smart_note, style: noteStyle),
                   ),
-                if (effective != null && !effective.canSearch)
+                if (!following.value && effective != null && !effective.canSearch)
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
                     child: Text(

@@ -11,6 +11,7 @@ import 'package:immich_mobile/providers/asset_viewer/asset_viewer.provider.dart'
 import 'package:immich_mobile/providers/backup/asset_upload_progress.provider.dart';
 import 'package:immich_mobile/providers/infrastructure/settings.provider.dart';
 import 'package:immich_mobile/providers/timeline/multiselect.provider.dart';
+import 'package:immich_mobile/skylab/library/widgets/owner_badge.dart';
 
 class ThumbnailTile extends ConsumerStatefulWidget {
   const ThumbnailTile(
@@ -196,6 +197,8 @@ class _ThumbnailTileState extends ConsumerState<ThumbnailTile> {
                       ),
                     ),
                   ),
+                // SKYLAB(SL-002): whose asset this is, on assets from other people's libraries
+                if (asset != null) OwnerBadge(asset: asset, hidden: _hideIndicators),
                 if (uploadProgress != null) _UploadProgressOverlay(progress: uploadProgress),
               ],
             ),

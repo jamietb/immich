@@ -1,11 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:immich_mobile/skylab/partner_search/library_scope.model.dart';
 import 'package:immich_mobile/skylab/partner_search/scoped_search.service.dart';
-import 'package:openapi/api.dart' as api;
 
 import 'helpers.dart';
-
-List<api.AssetResponseDto> ownedBy(String owner, int count) => [for (var i = 0; i < count; i++) assetDto(owner)];
 
 void main() {
   const limits = ScopedSearchLimits(minMatches: 5, maxMetadataPages: 3, maxSmartPages: 2, smartPageSize: 500);
@@ -252,6 +249,345 @@ void main() {
 
       expect(result.stop, ScopedSearchStop.cancelled);
       expect(server.requests, hasLength(1), reason: 'no further requests after cancellation');
+    });
+
+    test('a search that is already cancelled asks nothing', () async {
+      final server = FakeSearchServer([ownedBy(alexId, 3)]);
+
+      final result = await serviceFor(
+        server,
+      ).fetch(filter: metadata, owners: OnlyOwners(const {alexId}), startPage: 1, isCancelled: () => true);
+
+      expect(result.stop, ScopedSearchStop.cancelled);
+      expect(server.requests, isEmpty);
+      expect(result.assets, isEmpty);
+      expect(result.nextPage, 1);
+    });
+  });
+
+  group('checking candidates on the device', () {
+    /// A check that confirms the IDs in [confirmed] and records what it was asked.
+    (CandidateCheck, List<List<String>>) checkFor(Set<String> confirmed) {
+      final asked = <List<String>>[];
+      Future<Set<String>> check(List<String> ids) async {
+        asked.add(ids);
+        return ids.where(confirmed.contains).toSet();
+      }
+
+      return (check, asked);
+    }
+
+    test('only confirmed candidates are kept, in the server\'s order', () async {
+      final page = [
+        assetDto(alexId, id: 'a1'),
+        assetDto(alexId, id: 'a2'),
+        assetDto(alexId, id: 'a3'),
+        assetDto(alexId, id: 'a4'),
+      ];
+      final (check, asked) = checkFor({'a4', 'a2'});
+
+      final result = await serviceFor(
+        FakeSearchServer([page]),
+      ).fetch(filter: metadata, owners: OnlyOwners(const {alexId}), startPage: 1, check: check);
+
+      expect(result.assets.ids, ['a2', 'a4']);
+      expect(asked, [
+        ['a1', 'a2', 'a3', 'a4'],
+      ]);
+      expect(result.scanned, 4);
+      expect(result.stop, ScopedSearchStop.exhausted);
+    });
+
+    test('the check is only asked about candidates of the chosen owners', () async {
+      final page = [
+        assetDto(ownerId, id: 'o1'),
+        assetDto(alexId, id: 'a1'),
+        assetDto(evanId, id: 'e1'),
+        assetDto(blakeId, id: 'b1'),
+        assetDto(alexId, id: 'a2'),
+      ];
+      // Even a check that would confirm everything cannot bring another owner back in.
+      final (check, asked) = checkFor({'o1', 'a1', 'e1', 'b1', 'a2'});
+
+      final result = await serviceFor(
+        FakeSearchServer([page]),
+      ).fetch(filter: metadata, owners: OnlyOwners(const {alexId}), startPage: 1, check: check);
+
+      expect(asked, [
+        ['a1', 'a2'],
+      ]);
+      expect(result.assets.owners, [alexId, alexId]);
+    });
+
+    test('an ID the check invents is not turned into a result', () async {
+      final result = await serviceFor(FakeSearchServer([ownedBy(ownerId, 2)])).fetch(
+        filter: metadata,
+        owners: OnlyOwners(const {alexId, ownerId}),
+        startPage: 1,
+        check: (ids) async => {...ids, 'not-a-candidate'},
+      );
+
+      expect(result.assets, hasLength(2));
+      expect(result.assets.ids, isNot(contains('not-a-candidate')));
+    });
+
+    test('a page without candidates of the chosen owners does not trouble the device', () async {
+      final (check, asked) = checkFor(const {});
+
+      final result = await serviceFor(
+        FakeSearchServer([ownedBy(ownerId, 4)]),
+      ).fetch(filter: metadata, owners: OnlyOwners(const {alexId}), startPage: 1, check: check);
+
+      expect(asked, isEmpty);
+      expect(result.assets, isEmpty);
+      expect(result.stop, ScopedSearchStop.exhausted);
+    });
+
+    test('scanning continues while too few candidates are confirmed', () async {
+      final pages = [
+        [for (var i = 0; i < 4; i++) assetDto(alexId, id: 'p1-$i')],
+        [for (var i = 0; i < 4; i++) assetDto(alexId, id: 'p2-$i')],
+        [for (var i = 0; i < 4; i++) assetDto(alexId, id: 'p3-$i')],
+        ownedBy(alexId, 4),
+      ];
+      final server = FakeSearchServer(pages);
+      // Two of every page: five (minMatches) are reached on the third page.
+      final (check, asked) = checkFor({
+        for (var page = 1; page <= 4; page++) ...{'p$page-0', 'p$page-3'},
+      });
+
+      final result = await serviceFor(
+        server,
+      ).fetch(filter: metadata, owners: OnlyOwners(const {alexId}), startPage: 1, check: check);
+
+      expect(server.requestedPages, [1, 2, 3]);
+      expect(asked, hasLength(3));
+      expect(result.assets.ids, ['p1-0', 'p1-3', 'p2-0', 'p2-3', 'p3-0', 'p3-3']);
+      expect(result.stop, ScopedSearchStop.enough);
+      expect(result.nextPage, 4);
+      expect(result.scanned, 12);
+    });
+
+    test('the budget still ends a scan in which nothing is confirmed', () async {
+      final server = FakeSearchServer([for (var i = 0; i < 6; i++) ownedBy(alexId, 5)]);
+      final (check, asked) = checkFor(const {});
+
+      final result = await serviceFor(
+        server,
+      ).fetch(filter: metadata, owners: OnlyOwners(const {alexId}), startPage: 1, check: check);
+
+      expect(server.requestedPages, [1, 2, 3], reason: 'maxMetadataPages');
+      expect(asked, hasLength(3));
+      expect(result.assets, isEmpty);
+      expect(result.stop, ScopedSearchStop.budget);
+      expect(result.nextPage, 4);
+    });
+
+    test('with every owner accepted a check still makes it a scan, not a single page', () async {
+      final pages = [
+        [assetDto(ownerId, id: 'x1'), assetDto(alexId, id: 'x2')],
+        [assetDto(blakeId, id: 'x3'), assetDto(ownerId, id: 'x4')],
+      ];
+      final server = FakeSearchServer(pages);
+      final (check, asked) = checkFor({'x2', 'x3'});
+
+      final result = await serviceFor(
+        server,
+      ).fetch(filter: metadata, owners: const UnrestrictedOwners(), startPage: 1, check: check);
+
+      expect(server.requestedPages, [1, 2]);
+      expect(asked, [
+        ['x1', 'x2'],
+        ['x3', 'x4'],
+      ]);
+      expect(result.assets.ids, ['x2', 'x3']);
+      expect(result.stop, ScopedSearchStop.exhausted);
+    });
+
+    test('a smart search with a check uses the larger page and the smart budget', () async {
+      final server = FakeSearchServer([for (var i = 0; i < 5; i++) ownedBy(ownerId, 5)]);
+      final (check, _) = checkFor(const {});
+
+      final result = await serviceFor(
+        server,
+      ).fetch(filter: smart, owners: const UnrestrictedOwners(), startPage: 1, check: check);
+
+      expect(server.requests.map((request) => request.size), [500, 500]);
+      expect(result.stop, ScopedSearchStop.budget, reason: 'maxSmartPages');
+    });
+
+    test('a failing check ends the fetch with an error and keeps what was confirmed before', () async {
+      final pages = [
+        [assetDto(alexId, id: 'p1-0'), assetDto(alexId, id: 'p1-1')],
+        [assetDto(alexId, id: 'p2-0'), assetDto(alexId, id: 'p2-1')],
+        ownedBy(alexId, 2),
+      ];
+      final server = FakeSearchServer(pages);
+      var failing = true;
+      Future<Set<String>> check(List<String> ids) async {
+        if (failing && ids.contains('p2-0')) {
+          throw StateError('database is locked');
+        }
+        return ids.toSet();
+      }
+
+      final service = serviceFor(server);
+      final failed = await service.fetch(
+        filter: metadata,
+        owners: OnlyOwners(const {alexId}),
+        startPage: 1,
+        check: check,
+      );
+
+      expect(failed.stop, ScopedSearchStop.error);
+      expect(failed.error, isStateError);
+      expect(failed.assets.ids, ['p1-0', 'p1-1'], reason: 'nothing unconfirmed slips through');
+      expect(failed.nextPage, 2, reason: 'a retry starts at the page that could not be checked');
+      expect(server.requestedPages, [1, 2]);
+
+      failing = false;
+      final retried = await service.fetch(
+        filter: metadata,
+        owners: OnlyOwners(const {alexId}),
+        startPage: failed.nextPage!,
+        check: check,
+      );
+      expect(retried.assets.ids.take(2), ['p2-0', 'p2-1']);
+      expect(retried.stop, ScopedSearchStop.exhausted);
+    });
+
+    test('a page whose check failed is not counted as examined: the retry examines it', () async {
+      final server = FakeSearchServer([ownedBy(alexId, 4), ownedBy(alexId, 4)]);
+      final service = serviceFor(server);
+
+      final failed = await service.fetch(
+        filter: metadata,
+        owners: OnlyOwners(const {alexId}),
+        startPage: 1,
+        check: (ids) async => throw StateError('database is locked'),
+      );
+      final retried = await service.fetch(
+        filter: metadata,
+        owners: OnlyOwners(const {alexId}),
+        startPage: failed.nextPage!,
+        check: (ids) async => ids.toSet(),
+      );
+
+      expect(failed.scanned + retried.scanned, 8, reason: 'the server only has eight results');
+    });
+
+    test('a search cancelled while the device was checking adds nothing and asks nothing more', () async {
+      final server = FakeSearchServer([ownedBy(alexId, 2), ownedBy(alexId, 2)]);
+      var cancelled = false;
+
+      final result = await serviceFor(server).fetch(
+        filter: metadata,
+        owners: OnlyOwners(const {alexId}),
+        startPage: 1,
+        check: (ids) async {
+          cancelled = true;
+          return ids.toSet();
+        },
+        isCancelled: () => cancelled,
+      );
+
+      expect(result.stop, ScopedSearchStop.cancelled);
+      expect(result.assets, isEmpty);
+      expect(server.requestedPages, [1]);
+    });
+  });
+
+  group('ScopedSearchStatus', () {
+    test('starts as "nothing known yet"', () {
+      const status = ScopedSearchStatus();
+      expect(status.lastStop, isNull);
+      expect(status.scanned, 0);
+      expect(status.restricted, isFalse);
+      expect(status.local, isFalse);
+      expect(status.total, isNull);
+      expect(status.uncoveredOwnerIds, isEmpty);
+      expect(status.sortedOnDevice, isFalse);
+      expect(status.problem, ScopeProblem.none);
+      expect(status.isComplete, isFalse);
+      expect(status.isIncomplete, isFalse);
+      expect(status.hasFailed, isFalse);
+    });
+
+    test('says how a server search ended', () {
+      const budget = ScopedSearchStatus(lastStop: ScopedSearchStop.budget);
+      expect(budget.isIncomplete, isTrue);
+      expect(budget.isComplete, isFalse);
+
+      const enough = ScopedSearchStatus(lastStop: ScopedSearchStop.enough);
+      expect(enough.isIncomplete, isFalse);
+      expect(enough.isComplete, isFalse, reason: 'the server has more pages');
+
+      const exhausted = ScopedSearchStatus(lastStop: ScopedSearchStop.exhausted);
+      expect(exhausted.isComplete, isTrue);
+      expect(exhausted.hasFailed, isFalse);
+
+      const failed = ScopedSearchStatus(lastStop: ScopedSearchStop.error);
+      expect(failed.hasFailed, isTrue);
+      expect(failed.isComplete, isFalse);
+    });
+
+    test('a search the device answered is complete', () {
+      expect(const ScopedSearchStatus(local: true, lastStop: ScopedSearchStop.exhausted, total: 3).isComplete, isTrue);
+      expect(
+        const ScopedSearchStatus(local: true, lastStop: ScopedSearchStop.enough, total: 900).isComplete,
+        isTrue,
+        reason: 'more rows are only a matter of paging',
+      );
+    });
+
+    test('a device search that failed is not complete', () {
+      const failed = ScopedSearchStatus(local: true, lastStop: ScopedSearchStop.error);
+      expect(failed.hasFailed, isTrue);
+      expect(failed.isComplete, isFalse);
+    });
+
+    test('compares by value, including every new field', () {
+      ScopedSearchStatus status({
+        ScopedSearchStop? lastStop = ScopedSearchStop.enough,
+        int scanned = 10,
+        bool restricted = true,
+        bool smart = true,
+        ScopeProblem problem = ScopeProblem.none,
+        bool local = false,
+        int? total = 7,
+        Set<String> uncovered = const {caseyId},
+        bool sortedOnDevice = true,
+      }) => ScopedSearchStatus(
+        lastStop: lastStop,
+        scanned: scanned,
+        restricted: restricted,
+        smart: smart,
+        problem: problem,
+        local: local,
+        total: total,
+        uncoveredOwnerIds: uncovered,
+        sortedOnDevice: sortedOnDevice,
+      );
+
+      expect(status(), status());
+      expect(status().hashCode, status().hashCode);
+      expect(status(uncovered: {caseyId}), status(), reason: 'sets compare by content');
+      final different = [
+        status(lastStop: ScopedSearchStop.budget),
+        status(scanned: 11),
+        status(restricted: false),
+        status(smart: false),
+        status(problem: ScopeProblem.noPartners),
+        status(local: true),
+        status(total: 8),
+        status(total: null),
+        status(uncovered: const {}),
+        status(uncovered: const {caseyId, alexId}),
+        status(sortedOnDevice: false),
+      ];
+      for (final other in different) {
+        expect(other, isNot(status()));
+      }
     });
   });
 }

@@ -2,6 +2,7 @@
 # these, the integration report lists it so the hook can be re-checked. Keep this list short.
 i18n/en.json
 mobile/ios/Runner.xcodeproj/project.pbxproj
+mobile/ios/Runner/AppDelegate.swift
 mobile/ios/Runner/Info.plist
 mobile/ios/Runner/Runner.entitlements
 mobile/ios/Runner/RunnerProfile.entitlements
@@ -11,5 +12,21 @@ mobile/ios/WidgetExtension/Info.plist
 mobile/ios/fastlane/Fastfile
 mobile/lib/infrastructure/repositories/search_api.repository.dart
 mobile/lib/main.dart
+mobile/lib/presentation/pages/album.page.dart
+mobile/lib/presentation/pages/dev/main_timeline.page.dart
+mobile/lib/presentation/pages/favorite.page.dart
+mobile/lib/presentation/pages/people_collection.page.dart
+mobile/lib/presentation/pages/person.page.dart
+mobile/lib/presentation/pages/place_detail.page.dart
+mobile/lib/presentation/pages/recently_added.page.dart
+mobile/lib/presentation/pages/recently_taken.page.dart
 mobile/lib/presentation/pages/search/paginated_search.provider.dart
 mobile/lib/presentation/pages/search/search.page.dart
+mobile/lib/presentation/pages/video.page.dart
+mobile/lib/presentation/widgets/bottom_sheet/map_bottom_sheet.widget.dart
+mobile/lib/presentation/widgets/images/thumbnail_tile.widget.dart
+mobile/lib/providers/infrastructure/asset.provider.dart
+mobile/lib/providers/infrastructure/map.provider.dart
+mobile/lib/providers/infrastructure/memory.provider.dart
+mobile/lib/providers/infrastructure/timeline.provider.dart
+mobile/lib/widgets/settings/asset_list_settings/asset_list_settings.dart

@@ -6,6 +6,11 @@ import 'package:immich_mobile/presentation/widgets/memory/memory_lane.widget.dar
 import 'package:immich_mobile/presentation/widgets/timeline/timeline.widget.dart';
 import 'package:immich_mobile/providers/feature_message.provider.dart';
 import 'package:immich_mobile/providers/infrastructure/memory.provider.dart';
+import 'package:immich_mobile/skylab/library/widgets/app_scope_notice.dart';
+import 'package:immich_mobile/skylab/library/widgets/app_scoped.dart';
+import 'package:immich_mobile/skylab/partner_search/widgets/library_scope_picker.dart';
+import 'package:immich_mobile/widgets/common/immich_sliver_app_bar.dart';
+import 'package:sliver_tools/sliver_tools.dart';
 
 @RoutePage()
 class MainTimelinePage extends ConsumerStatefulWidget {
@@ -40,10 +45,26 @@ class _MainTimelinePageState extends ConsumerState<MainTimelinePage> {
   @override
   Widget build(BuildContext context) {
     final hasMemories = ref.watch(memoryLaneProvider.select((state) => state.value?.isNotEmpty ?? false));
-    return Timeline(
-      topSliverWidget: const SliverToBoxAdapter(child: MemoryLane()),
-      topSliverWidgetHeight: hasMemories ? 200 : 0,
-      showStorageIndicator: true,
+    // SKYLAB(SL-002): a button for choosing the libraries the app shows, and a line saying which
+    // ones are shown while that is not all of them. AppScoped replaces the timeline as a whole
+    // when the choice changes.
+    return AppScoped(
+      child: Timeline(
+        appBar: const ImmichSliverAppBar(
+          floating: true,
+          pinned: false,
+          snap: false,
+          actions: [AppLibraryScopeButton()],
+        ),
+        topSliverWidget: MultiSliver(
+          children: const [
+            AppScopeNotice(),
+            SliverToBoxAdapter(child: MemoryLane()),
+          ],
+        ),
+        topSliverWidgetHeight: hasMemories ? 200 : 0,
+        showStorageIndicator: true,
+      ),
     );
   }
 }
