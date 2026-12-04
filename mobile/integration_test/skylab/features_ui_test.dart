@@ -378,14 +378,22 @@ void main() async {
       await checkpoint(tester, '40-app-libraries');
       await tapWhenReady(tester, find.byKey(const Key('skylab_scope_own_library')));
       await tapWhenReady(tester, find.byKey(Key('skylab_scope_partner_$blakeId')));
-      await tapWhenReady(tester, find.byKey(const Key('skylab_scope_apply')));
+      final alexTimeline = expectedOf('all/alex');
+      await tapAndTime(
+        tester,
+        find.byKey(const Key('skylab_scope_apply')),
+        'timeline_limited_to_one_partner',
+        () =>
+            setEquals(root.read(skylabGlobalScopeProvider).ownerIds, {alexId}) &&
+            timelineTotal() == alexTimeline.length &&
+            tester.any(find.byKey(const Key('skylab_app_scope_notice'))),
+      );
       await waitFor(
         tester,
         () => setEquals(root.read(skylabGlobalScopeProvider).ownerIds, {alexId}),
         'the app-wide choice to be the one partner',
       );
 
-      final alexTimeline = expectedOf('all/alex');
       await waitFor(
         tester,
         () => timelineTotal() == alexTimeline.length,
@@ -510,13 +518,6 @@ void main() async {
       await tester.enterText(find.byKey(const Key('skylab_adv_duration_min')), '5');
       await tester.pump(const Duration(milliseconds: 300));
       await checkpoint(tester, '44-advanced-sheet');
-      await tapWhenReady(tester, find.byKey(const Key('skylab_adv_apply')));
-      await waitFor(
-        tester,
-        () => root.read(skylabSearchExtrasProvider).criteria.media.kinds.contains(MediaKind.video),
-        'the advanced filters to be applied',
-      );
-      expect(root.read(skylabSearchExtrasProvider).criteria.media.duration, const NumRange(min: 5));
 
       // Computed here from the server's facts: the partner's videos named adv_ that last five seconds or more.
       final longVideos = {
@@ -529,6 +530,19 @@ void main() async {
             id,
       };
       expect(longVideos, isNotEmpty);
+      await tapAndTime(
+        tester,
+        find.byKey(const Key('skylab_adv_apply')),
+        'advanced_filters_applied_to_results',
+        () =>
+            !root.read(paginatedSearchProvider).isLoading && setEquals(results().map((a) => a.id).toSet(), longVideos),
+      );
+      await waitFor(
+        tester,
+        () => root.read(skylabSearchExtrasProvider).criteria.media.kinds.contains(MediaKind.video),
+        'the advanced filters to be applied',
+      );
+      expect(root.read(skylabSearchExtrasProvider).criteria.media.duration, const NumRange(min: 5));
       await waitFor(
         tester,
         () =>
@@ -561,9 +575,16 @@ void main() async {
       await tapWhenReady(tester, _tab(Icons.photo_album_outlined));
       await waitForFinder(tester, find.byKey(Key('skylab_collection_card_${saved.id}')));
       await checkpoint(tester, '47-albums-with-collections');
-      await tapWhenReady(tester, find.byKey(Key('skylab_collection_card_${saved.id}')));
-      await waitForFinder(tester, find.byType(SmartCollectionPage));
       List<RemoteAsset> collectionResults() => root.read(smartCollectionResultsProvider(saved.id)).assets;
+      await tapAndTime(
+        tester,
+        find.byKey(Key('skylab_collection_card_${saved.id}')),
+        'smart_collection_opened_with_results',
+        () =>
+            tester.any(find.byType(SmartCollectionPage)) &&
+            setEquals(collectionResults().map((asset) => asset.id).toSet(), longVideos),
+      );
+      await waitForFinder(tester, find.byType(SmartCollectionPage));
       await waitFor(
         tester,
         () => setEquals(collectionResults().map((asset) => asset.id).toSet(), longVideos),

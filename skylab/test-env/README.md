@@ -49,6 +49,7 @@ python3 verify.py    # what does `owner` see? prints results grouped by owner ke
 python3 seed_extras.py   # after seed.py: add the `adv_` assets, albums, stack, ratings ...; adds `extras` to the manifest
 python3 expectations.py  # after seed_extras.py: read the server, write .state/expectations.json, print the case table
 python3 e2e-defines.py > .state/e2e-defines.json   # values for the simulator tests (--dart-define-from-file)
+python3 count-proxy.py   # optional: 127.0.0.1:2290 -> 2283, counts the app's requests (GET /__count); see docs/skylab/performance.md
 ./down.sh            # stop + remove containers (data kept)
 ./down.sh --vm       # same, and stop the Colima VM (frees its RAM)
 ./reset.sh           # wipe uploads + database, start an empty server (ML model cache kept)

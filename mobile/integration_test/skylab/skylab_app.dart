@@ -3,6 +3,7 @@
 //
 // Values come from --dart-define-from-file (see skylab/test-env/e2e-defines.py).
 
+import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -53,6 +54,13 @@ Future<void> waitForGone(WidgetTester tester, Finder finder, {int seconds = 30})
 /// Taps [finder] (its first match) once a tap at its centre would really reach it. While a
 /// list is still settling, or a route is still sliding in, a tap lands on something else.
 Future<void> tapWhenReady(WidgetTester tester, Finder finder, {int seconds = 30}) async {
+  await waitUntilTappable(tester, finder, seconds: seconds);
+  await tester.tap(finder.first);
+  await tester.pump(const Duration(milliseconds: 100));
+}
+
+/// Waits until a tap at the centre of [finder] (its first match) would really reach it.
+Future<void> waitUntilTappable(WidgetTester tester, Finder finder, {int seconds = 30}) async {
   final target = finder.first;
   await waitFor(
     tester,
@@ -70,8 +78,46 @@ Future<void> tapWhenReady(WidgetTester tester, Finder finder, {int seconds = 30}
     '$finder to be tappable',
     seconds: seconds,
   );
-  await tester.tap(target);
-  await tester.pump(const Duration(milliseconds: 100));
+}
+
+/// Taps [finder] and reports, as a "SKYLAB_PERF" line, how long it takes until [done] holds.
+/// It looks every frame, where [waitFor] looks every 200 ms. With the app pointed at
+/// `skylab/test-env/count-proxy.py` the requests sent in that time are reported too.
+Future<void> tapAndTime(WidgetTester tester, Finder finder, String name, bool Function() done) async {
+  await waitUntilTappable(tester, finder);
+  await tester.pump(const Duration(milliseconds: 300));
+  await countedRequests();
+  final watch = Stopwatch()..start();
+  await tester.tap(finder.first);
+  final deadline = DateTime.now().add(const Duration(seconds: 90));
+  while (!done()) {
+    if (DateTime.now().isAfter(deadline)) {
+      fail('Timed out after 90s waiting for $name');
+    }
+    await tester.pump(const Duration(milliseconds: 16));
+  }
+  final elapsed = watch.elapsedMilliseconds;
+  await tester.pump(const Duration(seconds: 2));
+  final requests = await countedRequests();
+  // ignore: avoid_print
+  print('SKYLAB_PERF $name=$elapsed ms, requests=${requests == null ? 'not counted' : jsonEncode(requests)}');
+}
+
+/// What `count-proxy.py` saw since the last call, by kind of request; starts a new count.
+/// Null when the app talks to the server directly.
+Future<Map<String, int>?> countedRequests() async {
+  final client = HttpClient();
+  try {
+    final request = await client.getUrl(Uri.parse('$e2eServer/__count'));
+    final response = await request.close();
+    final body = await utf8.decodeStream(response);
+    final json = response.statusCode == 200 ? jsonDecode(body) : null;
+    return json is Map && json['requests'] is Map ? (json['requests'] as Map).cast<String, int>() : null;
+  } on Object {
+    return null;
+  } finally {
+    client.close(force: true);
+  }
 }
 
 /// Marks a moment worth looking at. With SKYLAB_E2E_SHOTS set to a folder, the app's own
