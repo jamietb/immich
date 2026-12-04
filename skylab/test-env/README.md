@@ -2,7 +2,10 @@
 
 A disposable, isolated Immich server seeded with synthetic users, partner shares
 and assets. It exists to test the mobile feature "filter search results by
-library owner" (own library vs. specific shared partner libraries).
+library owner" (own library vs. specific shared partner libraries). An optional
+second data set, the [extras](#extras-library-choice-saved-searches-advanced-filters),
+adds what the app-wide library choice, saved searches and advanced filters need,
+together with a ground-truth file that says what each filter must find.
 
 Everything here is dummy data. Never point these scripts at a real server:
 `common.py` refuses any URL that is not loopback, and `seed.py` refuses a server
@@ -43,6 +46,9 @@ context is what it was at start (restoring it with a warning if not).
 ./up.sh              # start Colima profile if needed, start the stack, wait for /api/server/ping
 python3 seed.py      # create users, partner shares, assets; wait for jobs; write .state/manifest.json
 python3 verify.py    # what does `owner` see? prints results grouped by owner key, exit 1 on failure
+python3 seed_extras.py   # after seed.py: add the `adv_` assets, albums, stack, ratings ...; adds `extras` to the manifest
+python3 expectations.py  # after seed_extras.py: read the server, write .state/expectations.json, print the case table
+python3 e2e-defines.py > .state/e2e-defines.json   # values for the simulator tests (--dart-define-from-file)
 ./down.sh            # stop + remove containers (data kept)
 ./down.sh --vm       # same, and stop the Colima VM (frees its RAM)
 ./reset.sh           # wipe uploads + database, start an empty server (ML model cache kept)
@@ -52,8 +58,15 @@ python3 verify.py    # what does `owner` see? prints results grouped by owner ke
 After `./reset.sh` run `python3 seed.py` again. User ids, asset ids and API keys
 change on every reset, so always read them from the manifest.
 
-`seed.py` needs Pillow and piexif; it creates `.venv/` and re-executes itself
-there when they are missing. `verify.py` is standard library only.
+The full order is `seed.py`, `seed_extras.py`, `expectations.py`, `e2e-defines.py`.
+`seed.py` rewrites the manifest without the `extras` key, so run `seed_extras.py`
+after it every time (about 15 seconds when nothing is new). Run `expectations.py`
+again whenever the server's data may have changed (a test that creates an album,
+for example) and on every new day: three of its cases depend on today's date.
+
+`seed.py` and `seed_extras.py` need Pillow and piexif; they create `.venv/` and
+re-execute themselves there when they are missing. `verify.py`, `expectations.py`
+and `e2e-defines.py` are standard library only.
 
 A full `seed.py` run on a fresh server takes about 4-5 minutes on this Mac:
 uploads and metadata are done within the first minute, the rest is the server
@@ -62,9 +75,11 @@ assets (the very first run also downloads the ML models into `model-cache`). Run
 30 seconds (same users, same asset ids, uploads come back as `duplicate`).
 
 Files: `docker-compose.yml` + `.env` (stack), `env.sh` (shared by the shell
-scripts), `common.py` (API client + constants shared by `seed.py` / `verify.py`),
-`requirements.txt`. Generated output lives in `.state/` (manifest and the
-generated JPEG/MP4 files), which is gitignored.
+scripts), `common.py` (API client + constants shared by the Python scripts),
+`seed_extras.py` + `expectations.py` (the extras, see below), `e2e-defines.py`,
+`requirements.txt`. Generated output lives in `.state/` (manifest,
+`expectations.json`, `e2e-defines.json` and the generated image and video
+files), which is gitignored.
 
 `seed.py` options: `--skip-wait` (do not wait for background jobs; filename,
 description, city and camera searches work about a minute after upload, smart
@@ -97,6 +112,11 @@ Search as `owner` must return assets of **owner, alex, blake** only.
   `isFavorite`, `uploadStatus`, and `server{}` with what the server actually stored
   (`fileCreatedAt`, `city`, `state`, `country`, `make`, `model`, `description`, ...)
 - `counts`, `features` (did smart search / OCR / reverse geocoding / videos work), `jobsDrained`
+- `extras` (written by `seed_extras.py`, absent until it has run): `assets[]` with `id`, `owner`, `ownerId`,
+  `originalFileName`, `intended{}` (what the file was made to be and what was done to it through the API),
+  `server{}` (what the server stored) and `serverDiffersFromIntended[]`; plus `albums[]`, `stacks[]`,
+  `livePhotos[]`, `relativeDates{}`, `referenceDay`, `cameras`, `lenses`, `descriptionWord`, `radius`, `guards`.
+  The extras are deliberately **not** in `assets[]` or `counts`: older tests compare search results with those.
 
 ## Assets
 
@@ -142,7 +162,8 @@ Other metadata:
   identical set `shared duplicate owner=<key>`; bulk `bulk filler owner=<key>`.
 - **Favourites**: themes 01 and 07 for every owner, set by the uploader. The flag lives on the
   asset, so `isFavorite: true` searched as owner also returns alex's and blake's favourites
-  (owner 2, alex 2, blake 2).
+  (owner 2, alex 2, blake 2; the extras add three more for owner in the timeline and none for alex or blake).
+  The asset itself always comes back with `isFavorite: false` for anyone but its owner.
 - **Matching**: `originalFileName` and `description` are case-insensitive substring matches;
   `city`, `make` and `model` are exact and case-sensitive (`city: "New York"` returns nothing,
   `"New York City"` does).
@@ -158,6 +179,83 @@ What `owner` should get (page size 1000 unless noted):
 | `description: "picnic"` | 4 | 4 | 4 |
 | `city: "Paris"` | 3 | 3 | 3 |
 | `make: "Canon", model: "EOS R5"` | 5 | 5 | 5 |
+
+## Extras: library choice, saved searches, advanced filters
+
+`seed_extras.py` adds 63 assets for owner, alex, blake and casey. Every file name
+starts with `adv_` followed by the owner's tag (`ow`, `ax`, `bk`, `cy`) and a
+number; the same code is printed on the picture (`ADV OW-15`). The script is
+idempotent: files are recognised by checksum, and API-side state is only written
+where the server does not have it yet. The catalogue is the `catalogue()`
+function; `python3 seed_extras.py --dry-run` prints it with file sizes.
+
+| who | files | notes |
+|---|---|---|
+| owner | 35 | 32 in the timeline (28 photos, 4 videos), 1 archived, 1 in the trash, 1 hidden (the Live Photo's motion video) |
+| alex | 12 | 10 photos, 2 videos |
+| blake | 8 | 7 photos, 1 video |
+| casey | 8 | 6 photos, 2 videos; synced to owner's app but never returned by the server's search |
+
+What is in it:
+
+- **Formats**: `.jpg`, `.jpeg`, `.png`, `.webp`, `.tif` (uncompressed) and `.mp4` of 2, 4, 8 and 20 seconds.
+- **Dimensions**: 640x480 up to 4032x3024 and 3024x4032 (12 MP), 3000x3000 (9 MP), squares, 16:9, 21:9 and
+  9:16; one photo that is portrait only through its EXIF orientation; portrait videos.
+- **File size**: 4 kB to 6.5 MB, independent of the pixel count (a 0.3 MP PNG of noise is 0.9 MB, a 12 MP
+  gradient is 0.2 MB). Nothing lies between 100,000 and 102,400 bytes or between 1,000,000 and 1,048,576 bytes.
+- **EXIF**: `Apple / iPhone 15 Pro`, `SONY / ILCE-7M4`, `Canon / EOS R5` (casey only), `Canon / EOS R6` and
+  `FUJIFILM / X-T5`; lenses `FE 24-70mm F2.8 GM II` and `XF 23mm F1.4 R LM WR`; ISO 100 / 800 / 6400, f/1.8 / 4 / 11,
+  24 / 50 / 200 mm, 1/1000 s / 1/60 s / 2 s. Some assets have everything, some a camera only, some nothing at
+  all (PNG, WEBP and stripped JPEG).
+- **GPS**: London, New York and Tokyo (Paris for casey only), no position on most; around Tokyo one asset
+  1.5 km and one 3 km from the city point and one 12 km away (resolved as `Sumiyoshi`), one 10 km north of
+  London (`Wood Green`), one 2 km from New York; one video with a QuickTime location.
+- **Screenshot-like**: `adv_Screenshot_<date>_<tag>_NN.png`, plain PNG files without camera data, a PNG *with*
+  camera data, and a JPEG with camera data whose name contains `screenshot`.
+- **Dates**: 2015 to this week, the last and first hours of several years, one photo whose local date (1 January 2024, UTC+9)
+  is not its UTC date, and dates relative to the day the script runs: 2, 3, 4, 5, 12, 20, 25 and 45 days
+  ago and "on this day" 3 to 6 years ago. Relative dates are not written into the files; on a later day
+  `seed_extras.py` moves them through the API (`extras.relativeDates` in the manifest has the actual dates).
+- **Set through the API**: descriptions (words `lantern`, `quartz`, `harbour`; most extras have none),
+  ratings 1 to 5 on owner's assets (plus two of alex's, one of blake's, one of casey's), favourites (owner 4,
+  casey 1), one archived and one trashed asset, a stack of three, a Live Photo, a cropped (edited) photo, and
+  the albums `adv album A` and `adv album B` (owner's; A holds one asset of alex), `adv album shared`
+  (alex's, shared with owner) and `adv album private` (alex's, invisible to owner).
+  Ratings are switched on in owner's preferences: the only setting the script changes.
+
+Assets that are awkward on purpose carry an `edge` value in the manifest and in the expectations:
+`exif-orientation`, `local-date-differs-from-utc`, `edited`, `video-local-time-from-gps`.
+
+**What the extras stay away from.** The older checks (`verify.py`, `mobile/test/skylab/e2e`, the simulator
+tests) compare search results with `assets[]` in the manifest, so the extras add no hit to any of their
+queries: no `beach`, `bulk`, `shared-duplicate` or user name in a file name, none of the old description
+words, no asset in Paris and no `Canon / EOS R5` for owner, alex or blake, and for alex also nothing taken
+in 2019, no favourite and at most 12 assets. `seed_extras.py` refuses a catalogue that breaks these rules
+(`GUARDS`) and checks them again against what the server stored. After `seed_extras.py`, `verify.py` prints
+exactly what it printed before. The timeline counts in `e2e-defines.json` do change: regenerate that file.
+
+### Expectations
+
+`expectations.py` reads every asset owner's app can sync (owner's, alex's, blake's and casey's, each asked
+with its owner's API key), the albums owner can see, the stacks and the partner list, and writes
+`.state/expectations.json`:
+
+- `assets`: one record of server facts per asset id (plus a few values derived from them);
+- `owners`, `timelinePartners`, `ownerSets`, `albums`, `stacks`, `stackChildIds`;
+- `cases`: 67 named filter cases, each computed for five sets of libraries (`owner`, `alex`, `owner+alex`,
+  `timeline` = owner + partners shown in the timeline, `casey`), with the filter as a small JSON object and
+  the `expectedIds`.
+
+The file format, the filter format and the rules (inclusive bounds, a missing value never matches, "taken"
+means the calendar date of `localDateTime`, stacks are not collapsed, favourites as owner sees them) are in
+the header of `expectations.py`; every case's `description` states its own assumptions. The expected ids are
+computed in plain Python from the server's data, never from the app's code. The script prints the case
+table and exits with 1 when a case finds nothing in any library set, or when its results disagree with the
+server: the timeline counts of each library (also with stacks collapsed, the archive and the trash), and the
+server's own search for the filters the server also has (type, make, model, lens, place, rating,
+description, file name, Live Photo).
+
+`e2e-defines.py` passes the file's absolute path to the simulator tests as `SKYLAB_E2E_EXPECTATIONS`.
 
 ## Verified state (2026-12-01, after `./reset.sh` + `seed.py` + `verify.py`)
 
@@ -177,6 +275,16 @@ All default server settings; nothing in the system config was changed. No failed
 - **Dates / descriptions / checksums**: all 1,307 assets match what was requested.
 - `verify.py`: all checks pass; casey, frankie, evan and dana never appear for owner.
 
+### Extras (2026-12-04, on the same server, after `seed.py` + `seed_extras.py` + `expectations.py`)
+
+- All 63 extras were stored exactly as the catalogue asks (`extras.serverDiffersFromIntended` is empty), no
+  failed jobs. A second `seed_extras.py` run uploads nothing and changes nothing.
+- `verify.py` prints the same output as before the extras, smart-search ranks included; none of the extras is
+  among the first 200 results for `red circle`.
+- `expectations.py`: 67 cases for 5 library sets, none empty everywhere; its results agree with the server's
+  timeline counts for all four libraries and with the server's own search for the 14 filters the server also has.
+- Moving the relative dates was tried with `seed_extras.py --today 2026-12-10` and back.
+
 ## API notes for v3.4.2 (things that differ from older Immich)
 
 - `POST /assets` (multipart): required fields are only `assetData`, `fileCreatedAt`, `fileModifiedAt`.
@@ -193,3 +301,30 @@ All default server settings; nothing in the system config was changed. No failed
   Responses carry `assets.items[].ownerId`, `assets.nextPage` (string or null) and `assets.nextCursor`.
 - Metadata search orders by `fileCreatedAt` descending, then `id`.
 - `PUT /assets` (bulk) accepts `description`, used here for the bulk set.
+
+Found while building the extras (2026-12-04):
+
+- `PUT /assets/{id}`: `rating` (1-5, `null` clears it) is stored whether or not `ratings.enabled` is set in the
+  user's preferences (`PUT /users/me/preferences {"ratings": {"enabled": true}}`); the preference only matters to
+  the clients. `visibility: "archive"` archives, `dateTimeOriginal` moves the taken date, `livePhotoVideoId`
+  links a video of the same user as the motion part and sets that video to `hidden`.
+- `PUT /assets/{id}/edits` body `{edits: [{action: "crop", parameters: {x, y, width, height}}]}` (also `rotate`,
+  `mirror`) sets `isEdited` and changes the asset's `width` / `height`; `exifImageWidth/Height` keep the original.
+- `POST /stacks {assetIds}`: the first id becomes the primary asset. `GET /stacks` returns each stack with all its
+  assets. Search results carry no stack information; `GET /assets/{id}` does (`stack`).
+- Albums: `GET /albums` returns the user's own albums and the ones shared with the user; `GET /albums/{id}` no
+  longer lists the assets, ask `POST /search/metadata {albumIds: [id]}`. A user may add a partner's asset to an
+  own album (`PUT /albums/{id}/assets {ids}`). Share with `PUT /albums/{id}/users {albumUsers: [{userId, role}]}`.
+- `DELETE /assets {ids}` moves to the trash: `isTrashed: true`, `visibility` unchanged. Searches skip trashed
+  assets unless `withDeleted: true`. Uploading the same bytes again still answers `duplicate`.
+- `POST /search/metadata` without `visibility` returns timeline, archived and hidden assets (not locked ones).
+- Metadata: EXIF in PNG, WEBP and TIFF files is read like JPEG EXIF (camera, lens, exposure, GPS, date).
+  `exposureTime` is text (`1/1000`, `1/60`, `2`); `duration` is in milliseconds. The asset's `width` / `height`
+  have the EXIF orientation applied, `exifImageWidth/Height` do not. A file without any date gets the upload's
+  `fileCreatedAt`. A video with a location gets its time zone, and so its `localDateTime`, from the position.
+- A partner's favourite flag is never shown to another user: `isFavorite` is `false` on the asset as read by
+  anyone else, and the mobile sync sends `false` for partner assets (`server/src/repositories/sync.repository.ts`).
+  A rating set by the partner is visible.
+- `POST /sync/stream` (what the app syncs from) wants a session token, not an API key, according to the server
+  source. Tried once with owner's session token: it sent the partner rows and then nothing for two minutes, so
+  `expectations.py` reads the REST API instead. Not investigated further.

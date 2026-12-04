@@ -5,6 +5,8 @@ Usage: python3 e2e-defines.py > .state/e2e-defines.json
 
 User IDs and credentials come from the manifest. The timeline counts are asked from the test
 server itself, so the tests compare what the app shows with what the server holds.
+SKYLAB_E2E_EXPECTATIONS is the path of the ground-truth file that expectations.py writes
+(run it first; the simulator app can read files of the host).
 Only dummy test-server values are written; .state/ is not committed.
 """
 import json
@@ -36,4 +38,6 @@ print(json.dumps({
     # The people the user shares their own library with (outgoing shares).
     "SKYLAB_E2E_OUTGOING_IDS": ",".join(users[key]["id"] for key in outgoing),
     "SKYLAB_E2E_OUTGOING_NAMES": ",".join(users[key]["name"] for key in outgoing),
+    # Ground truth for the filter and saved-search tests: absolute path of .state/expectations.json.
+    "SKYLAB_E2E_EXPECTATIONS": str(common.STATE_DIR / "expectations.json"),
 }, indent=2))
