@@ -19,8 +19,8 @@ account owner (see "Waiting for the account owner").
 | Real-server tests (v3.4.2 test server) | 30 passed |
 | Simulator tests of the real app | 3 passed: search by scope (2) and a regression pass over timeline, viewer, albums, sharing, backup screens and sign-out (1) |
 | CI (`SkyLab CI`) | Both jobs pass on GitHub: Linux (analysis, format, tests) and macOS (unsigned Release build, 31 minutes) |
-| Apple identifiers, profiles | **Not registered** |
-| Signed release build | **Not built** (needs the identifiers) |
+| Apple identifiers, profiles | Registered on 4 December 2026 by Xcode: three App IDs, the App Group, Xcode-managed profiles |
+| Signed release build | Built on 4 December 2026: `SkyLabPhotos.ipa`, 3.4.2 build 30402001, signature and entitlements checked |
 | App Store Connect app, TestFlight | **Not created, nothing uploaded** |
 | Release automation | Scripts and workflows written; preflight verified; the build/upload path is **untested** until Apple setup is done |
 | Upstream watch | Workflow written; **not yet exercised** by a real new upstream release |

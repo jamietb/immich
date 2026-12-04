@@ -46,33 +46,40 @@ Backup is off after a fresh install, as in upstream (`BackupConfig.enabled` defa
 
 Push Notifications appears only in the Profile configuration's entitlements, which is not shipped.
 
-## State on 1 December 2026: not yet registered
+## State on 4 December 2026: registered and signed, not yet uploaded
 
-The identifiers above are **not registered with Apple yet**, and no signed build exists. What was
-found on the build Mac:
+- **App IDs**: `uk.co.skylabcards.immich`, `….ShareExtension` and `….Widget` are registered in the
+  team (Xcode named them "XC uk co skylabcards immich …"), with App Groups and Access Wi-Fi
+  Information. The App Group `group.uk.co.skylabcards.immich` exists.
+- **Profiles**: Xcode manages them through the account signed in on the build Mac
+  ("iOS Team Provisioning Profile: …" for the archive, "iOS Team Store Provisioning Profile: …"
+  for the export; the store profiles expire with the certificate on 21 November 2027).
+- **Certificate**: the team's existing Apple Distribution certificate in the login keychain. No
+  certificate was created, revoked or changed.
+- **Signed IPA**: `release.sh --build-only` produces `mobile/build/skylab/SkyLabPhotos.ipa`. Checked
+  in the IPA: bundle IDs, version, "Apple Distribution: SkyLab Industries Ltd" on the app and both
+  extensions, and the entitlements (App Group, Wi-Fi information, `beta-reports-active`).
+- **App Store Connect app**: must be created by hand once (below). Apple has no API for it, and
+  `xcodebuild -exportArchive` with `destination: upload` refuses as well ("App record with bundle
+  identifier … not found on App Store Connect. Create an app record on App Store Connect, or
+  distribute the app from Xcode"). Only Xcode's Organizer window and the website can do it.
+- **API key**: the key in the login keychain has the Developer role. Apple accepts it for reading
+  and uploading, and refuses it for registering identifiers and for creating provisioning
+  profiles (HTTP 403, tried on 1 and 4 December 2026). That limit was left alone.
 
-- The team's **Apple Distribution certificate** is in the login keychain. Good.
-- **Xcode has no Apple ID signed in**, so Xcode cannot register identifiers or create profiles.
-- The **App Store Connect API key** in the login keychain has the Developer role. Apple accepts it
-  for reading and for uploading builds, and refuses identifier registration with it (HTTP 403).
-  That limit looks deliberate and was left alone.
-- There is **no App Store Connect app** for the bundle ID. Apple has no API for creating one.
+### One-time setup (needs the account owner)
 
-`uk.co.skylabcards.immich` is not used by any identifier or app in the team. Whether another team
-holds it can only be learned by registering it; Apple rejects a taken ID at that moment.
-
-### One-time setup (about 15 minutes, needs the account owner)
-
-1. **Xcode → Settings → Accounts → +** : sign in with the SkyLab Apple ID.
-2. On the Mac: `skylab/release/release.sh --build-only`
-   Xcode registers the three App IDs and the App Group, turns on the capabilities, creates the
-   profiles and produces a signed IPA in `mobile/build/skylab/`.
+1. **Xcode → Settings → Accounts → +** : sign in with the SkyLab Apple ID. *(Done.)*
+2. On the Mac, unlocked: `skylab/release/release.sh --build-only`. Xcode registers the App IDs and
+   the App Group, turns on the capabilities, creates the profiles and produces a signed IPA.
+   *(Done.)*
 3. **App Store Connect → Apps → + → New App**: iOS, name `SkyLab Photos`, primary language
    English (U.K.), bundle ID `uk.co.skylabcards.immich`, SKU `skylab-photos-ios`, full access.
 4. **App Store Connect → the app → TestFlight → Internal Testing → +**: group `SkyLab Internal`,
-   tick **Enable automatic distribution**, add the testers.
+   tick **Enable automatic distribution**, add the testers. (The release tries to create the
+   group itself first; this step is only needed if the API key may not.)
 5. On the Mac: `skylab/release/release.sh` builds, signs, validates, uploads, waits for Apple to
-   process the build and tags `skylab-v3.4.2-001`.
+   process the build and tags the release.
 
 `skylab/release/release.sh --check` says at any time which of these is still missing.
 
@@ -85,8 +92,9 @@ issuer ID and whose *password* is the base64 of the `.p8` file. The item's servi
 `uk.co.skylabcards.immich.asc-api-key`. For each use the key is written to a private temporary
 folder and removed when the script exits.
 
-Roles: **Developer** is enough to upload and to read processing state. Creating the tester group
-or provisioning profiles through the API needs **App Manager**.
+Roles: **Developer** is enough to upload and to read processing state. Creating provisioning
+profiles through the API needs **App Manager** (verified: the Developer key gets HTTP 403), which
+is why releases on GitHub need their own App Manager key.
 
 ## Signing modes
 
