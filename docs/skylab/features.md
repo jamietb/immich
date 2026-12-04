@@ -6,9 +6,9 @@ Every change the fork makes on top of upstream Immich is listed here.
 |---|---|---|---|---|
 | – | Independent app identity (bundle IDs, App Group, URL scheme, icon, name) | Done | `skylab-v3.4.2-001` | [signing.md](signing.md) |
 | SL-001 | Partner Library Search Filtering | Done, tested | `skylab-v3.4.2-001` | [partner-search.md](partner-search.md) |
-| SL-002 | Global Library Filtering | Done, tested | `skylab-v3.4.2-002` (pending) | [library-scope.md](library-scope.md) |
-| SL-003 | Saved Searches and Smart Collections | Done, tested | `skylab-v3.4.2-002` (pending) | [smart-collections.md](smart-collections.md) |
-| SL-004 | Advanced Search Filters | Done, tested | `skylab-v3.4.2-002` (pending) | [advanced-search.md](advanced-search.md) |
+| SL-002 | Global Library Filtering | Done, tested | `skylab-v3.4.2-002` | [library-scope.md](library-scope.md) |
+| SL-003 | Saved Searches and Smart Collections | Done, tested | `skylab-v3.4.2-002` | [smart-collections.md](smart-collections.md) |
+| SL-004 | Advanced Search Filters | Done, tested | `skylab-v3.4.2-002` | [advanced-search.md](advanced-search.md) |
 
 A release tag in "First release" means that build is on TestFlight. "(pending)" after it means the
 code is merged but not uploaded yet; see [project-status.md](project-status.md).

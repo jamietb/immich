@@ -26,7 +26,8 @@ account owner").
 | Performance against release 001 | No measurable regression; searches within chosen libraries need no server request any more. [performance.md](performance.md) |
 | CI (`SkyLab CI`) | Passes on GitHub: Linux (analysis, format, tests) and macOS (unsigned Release build) |
 | TestFlight, release 001 | 3.4.2 (30402001), tag `skylab-v3.4.2-001`, in internal testing since 4 December 2026 |
-| TestFlight, release 002 | 3.4.2 (30402002), tag `skylab-v3.4.2-002`: all checks passed, being released |
+| TestFlight, release 002 | 3.4.2 (30402002), tag `skylab-v3.4.2-002` on commit `083be681d`: uploaded, processed (VALID), "What to Test" set, available to the internal group "Internal Testies" since 4 December 2026. GitHub release published. |
+| Release from the Mac | Release 002 was one uninterrupted `skylab/release/release.sh` run: checks, 3,070 tests, signed archive, export, validation, upload, processing, notes, tag. 18 minutes. |
 | Release on GitHub | Workflow written; **cannot run yet**: it needs an App Manager API key and the signing identity as secrets |
 | Upstream watch | Workflow written; **not yet exercised** by a real new upstream release |
 | Production server | Never contacted. No change of any kind. |
@@ -104,8 +105,13 @@ Fixed on the way: the export method name fastlane accepts, the locked-screen han
 tester-group logic (the lane first created a second, empty group; it was removed again) and the
 missing platform when setting "What to Test".
 
-Not yet run: `release.sh` from start to finish in one go, and anything in the GitHub release
-workflow beyond its credential check.
+Release 002 then ran `release.sh` from start to finish in one go (18 minutes, Mac unlocked). One
+step failed safely on that run: `gh release create` chose the upstream repository, as `gh` does
+in a fork with no default set, and `--verify-tag` stopped it because the tag is not there. The
+script now names the fork's repository; the GitHub release for 002 was published with the same
+command and the right repository.
+
+Not yet run: anything in the GitHub release workflow beyond its credential check.
 
 ## Decisions
 
