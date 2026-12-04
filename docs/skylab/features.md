@@ -4,11 +4,11 @@ Every change the fork makes on top of upstream Immich is listed here.
 
 | ID | Name | Status | First release | Details |
 |---|---|---|---|---|
-| – | Independent app identity (bundle IDs, App Group, URL scheme, icon, name) | Done | `skylab-v3.4.2-001` (pending) | [signing.md](signing.md) |
-| SL-001 | Partner Library Search Filtering | Done, tested | `skylab-v3.4.2-001` (pending) | [partner-search.md](partner-search.md) |
+| – | Independent app identity (bundle IDs, App Group, URL scheme, icon, name) | Done | `skylab-v3.4.2-001` | [signing.md](signing.md) |
+| SL-001 | Partner Library Search Filtering | Done, tested | `skylab-v3.4.2-001` | [partner-search.md](partner-search.md) |
 
-"Pending" means the code is merged but the TestFlight build has not been uploaded yet; see
-[project-status.md](project-status.md).
+A release tag in "First release" means that build is on TestFlight. "(pending)" after it means the
+code is merged but not uploaded yet; see [project-status.md](project-status.md).
 
 ## Adding a feature
 

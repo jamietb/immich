@@ -5,8 +5,9 @@ Last updated: 4 December 2026.
 ## Summary
 
 The fork exists, builds, has its own identity and has its first feature (SL-001), tested against a
-real Immich v3.4.2 server. **It is not on TestFlight yet**: Apple-side registration needs the
-account owner (see "Waiting for the account owner").
+real Immich v3.4.2 server. **It is on TestFlight**: version 3.4.2, build 30402001, tag
+`skylab-v3.4.2-001`, available to the internal testers since 4 December 2026. Releases from GitHub
+still need one credential from the account owner (see "Waiting for the account owner").
 
 | Item | State |
 |---|---|
@@ -21,32 +22,53 @@ account owner (see "Waiting for the account owner").
 | CI (`SkyLab CI`) | Both jobs pass on GitHub: Linux (analysis, format, tests) and macOS (unsigned Release build, 31 minutes) |
 | Apple identifiers, profiles | Registered on 4 December 2026 by Xcode: three App IDs, the App Group, Xcode-managed profiles |
 | Signed release build | Built on 4 December 2026: `SkyLabPhotos.ipa`, 3.4.2 build 30402001, signature and entitlements checked |
-| App Store Connect app, TestFlight | **Not created, nothing uploaded** |
-| Release automation | Scripts and workflows written; preflight verified; the build/upload path is **untested** until Apple setup is done |
+| App Store Connect app | "SkyLab Photos", `uk.co.skylabcards.immich`, created by the account owner on 4 December 2026 |
+| TestFlight | 3.4.2 (30402001): validated, uploaded, processed (VALID), in internal testing. Marked internal-only (external state "not applicable"). Internal group "Internal Testies" with automatic distribution |
+| Release tag | `skylab-v3.4.2-001` on commit `2b9022a83`, with a GitHub release |
+| Release from the Mac | Every step has run for real once (see "What the first release exercised"); one uninterrupted `release.sh` run is still to come |
+| Release on GitHub | Workflow written; **cannot run yet**: it needs an App Manager API key and the signing identity as secrets |
 | Upstream watch | Workflow written; **not yet exercised** by a real new upstream release |
 | Production server | Never contacted. No change of any kind. |
 
 ## Waiting for the account owner
 
-One-time, about 15 minutes. Details and reasons in [signing.md](signing.md).
+Only releases **from GitHub** wait for anything (about 3 minutes). Releases from the Mac work now.
 
-1. Xcode → Settings → Accounts: sign in with the SkyLab Apple ID. Done on 4 December 2026, but the
-   Mac's screen was locked seconds later and the first signed build ran against the locked screen:
-   `xcodebuild` could not read the account and removed it from Xcode's list (see the incident log).
-   **Unlock the Mac; if Xcode → Settings → Accounts shows no account, sign in again.**
-2. With the Mac unlocked, run `skylab/release/release.sh --build-only` (registers App IDs, App
-   Group, profiles; signed IPA). Keep it unlocked until the IPA is exported, about 15 minutes.
-3. App Store Connect → New App: iOS, "SkyLab Photos", bundle ID `uk.co.skylabcards.immich`,
-   SKU `skylab-photos-ios`.
-4. TestFlight → Internal Testing → new group "SkyLab Internal" with automatic distribution; add testers.
-5. Run `skylab/release/release.sh` (uploads, waits for processing, tags `skylab-v3.4.2-001`).
+1. App Store Connect → Users and Access → Integrations → App Store Connect API → **+**: a key with
+   the **App Manager** role (for example "SkyLab Photos CI"). Download the `.p8`, note the issuer ID.
+2. On the Mac: `skylab/release/install-ci-secrets.sh --key ~/Downloads/AuthKey_<id>.p8 --issuer <issuer ID>`.
+   macOS asks for the login password before it releases the Apple Distribution private key.
 
-Optional, for releases from GitHub instead of the Mac: an App Manager API key and
-`skylab/release/install-ci-secrets.sh` ([release-process.md](release-process.md)).
+Why it cannot be done for the owner: only the account holder or an admin can create API keys, and
+only on the website. The existing key has the Developer role, which Apple refuses for creating
+provisioning profiles (HTTP 403, tried), and the GitHub workflow needs profiles of its own because
+it cannot use the ones Xcode manages on the Mac.
 
-Why this could not be automated: Xcode on the build Mac has no Apple ID signed in; the existing
-App Store Connect API key has the Developer role, with which Apple refuses identifier registration
-(HTTP 403); and Apple provides no API to create an app record.
+Also for a person: install the build on an iPhone and check what no simulator can (camera-roll
+backup, share extension, widget, background tasks, notifications).
+
+## What the first release exercised
+
+Release 001 was made on 4 December 2026 in pieces, because the app record did not exist when the
+build was ready. Each step ran through the same scripts and lanes a normal release uses:
+
+| Step | How it ran | Result |
+|---|---|---|
+| Register App IDs, App Group, profiles; archive | `release.sh --build-only` | Archive succeeded |
+| Export the App Store IPA | `fastlane ios skylab_build export_only:true` | IPA signed with the team's Apple Distribution certificate |
+| Create the app record | By the account owner on the website | `xcodebuild` refused to create it; Apple has no API |
+| Validate | `skylab_beta skip_build:true` → `altool --validate-app` | "accepted the IPA for upload" |
+| Upload and wait for processing | same lane | Processed in 5 minutes, state VALID |
+| "What to Test" | same lane, second run | Set from the release notes |
+| Internal distribution | same lane | Build reached the owner's existing group "Internal Testies" (automatic distribution) |
+| Tag and GitHub release | The two commands `release.sh` ends with, by hand | `skylab-v3.4.2-001` |
+
+Fixed on the way: the export method name fastlane accepts, the locked-screen handling, the
+tester-group logic (the lane first created a second, empty group; it was removed again) and the
+missing platform when setting "What to Test".
+
+Not yet run: `release.sh` from start to finish in one go, and anything in the GitHub release
+workflow beyond its credential check.
 
 ## Decisions
 
@@ -62,7 +84,9 @@ App Store Connect API key has the Developer role, with which Apple refuses ident
 | Commits use the GitHub no-reply address | The repository is public. Set in this clone's local git config only. |
 | GitHub-hosted runners, no self-hosted runner | Free for a public repository, and a public repository should not reach the Mac's keychain. |
 | No DCM (Dart Code Metrics) | Its licence covers the upstream repository only. |
-| Existing Developer-role API key not worked around | Its limits look deliberate. Used for reads and (later) uploads only. |
+| Existing Developer-role API key not worked around | Its limits look deliberate. Used for reading, validating, uploading, "What to Test" and the tester group, all of which Apple allows it. |
+| Builds exported as internal-TestFlight-only | The app is for internal testers. Apple then refuses external testing and App Store submission for the build itself. |
+| Any internal group with automatic distribution counts | The owner's group has its own name. The lane creates "SkyLab Internal" only when no such group exists. |
 | Fork PR workflows need approval; default workflow token is read-only; issues enabled | Repository settings changed for safety and for upstream-watch reports. |
 
 ## Simulator
@@ -108,11 +132,13 @@ background tasks and notifications. Those need a real iPhone.
 
 ## Open items
 
-- Apple setup above, then the first TestFlight release and an install on a real iPhone
-  (camera-roll backup, share extension, widget, background tasks and notifications can only be
-  checked on a device).
-- The release lanes' build, export, upload and tester-group steps have not run yet. Expect to fix
-  small things on the first real run.
+- Install build 30402001 on a real iPhone and check camera-roll backup, the share extension, the
+  widget, background tasks and notifications.
+- Run `skylab/release/release.sh` once from start to finish (Mac unlocked) for the next release.
+- GitHub releases: the secrets above, then start "SkyLab Release" by hand with *Upload* unticked
+  for a first signed trial build. Expect to fix small things on that first run.
+- The Xcode-managed store profiles expire on 21 November 2027 together with the distribution
+  certificate. Xcode renews them during a release from the Mac.
 - The upstream watch's branch push may be refused by GitHub when upstream history touches
   workflow files ([upstream-maintenance.md](upstream-maintenance.md)). Unverified until a new
   upstream release appears.

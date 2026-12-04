@@ -46,7 +46,7 @@ Backup is off after a fresh install, as in upstream (`BackupConfig.enabled` defa
 
 Push Notifications appears only in the Profile configuration's entitlements, which is not shipped.
 
-## State on 4 December 2026: registered and signed, not yet uploaded
+## State on 4 December 2026: registered, signed and on TestFlight
 
 - **App IDs**: `uk.co.skylabcards.immich`, `….ShareExtension` and `….Widget` are registered in the
   team (Xcode named them "XC uk co skylabcards immich …"), with App Groups and Access Wi-Fi
@@ -59,7 +59,8 @@ Push Notifications appears only in the Profile configuration's entitlements, whi
 - **Signed IPA**: `release.sh --build-only` produces `mobile/build/skylab/SkyLabPhotos.ipa`. Checked
   in the IPA: bundle IDs, version, "Apple Distribution: SkyLab Industries Ltd" on the app and both
   extensions, and the entitlements (App Group, Wi-Fi information, `beta-reports-active`).
-- **App Store Connect app**: must be created by hand once (below). Apple has no API for it, and
+- **App Store Connect app**: created by the account owner on 4 December 2026 ("SkyLab Photos").
+  It has to be done by hand: Apple has no API for it, and
   `xcodebuild -exportArchive` with `destination: upload` refuses as well ("App record with bundle
   identifier … not found on App Store Connect. Create an app record on App Store Connect, or
   distribute the app from Xcode"). Only Xcode's Organizer window and the website can do it.
@@ -74,12 +75,14 @@ Push Notifications appears only in the Profile configuration's entitlements, whi
    the App Group, turns on the capabilities, creates the profiles and produces a signed IPA.
    *(Done.)*
 3. **App Store Connect → Apps → + → New App**: iOS, name `SkyLab Photos`, primary language
-   English (U.K.), bundle ID `uk.co.skylabcards.immich`, SKU `skylab-photos-ios`, full access.
-4. **App Store Connect → the app → TestFlight → Internal Testing → +**: group `SkyLab Internal`,
-   tick **Enable automatic distribution**, add the testers. (The release tries to create the
-   group itself first; this step is only needed if the API key may not.)
+   English (U.K.), bundle ID `uk.co.skylabcards.immich`, any SKU, full access. *(Done.)*
+4. **App Store Connect → the app → TestFlight → Internal Testing → +**: an internal group with
+   **Enable automatic distribution** ticked and the testers in it. *(Done: "Internal Testies".)*
+   A release creates a group "SkyLab Internal" itself when the app has no such group, but only a
+   person can add testers.
 5. On the Mac: `skylab/release/release.sh` builds, signs, validates, uploads, waits for Apple to
-   process the build and tags the release.
+   process the build and tags the release. *(Release 001 is out; see project-status.md for how
+   its steps ran.)*
 
 `skylab/release/release.sh --check` says at any time which of these is still missing.
 
@@ -92,7 +95,8 @@ issuer ID and whose *password* is the base64 of the `.p8` file. The item's servi
 `uk.co.skylabcards.immich.asc-api-key`. For each use the key is written to a private temporary
 folder and removed when the script exits.
 
-Roles: **Developer** is enough to upload and to read processing state. Creating provisioning
+Roles: **Developer** is enough to validate, upload, read processing state, set "What to Test" and
+create an internal tester group (all done with it on 4 December 2026). Creating provisioning
 profiles through the API needs **App Manager** (verified: the Developer key gets HTTP 403), which
 is why releases on GitHub need their own App Manager key.
 

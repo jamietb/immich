@@ -1,7 +1,8 @@
 # SkyLab Photos – releasing to TestFlight
 
 Releases go to **internal TestFlight testers only**. Nothing here submits to Beta App Review or to
-the App Store.
+the App Store, and every build is exported with `testFlightInternalTestingOnly`, so Apple would
+refuse either for the build itself (App Store Connect shows its external state as "not applicable").
 
 ## Versions
 
@@ -27,18 +28,31 @@ skylab/release/release.sh --build-only   # signed IPA only, nothing uploaded
 
 What the full run does:
 
-1. Refuses to run with uncommitted or unpushed changes, or off `skylab/main` / `skylab/release`.
+1. Refuses to run with uncommitted or unpushed changes, off `skylab/main` / `skylab/release`, or
+   with the Mac's screen locked (Xcode's account cannot be read then; see [signing.md](signing.md)).
 2. Checks the distribution certificate, the Xcode account, the API key, the App Store Connect app
-   and the tester group.
+   and the tester groups.
 3. Installs dependencies, generates code, runs analysis and the unit tests.
-4. Builds and signs the archive, exports the IPA, and validates it with App Store Connect.
+4. Builds and signs the archive, exports the IPA, and validates it with App Store Connect. The
+   archive and the export each wait for an unlocked screen if it locked meanwhile.
 5. Uploads, then waits until Apple has processed the build (up to 40 minutes). A build Apple
    rejects fails the release.
-6. Makes sure the internal group gets the build (nothing to do when the group has automatic
-   distribution).
+6. Sets "What to Test" from the release notes and makes sure internal testers get the build. Any
+   internal group with automatic distribution settles that; a group "SkyLab Internal" is created
+   only when the app has none. Set `SKYLAB_TESTFLIGHT_GROUP` to use one named group instead.
 7. Tags the commit, pushes the tag and publishes a GitHub release with the notes.
 
 Nothing is tagged unless the upload succeeded, so a failed attempt reuses the same build number.
+
+After a failure part-way, the lanes can pick up where it stopped (from `mobile/ios`, with
+`BUNDLE_GEMFILE=skylab/release/Gemfile` and the API key in the environment as `release.sh` sets it):
+
+```sh
+bundle exec fastlane ios skylab_build build_number:<n> export_only:true   # export the existing archive again
+bundle exec fastlane ios skylab_beta  build_number:<n> skip_build:true changelog_path:<notes>   # upload the existing IPA
+```
+
+Timings of release 001: archive 5 minutes, export 1, validation 4, upload 1, Apple's processing 5.
 
 ## Release on GitHub
 
@@ -52,7 +66,9 @@ public repositories). It starts when:
 Documentation-only changes do not start it. A build number that is already on App Store Connect is
 not uploaded again, so a tag pushed by a Mac release is harmless.
 
-It needs the five secrets described in [signing.md](signing.md) in the `testflight` environment.
+It needs the five secrets described in [signing.md](signing.md) in the `testflight` environment,
+including an API key with the **App Manager** role: the workflow signs manually and creates its own
+provisioning profiles, which Apple refuses to the Developer role.
 That environment only accepts `skylab/main`, `skylab/release` and `skylab-v*` tags, so pull
 requests cannot reach the credentials. **Until the secrets are installed this workflow builds
 nothing** and says so in its summary.
@@ -66,9 +82,9 @@ run summary states that nothing was released.
 
 - Linux: dependency restore (cached), code generation, `dart analyze --fatal-infos`, format check,
   all unit and widget tests.
-- macOS (`xcode-27` image, Xcode 27.1): unsigned Release build of the app, share extension and widget.
-  The image can be changed with the repository variable `SKYLAB_MACOS_RUNNER`. On 1 December 2026
-  GitHub had no macOS runner capacity for this job; see [project-status.md](project-status.md).
+- macOS (`xcode-27` image, Xcode 27.1): unsigned Release build of the app, share extension and widget
+  (about 30 minutes). The image can be changed with the repository variable `SKYLAB_MACOS_RUNNER`.
+  Hosted macOS runners can be slow to start; re-run a job that was dropped from the queue.
 
 It runs only when `mobile/`, `open-api/`, `i18n/en.json`, `native/` or the workflow itself change.
 Pull requests from forks get the same checks with a read-only token. Workflows from outside
