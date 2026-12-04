@@ -28,9 +28,13 @@ Keep the fork's changes small, separate and easy to find, so that upstream relea
 | `mobile/ios/Skylab.xcconfig` | The fork's identity: team, bundle IDs, App Group, display name, URL scheme, icon set |
 | `mobile/ios/Runner/Assets.xcassets/SkylabAppIcon.appiconset` | App icon (source: `skylab/branding/skylab-photos-icon.svg`) |
 | `mobile/lib/skylab/skylab_config.dart` | Fork-wide Dart constants |
-| `mobile/lib/skylab/partner_search/` | SL-001: scope model, persistence, providers, scanning search, widgets |
+| `mobile/lib/skylab/partner_search/` | SL-001/SL-002: the choice of libraries (rules, persistence, state, sheet) and the server search that filters by owner |
+| `mobile/lib/skylab/library/` | SL-002: what each scoped screen shows, the "Showing: …" line, the owner badge |
+| `mobile/lib/skylab/search/` | SL-004: conditions, database search, planner and executor, advanced filter sheet, search-screen glue |
+| `mobile/lib/skylab/collections/` | SL-003: smart collections (definition, storage, export/import, screens) |
+| `mobile/ios/Runner/Core/SkylabFilesApi.swift` | SL-003: native file picker for importing (channel `skylab/files`) |
 | `mobile/test/skylab/` | Unit and widget tests, plus `e2e/` tests against a real test server |
-| `mobile/integration_test/skylab/` | Simulator/device test of the real app against the test server |
+| `mobile/integration_test/skylab/` | Simulator/device tests of the real app against the test server |
 | `mobile/ios/fastlane/SkylabFastfile` | Release lanes (`skylab_build`, `skylab_beta`, …) |
 | `skylab/release/` | Release scripts, pinned `Gemfile`, version and release-note rules |
 | `skylab/upstream/` | Compatibility baseline, hook list, upstream report and integration scripts |
@@ -48,10 +52,46 @@ Keep the fork's changes small, separate and easy to find, so that upstream relea
 | `mobile/ios/WidgetExtension/{Info.plist,ImmichAPI.swift}` | Widget deep links use the fork's URL scheme |
 | `mobile/ios/fastlane/Fastfile` | One `import` of `SkylabFastfile` |
 | `mobile/lib/main.dart` | Deep-link handler accepts the fork's URL scheme |
+| `mobile/ios/Runner/AppDelegate.swift` | One line registering the file picker |
 | `mobile/lib/infrastructure/repositories/search_api.repository.dart` | Optional page size for scoped smart search |
-| `mobile/lib/presentation/pages/search/paginated_search.provider.dart` | Searches run through the scoped search; stale results dropped; errors reported |
-| `mobile/lib/presentation/pages/search/search.page.dart` | Library chip, scope banner, status messages, re-search on scope change |
-| `i18n/en.json` | 22 strings, all prefixed `skylab_` (they sort together) |
+| `mobile/lib/presentation/pages/search/paginated_search.provider.dart` | Searches run through the fork's executor; stale results dropped; errors reported |
+| `mobile/lib/presentation/pages/search/search.page.dart` | Library chip, Advanced chip, active filters and Save, scope banner, status messages, re-search on changes, loading a saved search |
+| `mobile/lib/providers/infrastructure/timeline.provider.dart` | The main timeline follows the app-wide choice of libraries |
+| `mobile/lib/presentation/pages/dev/main_timeline.page.dart` | Library button in the app bar, "Showing: …" line |
+| `mobile/lib/providers/infrastructure/{map,memory,asset}.provider.dart`, `…/bottom_sheet/map_bottom_sheet.widget.dart` | Map, memories and places follow the choice |
+| `mobile/lib/presentation/pages/{video,recently_taken,recently_added,favorite,place_detail,person,people_collection}.page.dart` | Category, place and people screens follow the choice |
+| `mobile/lib/presentation/pages/album.page.dart` | Smart collections section above the albums |
+| `mobile/lib/presentation/widgets/images/thumbnail_tile.widget.dart` | Owner badge on other people's assets |
+| `mobile/lib/widgets/settings/asset_list_settings/asset_list_settings.dart` | Switch for the owner badge |
+| `i18n/en.json` | About 460 strings, all prefixed `skylab_` (they sort together) |
+
+## How the features share code
+
+```
+choice of libraries ──► resolved owners ──┬──► scoped screens (timeline, map, places, people, categories)
+(app-wide, search,                        │
+ a saved search's own)                    └──► search executor ◄── search definition
+                                                  │   │            (upstream filter + advanced conditions + order)
+                                     device ◄─────┘   └─────► server pages, filtered by owner
+                                     database                 and checked against the database
+                                        ▲
+                         smart collections store the definition and run it through the same executor
+```
+
+- **One choice of libraries** (`partner_search/library_scope.*`): pure rules turn a stored choice
+  and the current partner list into the set of allowed owner IDs. Every scoped screen and every
+  search starts from that set. Nothing else decides whose assets are shown.
+- **One search definition** (`search/skylab_query.dart`): upstream's `SearchFilter`, the advanced
+  conditions and the order. It has one strict JSON form, used by smart collections and their
+  export.
+- **One executor** (`search/search_executor.dart`): plans each search (server as upstream, device
+  database, or server candidates checked on the device) for the search screen and for smart
+  collections alike, so the two can never disagree about what a search finds.
+- **One database reader** (`search/local_search.*`): every query the fork adds to the app's
+  database, always with explicit owners. The scoped timelines use it too.
+- **Storage** is two small JSON files in the app's support directory (`library_scope.json`,
+  `smart_collections.json`), versioned, per server and account. The fork adds no table and no
+  column to upstream's database and no migration to it.
 
 ## Branches and tags
 

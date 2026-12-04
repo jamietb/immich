@@ -1,0 +1,227 @@
+# SL-004 – Advanced Search Filters
+
+Search in SkyLab Photos keeps the upstream search screen (text field, filter chips) and adds an
+**Advanced** chip. Its sheet holds the conditions upstream does not have. They combine with the
+upstream filters, with the chosen libraries ([library-scope.md](library-scope.md)) and with each
+other, and the whole search can be saved as a smart collection
+([smart-collections.md](smart-collections.md)). It works against an unmodified Immich v3.4.2 server.
+
+## What the user sees
+
+- **Advanced chip** in the filter row. It shows the number of active filters.
+- **Advanced filters sheet**: collapsible sections (Words, People, Date and time, Location, Media
+  type, Image properties, Video properties, File properties, Camera and EXIF, Albums and
+  organisation, Order and relevance), each with *Clear*; *Reset all* and *Apply* at the bottom.
+  Things Immich v3.4.2 cannot do are listed as disabled rows with the reason, never as controls.
+- **Active filter chips** under the filter row, each removable on its own.
+- **Result count** when it is exact, and plain notes when it is not: "not everything was checked
+  yet", "sorted among the results found so far", "not included: ‹library›".
+- **Save search** next to the count.
+
+A simple search needs none of this: with no advanced filter and all libraries the app sends
+exactly the request upstream sends.
+
+## How conditions combine
+
+- Different conditions are joined with **AND**.
+- Several values of one condition are alternatives (**ANY**): "country: Japan, France".
+- Where both make sense there is a choice: words "all of these" or "any of these"; people "all"
+  (the upstream People chip), "any of these", "none of these".
+- Exclusions exist for words, people, albums, Live Photos, screenshots, edited, favourites and
+  the yes/no properties. They are exact conditions on data, not hints to the smart search.
+- **A missing value never matches.** A photo without ISO does not match "ISO up to 800", and does
+  not match "ISO from 800" either. Missing is never treated as zero. An exclusion therefore keeps
+  assets whose value is missing ("not in album B" includes photos in no album).
+
+There is no query language. The saved form is a small JSON object (see smart-collections.md).
+
+## How a search is carried out
+
+The app keeps every asset it may show in its own database, kept current by the sync: the user's
+and every partner's assets, with EXIF, albums, stacks and (for the own library) people and faces.
+Most conditions can therefore be answered **on the device**: exactly, completely, with a true
+count, and offline. Three things only exist on the server: smart (CLIP) ranking, the text
+recognised in pictures of partners, and tags.
+
+One place, `SkylabSearchExecutor`, plans every search (search screen and smart collections):
+
+| Plan | When | What happens |
+|---|---|---|
+| **Server, as upstream** | No fork feature in use: all libraries, no advanced filter, default order | The request upstream sends, one page at a time. Nothing is filtered on the device. |
+| **Device** | The search has no part that needs the server, and a fork feature is in use | One SQL query on the app's database with every condition and the allowed owners. Exact count. Pages of 500. Works offline. |
+| **Server candidates, checked on the device** | Smart text, "similar photos", text recognition or tags are part of the search | The server is asked page by page, in its own order. Each page is filtered by owner and, when there are advanced filters, checked against the database in one query. Scanning continues until a screenful is found, the server runs out, or the budget is spent (4 smart pages of 500, or 5 other pages of 1,000). The screen then says how many results were checked and offers *Keep searching*. |
+
+Rules the code enforces:
+
+- **Owners are always explicit.** A device query names the allowed owners; an empty list returns
+  nothing without touching the database. Server results are filtered by owner ID.
+- **Stale results are dropped.** Every search carries a generation number; a response that
+  arrives after the query, the filters or the libraries changed is discarded, and scanning stops
+  between pages.
+- **Errors are errors**, with *Retry* resuming where it failed. An unusable choice of libraries
+  sends no request at all.
+- **No de-duplication by content.** Only the same asset ID counts as a repeat.
+- **No per-asset requests and no originals.** A device search is one query; a candidate check is
+  one query per server page.
+
+Smart search stays what SL-001 said it is: one ranking over all libraries, with no boundary
+between "matches" and "does not match". Filtering that ranking does not make it exhaustive, and
+the app does not say it is: a filtered smart search is complete only when the server's whole
+ranking has been read.
+
+## Capability matrix
+
+**Full** = exact and complete. **Limited** = works, with the stated limit. **No** = not possible
+with Immich v3.4.2; shown as a disabled row or left out, never faked.
+
+### Text
+
+| Filter | Support | Runs on | Notes |
+|---|---|---|---|
+| Smart (natural language) search | Full | Server | Ranked by the server. With device filters or chosen libraries the ranking is scanned within a budget (see above). |
+| File name contains | Full | Server (as upstream) or device | On the device the match ignores case for unaccented letters and treats `%` and `_` literally; the server also ignores accents. |
+| Description contains | Full | Server or device | Same matching. |
+| Text recognised in pictures (OCR) | Limited | Server, checked on device | The server's own fuzzy word matching. Covers the own library and partners shown in the timeline. |
+| Exact phrase | Full for file name, description and words | Device | A phrase is matched as typed. Smart search and OCR have no exact mode. |
+| Words that must appear (all / any) | Full | Device | Looked for in file name and description. |
+| Words that must not appear | Full | Device | Same fields. |
+| Excluding by meaning ("dogs, but not puppies") | No | – | CLIP ranking has no negation. Typing NOT into smart search would only add a word to the query, so the app does not offer it. Combine smart search with exact exclusions instead ("dogs", exclude screenshots). |
+
+### People
+
+| Filter | Support | Runs on | Notes |
+|---|---|---|---|
+| All of these people (upstream chip) | Full | Server or device | |
+| Any of these people | Full | Device | |
+| None of these people | Full | Device | |
+| No other recognised person | Limited | Device | Other people may be present if the server did not recognise them; the sheet says so. |
+| Has recognised faces / unnamed faces / no detected faces | Limited | Device | Face data exists for the own library (and for partners only when the server shares it). With this filter set, other people's assets never match: "no face known" is not "no face". |
+
+People are the signed-in user's people; partners' people are not shared by Immich.
+
+### Date and time
+
+| Filter | Support | Runs on | Notes |
+|---|---|---|---|
+| Taken: fixed range (upstream chip) | Full | Server or device | The upstream chip compares instants, as the server does. |
+| Taken: today, yesterday, last 7/30/90 days, last 12 months, this/last month, this/last year | Full | Device | Calendar days as the timeline shows them (the wall-clock date where the picture was taken). "Last 7 days" is today and the six days before. |
+| Taken: rolling range (last N days/weeks/months/years) | Full | Device | |
+| Taken: on this day in earlier years | Full | Device | On 29 February only leap years match. |
+| Taken: particular years and/or months | Full | Device | |
+| Uploaded: any of the above | Full | Device | Days of the device's time zone. |
+| Modified: any of the above | Limited | Device | This is the file's own modification time, the only "modified" date the app receives. |
+
+Relative dates are stored as rules ("last 30 days") and resolved every time the search runs.
+Bounds are calendar dates, so a day on which the clocks change is still one day.
+
+### Location
+
+| Filter | Support | Runs on | Notes |
+|---|---|---|---|
+| Country, state/region, city | Full | Server (one value, upstream chip) or device (several) | Lists come from the libraries being searched. |
+| Has GPS position / has none | Full | Device | |
+| Within a radius of a place | Limited | Device | The place is looked up by name through the server (needs a connection) or typed as coordinates. Distances use a flat-map approximation: accurate to well under 1 % up to a few hundred kilometres, too long at continental scale. |
+| Drawing an area on the map | No (not built) | – | The place lookup above replaces it. |
+
+### Media, picture and file
+
+| Filter | Support | Runs on | Notes |
+|---|---|---|---|
+| Photo / video / other | Full | Server or device | |
+| Live Photo only / excluded | Full | Device | |
+| Edited only / excluded | Limited | Device | Edits made in Immich. Editing done before upload is not recorded anywhere. |
+| Screenshot only / excluded | Limited (estimate) | Device | Immich stores no screenshot flag. A "likely screenshot" is a PNG picture without camera details, or a picture with "screenshot" in its file name. Disclosed in the sheet. |
+| Width, height (pixels) | Full | Device | As displayed, after rotation. |
+| Megapixels | Full | Device | Not rounded. |
+| Orientation (portrait, landscape, square) | Full | Device | |
+| Aspect ratio (presets or range) | Full | Device | Presets are the ratio ±2 %. |
+| File size | Full | Device | 1 MB is 1,048,576 bytes. |
+| File format, file extension | Limited | Device | By the extension of the file name. The server keeps no separate format. |
+| Rating (range) | Full | Device | Unrated never matches a range. The upstream chip offers one exact value. |
+| Video duration | Full | Device | Setting it limits the search to videos. |
+| Video resolution, size, orientation, aspect ratio | Full | Device | Same filters as for pictures. |
+| Frame rate | No | – | The server sends it during sync, but the app's database (upstream's schema) has no column for it. Adding one would mean changing upstream's tables. |
+| Video codec, HDR | No | – | Not sent to the app by v3.4.2. |
+
+### Camera and EXIF
+
+| Filter | Support | Runs on | Notes |
+|---|---|---|---|
+| Make, model | Full | Server (one value) or device (several) | |
+| Lens | Full | Device | |
+| ISO, aperture (f-number), focal length | Full | Device | |
+| Shutter speed | Full | Device | Typed as `1/250` or in seconds. |
+| Has camera details / has none | Full | Device | |
+| GPS metadata present | Full | Device | Under Location. |
+| Exposure compensation, flash | No | – | Not sent to the app by v3.4.2. |
+
+### Albums and organisation
+
+| Filter | Support | Runs on | Notes |
+|---|---|---|---|
+| Favourites / not favourites | Limited | Server or device | Favourites are personal: a partner's asset is never a favourite of this account, so "not favourites" includes every partner asset. |
+| In any album / in no album | Full | Server (upstream "not in any album") or device | Albums this account can see: its own and those shared with it. A partner's private albums are unknown, so their assets count as "in no album". |
+| In any of these albums / in none of them | Full | Device | |
+| Archived | Limited | Server or device | The upstream display option. Own library only; partners' archived assets are not shared. |
+| Stacked / not stacked | Full | Device | |
+| Has a description / has none | Full | Device | |
+| Has tags / has none | No | – | Tags are not sent to the app's database. Selected tags still work through the upstream Tags chip, on the server. |
+
+Searching never changes an album, a tag, a rating or any other data.
+
+### Order and relevance
+
+| Feature | Support | Notes |
+|---|---|---|
+| Best match first (smart search) | Full | The default for smart search. |
+| Newest / oldest first, upload date, file name, file size, resolution, duration, rating | Full for device searches | The database returns results in that order. |
+| The same orders for smart, OCR and tag searches | Limited | Date, upload date, file name, resolution and duration can only order the results found so far; the screen says so until everything was checked. File size and rating are not part of what the server returns for a search, so those two fall back to best match first, with a note. |
+| Minimum relevance | No | Immich v3.4.2 never returns a relevance score: the distance is used for ordering inside the server only. The app does not invent one. |
+
+## Screens
+
+| Where | What applies |
+|---|---|
+| Search screen | Upstream filters, advanced filters, order, and the libraries of the search (its own choice or the app's). |
+| Smart collection | Exactly the saved search and its libraries. |
+| Other screens | Only the app-wide choice of libraries (library-scope.md). |
+
+## Local data and migrations
+
+SL-004 adds no table and no column: it reads upstream's database as it is. The advanced filters of
+the search screen are not persisted on their own; they live as long as the search screen, like
+upstream's filters. A saved search is stored by SL-003.
+
+## Where the code is
+
+| What | Where |
+|---|---|
+| Conditions and their JSON form | `mobile/lib/skylab/search/advanced_criteria.dart`, `date_criterion.dart`, `skylab_query.dart` |
+| Database search (contract, SQL, implementation) | `…/local_search.dart`, `local_search.sql.dart`, `local_search.repository.dart` |
+| Planning and running, result accumulation | `…/search_executor.dart`, `search_results.controller.dart` |
+| Server paging with owner filter and candidate check | `mobile/lib/skylab/partner_search/scoped_search.service.dart` |
+| Sheet, chips, texts | `…/search/widgets/advanced_*.dart`, `active_filter_chips.dart`, `advanced_filter_labels.dart` |
+| Search screen glue | `…/search/widgets/search_page_extras.dart`, `search_page_support.dart` |
+
+## Performance
+
+- A device search is one indexed SQL statement. Measured on the Mac with an in-memory database
+  of 150,000 matching assets: a page, a count or the timeline buckets take 0.1–0.2 s, the shutter
+  speed filter 0.45 s, checking 2,000 server candidates 7 ms.
+- Lists for the pickers (cameras, places, extensions) are one grouped query when the sheet opens.
+- Nothing polls. A search runs when the user changes it, scrolls to the end, or opens a smart
+  collection.
+- No new index was added: the owner/visibility/date index upstream already has covers the
+  mandatory part of every query. See project-status.md for the comparison with release 001.
+
+## How it was tested
+
+- `mobile/test/skylab/search/`: the conditions and their JSON (strict: anything unknown is
+  refused, never ignored), the date rules across month, year and daylight-saving boundaries, the
+  SQL and the database search on an in-memory database with assets of several owners (including a
+  former partner and a stranger from a shared album, who must never appear), the planner, the
+  executor, the result accumulation and the sheet.
+- `mobile/integration_test/skylab/features_ui_test.dart`: the real app on a simulator, signed in
+  to the test server. 67 named cases × 5 sets of libraries are compared, by asset ID, with
+  `expectations.json`, which `skylab/test-env/expectations.py` computes from the server's own data
+  in plain Python without looking at the app. Then the library sheet, the advanced sheet, saving, opening and deleting a smart collection are driven through the UI.

@@ -4,6 +4,13 @@ Search in SkyLab Photos can be limited to chosen libraries: everything (the defa
 upstream), my library, all partner libraries, one partner, several partners, or any mix of my
 library and partners. It works against an unmodified Immich v3.4.2 server.
 
+> **Since release 002** the choice of libraries applies to the whole app, with search able to
+> have its own ([library-scope.md](library-scope.md)), and every search is planned by one executor
+> that answers from the app's own database whenever it can
+> ([advanced-search.md](advanced-search.md)). This page keeps the findings about the server and
+> describes what is left of the original design: searches that need the server. Where the two
+> differ, the newer pages are right; the differences are marked below.
+
 ## What the user sees
 
 - **Library chip**, first in the search filter row. It shows the scope in effect
@@ -44,7 +51,12 @@ endpoints) do not exist in v3.4.2, and the feature uses priority 3.
 
 ## How it works
 
-Results are filtered on the device by `ownerId`, in the server's own order:
+**Release 002:** a search without smart text, text recognition or tags (file name, description,
+people, place, camera, date, type, rating, display options) within chosen libraries is no longer
+scanned page by page. The app's own database answers it in one query: complete, with an exact
+count, also offline. The scan below remains for the searches only the server can answer.
+
+Results from the server are filtered on the device by `ownerId`, in the server's own order:
 
 1. The app asks the server for a page, as upstream does.
 2. Only assets whose owner is in the chosen scope are kept. Order is unchanged.
@@ -61,9 +73,10 @@ page sizes, and no extra request is made.
 
 Other rules the code enforces:
 
-- **Never widened.** A partner who stopped sharing, or whose timeline display was turned off, is
-  removed from the stored scope. If nothing is left, no search is sent and the screen asks the
-  user to choose libraries. The scope never falls back to "my library" or "all".
+- **Never widened.** A partner who stopped sharing is removed from the stored scope. If nothing is
+  left, no search is sent and the screen asks the user to choose libraries. The scope never falls
+  back to "my library" or "all". (Release 001 also removed a partner whose timeline display was
+  turned off. Since release 002 such a partner stays selected: see limitation 1.)
 - **Stale results are dropped.** Each search carries a generation number; a response that arrives
   after the query or scope changed is discarded, and scanning stops between pages.
 - **Errors are shown as errors**, with *Retry* resuming from the page that failed. (Upstream shows
@@ -75,10 +88,12 @@ Other rules the code enforces:
   `GET /partners?direction=shared-with` when the sheet opens and when a restricted search starts,
   so a revoked share is noticed before the next sync. Only incoming shares are listed. Partners
   are stored by user ID and displayed by their current name.
-- **Persistence.** The last explicit choice is stored per server URL and user ID in
+- **Persistence.** The choice is stored per server URL and user ID in
   `Application Support/skylab/library_scope.json`, separate from upstream's storage. First use is
   "All libraries". A search waits for the stored choice to load, so a restricted scope is not
-  bypassed at startup.
+  bypassed at startup. Release 002 stores the app-wide choice and the search's own choice
+  side by side; what release 001 stored becomes the search's own choice
+  (see [library-scope.md](library-scope.md)).
 
 Code: `mobile/lib/skylab/partner_search/` (`library_scope.model.dart` rules,
 `scoped_search.service.dart` scanning, `library_scope.provider.dart` state,
@@ -86,17 +101,20 @@ Code: `mobile/lib/skylab/partner_search/` (`library_scope.model.dart` rules,
 
 ## Limitations (stated plainly)
 
-1. **Partners not shown in the timeline cannot be searched.** This is a server rule. Such partners
-   are listed in the sheet, greyed out, with the reason and how to change it. The app does not
-   change the timeline setting itself.
+1. **Partners not shown in the timeline are left out by the server's search.** This is a server
+   rule and still holds for smart search, text recognition and tags. Since release 002 such a
+   partner can be chosen by name: every search the device answers includes them, and a search the
+   server answers says which libraries it could not cover. The app does not change the timeline
+   setting itself.
 2. **Smart search is one ranking across all libraries.** There is no "match / no match" boundary:
    every asset has a rank. Results for the chosen libraries are picked from that ranking in order.
    If a chosen library is a small part of the whole, its results are spread thinly and finding
    them means scanning deep. The app scans the top 2,000 per step and says so; it presents a
    scoped smart search as complete only when the server has returned its whole ranking.
-3. **Cost grows with sparsity.** Finding a few partner assets among many of your own means
-   fetching pages that are mostly discarded. The budget keeps each step bounded; the user decides
-   whether to continue.
+3. **Cost grows with sparsity**, for searches the server answers. Finding a few partner assets
+   among many of your own means fetching pages that are mostly discarded. The budget keeps each
+   step bounded; the user decides whether to continue. Searches the device answers have no such
+   cost.
 4. **Pickers are not scope-aware.** Location, camera and people suggestions come from the server
    for all searchable libraries. Choosing a value the selected library does not have gives no
    results.
