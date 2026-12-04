@@ -85,6 +85,15 @@ platform :ios do
     sh("mise trust ../../mise.toml")
   end
 
+  # The full name of the team's distribution certificate as the keychain lists it,
+  # e.g. "Apple Distribution: Example Ltd (ABCDE12345)".
+  def skylab_distribution_identity
+    team = skylab_identity[:team]
+    name = `security find-identity -v -p codesigning`[/"(Apple Distribution: [^"]*\(#{Regexp.escape(team)}\))"/, 1]
+    UI.user_error!("No Apple Distribution identity for team #{team} in the keychain") unless name
+    name
+  end
+
   def skylab_provisioning_xcargs
     return "-allowProvisioningUpdates" unless ENV["SKYLAB_PROVISION_WITH_KEY"] == "1"
     "-allowProvisioningUpdates " \
@@ -245,8 +254,11 @@ platform :ios do
 
       if signing == "manual"
         # CI: the distribution certificate was imported into a temporary keychain, and the
-        # App Store profiles are fetched (or created the first time) through the API key.
+        # App Store profiles are fetched (or created the first time) through the API key,
+        # which therefore needs the App Manager role. The signing settings are the ones
+        # upstream's own release lanes use for this project.
         api_key = skylab_api_key
+        certificate = skylab_distribution_identity
         profiles = {}
         identity[:targets].each do |bundle, target|
           get_provisioning_profile(api_key: api_key, app_identifier: bundle, team_id: identity[:team])
@@ -255,7 +267,7 @@ platform :ios do
             use_automatic_signing: false,
             path: "./Runner.xcodeproj",
             team_id: identity[:team],
-            code_sign_identity: "Apple Distribution",
+            code_sign_identity: certificate,
             bundle_identifier: bundle,
             profile_name: profiles[bundle],
             targets: [target]
@@ -264,11 +276,12 @@ platform :ios do
 
         build_app(
           **common,
-          xcargs: "#{SKYLAB_COMMON_XCARGS} CODE_SIGN_STYLE=Manual",
+          xcargs: "#{SKYLAB_COMMON_XCARGS} CODE_SIGN_IDENTITY='#{certificate}' CODE_SIGN_STYLE=Manual",
           export_options: {
             method: "app-store", # fastlane 2.242 rejects "app-store-connect"; Xcode accepts both
             teamID: identity[:team],
             signingStyle: "manual",
+            signingCertificate: certificate,
             provisioningProfiles: profiles,
             testFlightInternalTestingOnly: true,
           }
