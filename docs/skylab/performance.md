@@ -50,7 +50,8 @@ smart collection.
 
 Measured on 4 December 2026: simulator "SkyLab Photos Test" (iPhone 17, iOS 27.0), test server with
 1,311 assets in the timeline (1,247 own, 34 and 30 from two partners), three to five runs per
-version.
+version. The sign-out fixes made afterwards (see project-status.md) are not in these runs; they
+touch sign-out and what the timeline's fork widgets watch, not the paths measured here.
 
 ### What both releases do
 

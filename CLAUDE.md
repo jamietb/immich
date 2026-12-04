@@ -45,8 +45,8 @@ Checks before every commit (all run from `mobile/` with `mise exec --`):
 ```sh
 dart analyze --fatal-infos
 mise run format                         # dart format check
-flutter test                            # ~3,060 tests, 2 minutes
-flutter test test/skylab                # the fork's own tests only (~1,420)
+flutter test                            # ~3,070 tests, 2 minutes
+flutter test test/skylab                # the fork's own tests only (~1,430)
 ```
 
 After adding a translation key to `i18n/en.json` (prefix `skylab_`): `mise run //mobile:codegen:translation`.
@@ -64,10 +64,11 @@ flutter test integration_test/skylab/features_ui_test.dart -d <simulator> \
 ./down.sh --vm                          # frees 5 GB RAM when done
 ```
 
-Run all three simulator tests before a release, one at a time: `features_ui_test.dart` (SL-002 to
-SL-004, 330 filter results compared with the server by asset ID), `partner_search_ui_test.dart`
-(SL-001) and `regression_ui_test.dart` (the screens the fork did not change: timeline, viewer,
-albums, sharing, backup screens, sign-out). Speed against the released version:
+Run all four simulator tests before a release, one at a time: `features_ui_test.dart` (SL-002 to
+SL-004, 330 filter results compared with the server by asset ID), `signout_ui_test.dart` (a choice
+of libraries across sign-out and sign-in), `partner_search_ui_test.dart` (SL-001) and
+`regression_ui_test.dart` (the screens the fork did not change: timeline, viewer, albums, sharing,
+backup screens, sign-out; run it three times, its sign-out step is where races show). Speed against the released version:
 `docs/skylab/performance.md`.
 
 Builds: `flutter build ios --simulator --debug`, `flutter build ios --release --no-codesign`.
@@ -81,6 +82,11 @@ hand-written TestFlight notes). See `docs/skylab/release-process.md`.
   `mobile/lib/skylab/search/local_search.*` with the owners that
   `resolveLibraryScope` returned; an empty owner list returns nothing. Never widen a choice of
   libraries when a partner is gone, and never show a filter as applied when it was not.
+- **The app's database is not the server's word.** It is emptied at sign-out and empty before the
+  first sync. A partner list read from it (`LibraryDirectory.confirmed == false`) decides what is
+  shown, never what is stored: only a list the server itself gave may remove a library from a
+  stored choice. With all libraries shown, nothing the fork puts on the timeline may watch the
+  partner list (`skylabAppRestricted`): it changes exactly while sign-out empties the database.
 - **One search path.** The search screen and smart collections both run through
   `SkylabSearchExecutor`. A new filter goes into `AdvancedCriteria` (strict JSON: unknown keys are
   refused, so old builds never run a saved search with a condition missing), the SQL builder, the
@@ -118,6 +124,10 @@ hand-written TestFlight notes). See `docs/skylab/release-process.md`.
   for positions it does not have (`RangeError` in `TimelineService`).
 - A provider used by an upstream widget must not need a signed-in session to be read: upstream's
   widget tests build those widgets without one (see `OwnerBadge`, `skylabOwnLibraryShownProvider`).
+- A simulator test may start the app once (`loadApp`) and sign in once if it needs the sync: a
+  second start in the same process opens a second database connection, and after a second
+  sign-in upstream's sync isolate finds no server address. `xcrun simctl uninstall <simulator>
+  app.futo.immich.debug` gives a run a clean state after one that died half-way.
 - The simulator's debug build is `app.futo.immich.debug`. `flutter test integration_test/…` waits
   for the flutter tool's lock: never run two at once, or one next to `flutter test`.
 - Docker: the active context on the build Mac belongs to another project. The test-env scripts

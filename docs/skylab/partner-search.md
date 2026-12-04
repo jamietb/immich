@@ -76,7 +76,11 @@ Other rules the code enforces:
 - **Never widened.** A partner who stopped sharing is removed from the stored scope. If nothing is
   left, no search is sent and the screen asks the user to choose libraries. The scope never falls
   back to "my library" or "all". (Release 001 also removed a partner whose timeline display was
-  turned off. Since release 002 such a partner stays selected: see limitation 1.)
+  turned off. Since release 002 such a partner stays selected: see limitation 1.) Release 001
+  also removed a partner as soon as the app's database stopped listing them, which happens at
+  every sign-out: a stored choice did not survive signing out and in. Since release 002 only the
+  server's own answer removes a partner from a stored choice
+  ([library-scope.md](library-scope.md)).
 - **Stale results are dropped.** Each search carries a generation number; a response that arrives
   after the query or scope changed is discarded, and scanning stops between pages.
 - **Errors are shown as errors**, with *Retry* resuming from the page that failed. (Upstream shows

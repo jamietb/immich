@@ -61,6 +61,7 @@ Keep the fork's changes small, separate and easy to find, so that upstream relea
 | `mobile/lib/providers/infrastructure/{map,memory,asset}.provider.dart`, `…/bottom_sheet/map_bottom_sheet.widget.dart` | Map, memories and places follow the choice |
 | `mobile/lib/presentation/pages/{video,recently_taken,recently_added,favorite,place_detail,person,people_collection}.page.dart` | Category, place and people screens follow the choice |
 | `mobile/lib/presentation/pages/album.page.dart` | Smart collections section above the albums |
+| `mobile/lib/providers/auth.provider.dart` | Two lines around sign-out: the timelines the fork wraps are taken down before the database is emptied under them |
 | `mobile/lib/presentation/widgets/images/thumbnail_tile.widget.dart` | Owner badge on other people's assets |
 | `mobile/lib/widgets/settings/asset_list_settings/asset_list_settings.dart` | Switch for the owner badge |
 | `i18n/en.json` | About 460 strings, all prefixed `skylab_` (they sort together) |

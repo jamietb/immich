@@ -20,9 +20,9 @@ account owner").
 | SL-003 smart collections | Done and tested. [smart-collections.md](smart-collections.md) |
 | SL-004 advanced search filters | Done and tested. [advanced-search.md](advanced-search.md) |
 | Analysis and format | Clean (`dart analyze --fatal-infos`, `dart format`) |
-| Unit and widget tests | 3,058 passed (1,422 of them the fork's own; release 001 had 1,720 and 84) |
+| Unit and widget tests | 3,070 passed (1,434 of them the fork's own; release 001 had 1,720 and 84) |
 | Real-server tests (v3.4.2 test server) | 30 passed |
-| Simulator tests of the real app | 5 passed in 3 files: the new features (330 filter results compared with the server by asset ID, then the UI), SL-001, and the regression pass over the screens the fork did not change |
+| Simulator tests of the real app | 6 passed in 4 files (the regression pass five times in a row): the new features (330 filter results compared with the server by asset ID, then the UI), a choice of libraries across sign-out and sign-in, SL-001, and the regression pass over the screens the fork did not change |
 | Performance against release 001 | No measurable regression; searches within chosen libraries need no server request any more. [performance.md](performance.md) |
 | CI (`SkyLab CI`) | Passes on GitHub: Linux (analysis, format, tests) and macOS (unsigned Release build) |
 | TestFlight, release 001 | 3.4.2 (30402001), tag `skylab-v3.4.2-001`, in internal testing since 4 December 2026 |
@@ -47,8 +47,20 @@ server can do (smart ranking, text in pictures, tags). See [architecture.md](arc
 
 Decisions made on the way are in the table under "Decisions"; found and fixed during testing:
 
+- **Signing out reset a choice of libraries.** Sign-out empties the app's database, the partner
+  list with it, and the fork took that for "these partners stopped sharing" and removed them
+  from the stored choice. Release 001 had the same defect for its search choice. Found while
+  chasing an error in the regression test. Now only the server's own answer removes a partner
+  from a stored choice; a round trip through sign-out is a simulator test of its own.
 - A timeline whose library changed kept rows of the old list (a `RangeError`). Found by the
   simulator test, not by unit tests. Scoped timelines are now replaced as a whole.
+- The same error at sign-out, one run in three, with all libraries shown. Sign-out empties the
+  database under the timeline that is still on screen; upstream's timeline can then ask for
+  assets that were just deleted. Release 001 never showed it (0 of 7 runs); release 002's extra
+  listeners on the partner list changed the timing. Two changes: with all libraries shown the
+  fork's timeline parts ignore the partner list, and when sign-out begins the timelines are
+  taken off the screen until it is over (one hook in `auth.provider.dart`). In the app the
+  error was only ever a line in the log; in a test it fails the run.
 - Eleven defects found by the test workstream before any simulator run, among them: closing the
   library sheet without a choice threw; a setting changed before the stored choices were read
   could discard the others; a failed device search counted as complete. All fixed, each with a test.
@@ -184,6 +196,12 @@ background tasks and notifications. Those need a real iPhone.
   collections, which no simulator test can drive; scrolling a real library with the owner badge
   on; and, still open from release 001, camera-roll backup, the share extension, the widget,
   background tasks and notifications.
+- **Signing in again without restarting the app** (acceptance, iPhone): in the simulator test
+  harness upstream's sync does not run again after a second sign-in in the same app session (its
+  background isolate finds no server address), with or without a choice of libraries, so the
+  timeline stays empty there until the app is restarted. Whether the real app does the same
+  could not be checked on a simulator. Check on the iPhone: sign out, sign in, and see that the
+  timeline fills. If it does not, it is upstream's behaviour in v3.4.2 and a restart fixes it.
 - Not built in release 002, by decision or by limit; each is in the capability matrix: picking a
   radius on a map (a place is looked up by name or typed as coordinates instead); frame rate,
   codec, HDR, flash, exposure compensation, "has tags" and a relevance threshold (Immich v3.4.2

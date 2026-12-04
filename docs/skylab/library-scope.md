@@ -69,8 +69,17 @@ then leaves them out of the timeline and the server leaves them out of search.
 
 ## Rules the code enforces
 
-- **Never widened.** A partner who stops sharing is removed from every stored choice. If nothing
-  is left, the screen is empty and says why; it does not fall back to "my library" or "all".
+- **Never widened.** Nothing is shown of a library the app's partner list does not contain. If
+  nothing of a choice is left, the screen is empty and says why; it does not fall back to "my
+  library" or "all".
+- **Only the server's answer changes a stored choice.** The partner list has two sources: the
+  app's database, which the sync keeps current, and the server, asked directly when a sheet
+  opens, when a search within chosen libraries starts, and whenever the database stops listing
+  a chosen library. The database decides what is *shown*, at once. It never decides what is
+  *stored*: it is emptied at sign-out and is empty before the first sync after sign-in, and
+  neither means that anyone stopped sharing. A partner is removed from a stored choice, with a
+  "no longer shared" notice, only when the server itself says the share has ended
+  (`LibraryDirectory.confirmed`). So a choice survives signing out and in again.
 - **Nothing before the choice is known.** Until the stored choice has been read at launch (a few
   milliseconds), scoped screens show nothing rather than everything. The one exception is what
   only ever belongs to the user's own library (the memories row): it is shown until the stored
@@ -135,8 +144,19 @@ The hooks in upstream screens are one to five lines each, marked `SKYLAB(SL-002)
   partner's assets, compared by ID with what the server says, the viewer pages through them only,
   search follows the choice, search with its own choice leaves the timeline alone, and the stored
   choices survive a restart.
+- `signout_ui_test.dart`: the app is limited to one partner, signed out through the profile
+  dialog and signed in again. The stored choice is the same afterwards, the server confirms the
+  partner, and the timeline never holds anything but that library.
 - `regression_ui_test.dart` checks that an unrestricted app behaves as before on the screens the
   fork did not change, and `partner_search_ui_test.dart` that SL-001 still works.
+- With all libraries shown, the fork's parts of the timeline (the hook, the "Showing" line, the
+  app-bar button) do not react to changes of the partner list at all. That is tested, because
+  the partner list changes exactly when the database is emptied at sign-out, and a timeline
+  rebuilt at that moment asks for assets that are gone (a race in upstream's timeline that the
+  fork must not trigger).
+- Sign-out itself: when it begins, the timelines the fork wraps are taken off the screen for
+  its duration (`skylabBeforeSignOut`, one hook in upstream's `auth.provider.dart`), so nothing
+  is left to ask for deleted assets, whatever the choice of libraries.
 
 ## Limits (stated plainly)
 

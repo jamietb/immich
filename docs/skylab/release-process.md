@@ -27,8 +27,9 @@ Everything `release.sh` runs itself (analysis, format, unit tests) plus, against
 in `skylab/test-env`, the things it cannot run on its own:
 
 1. `flutter test test/skylab/e2e` with `SKYLAB_E2E_MANIFEST` set (the server's rules).
-2. The three simulator tests: `features_ui_test.dart`, `partner_search_ui_test.dart` and
-   `regression_ui_test.dart` (run `expectations.py` again after the last one).
+2. The four simulator tests: `features_ui_test.dart`, `signout_ui_test.dart`,
+   `partner_search_ui_test.dart` and `regression_ui_test.dart` (three runs of the last one; run
+   `expectations.py` again after it).
 3. When the release changes what a screen loads or how a search runs: the performance probe on
    the new build and on the released tag ([performance.md](performance.md)).
 

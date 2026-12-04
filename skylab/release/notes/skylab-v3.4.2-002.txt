@@ -18,8 +18,12 @@ NEW: Smart collections (saved searches)
 - Rename, duplicate, pin, reorder, choose a cover, edit the search, export to a file and import again.
 - They live on this iPhone only and do not appear in the official Immich app. Deleting one never deletes photos.
 
+FIXED
+- Signing out no longer resets your choice of libraries (build 001 lost its search choice that way).
+
 PLEASE TEST ON THE IPHONE
 - Limit the app to one partner, restart the app, check it is still limited and nothing else shows.
+- Sign out and sign in again: the choice should still be there. Check that the timeline fills again; if it stays empty, close and reopen the app and tell me.
 - Albums > Smart collections > menu > Export, save to Files, then Import the same file.
 - Everything from the previous build still works: timeline, viewer, albums, sharing, backup.
 
