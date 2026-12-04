@@ -357,13 +357,28 @@ void main() {
   });
 
   group('server visibility rules', () {
-    test('a partner with timeline display off never appears, in any scope', () async {
+    test('the server never returns a partner with timeline display off, in any scope', () async {
       final everything = await searchAll(filter(filename: 'beach'), const UnrestrictedOwners());
       expect(everything.assets.where((asset) => asset.ownerId == casey), isEmpty);
 
+      // Since release 002 such a partner can be chosen by name, because the app's own database
+      // can search their library. The app knows the server cannot, and says so.
       final resolved = resolveLibraryScope(LibraryScope.custom({casey}), ownUserId: owner, directory: directory);
-      expect(resolved.canSearch, isFalse, reason: 'the app does not pretend this library can be searched');
-      expect(resolved.removedOwnerIds, {casey});
+      expect(resolved.canSearch, isTrue);
+      expect(resolved.ownerIds, {casey});
+      expect(resolved.removedOwnerIds, isEmpty, reason: 'the partner still shares: the choice is kept');
+      expect(resolved.serverOwnerIds, isEmpty, reason: 'the app does not pretend the server can search this library');
+      expect(resolved.notServerSearchable, {casey});
+
+      final chosen = await searchAll(filter(filename: 'beach'), resolved.owners);
+      expect(chosen.assets, isEmpty, reason: 'nothing of anybody else is shown in their place');
+
+      // "All libraries" and "all partner libraries" mean the libraries shown in the timeline.
+      for (final scope in [const LibraryScope.all(), const LibraryScope.allPartners()]) {
+        final wide = resolveLibraryScope(scope, ownUserId: owner, directory: directory);
+        expect(wide.ownerIds, isNot(contains(casey)));
+        expect(wide.notServerSearchable, isEmpty);
+      }
     });
 
     test('an account with no partners only ever sees its own assets', () async {

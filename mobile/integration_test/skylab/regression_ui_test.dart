@@ -16,6 +16,7 @@
 // which makes it see map literals keyed by them as having duplicate keys.
 // ignore_for_file: equal_keys_in_map
 
+import 'dart:async';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -249,12 +250,30 @@ void main() async {
         await waitForFinder(tester, albumPage);
         final album = root.read(remoteAlbumProvider).albums.singleWhere((candidate) => candidate.name == albumName);
         createdAlbum = album.id;
-        await waitFor(tester, () => _tiles(tester, albumPage).length == 3, 'the album to show its three photos');
-        expect(_tiles(tester, albumPage).map((asset) => asset.id).toSet(), chosen);
-        expect(
-          (await root.read(remoteAlbumProvider.notifier).getAssets(album.id)).map((asset) => asset.id).toSet(),
-          chosen,
+        // The album holds the three photos and shows them. Photos of different days are in
+        // different rows, below the album's header, so not all of them need to be on screen.
+        var inAlbum = <String>{};
+        var asking = false;
+        await waitFor(
+          tester,
+          () {
+            if (!asking) {
+              asking = true;
+              unawaited(
+                root.read(remoteAlbumProvider.notifier).getAssets(album.id).then((assets) {
+                  inAlbum = assets.map((asset) => asset.id).toSet();
+                  asking = false;
+                }),
+              );
+            }
+            return inAlbum.length == 3 && _tiles(tester, albumPage).isNotEmpty;
+          },
+          () =>
+              'the album to hold and show its three photos '
+              '(in the album: ${inAlbum.length}, on screen: ${_tiles(tester, albumPage).length})',
         );
+        expect(inAlbum, chosen);
+        expect(chosen.containsAll(_tiles(tester, albumPage).map((asset) => asset.id)), isTrue);
         final onServer = await server.albumsApi.getAlbumInfo(album.id);
         expect(onServer?.albumName, albumName);
         expect(onServer?.assetCount, 3);
