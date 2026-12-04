@@ -1,6 +1,6 @@
 # SkyLab Photos – project status
 
-Last updated: 1 December 2026.
+Last updated: 4 December 2026.
 
 ## Summary
 
@@ -17,8 +17,8 @@ account owner (see "Waiting for the account owner").
 | Baseline of the unmodified app | Analysis clean, format clean, 1,636 tests passed (1 skipped by upstream), simulator build succeeded |
 | With the fork's changes | Analysis clean, format clean, 1,720 tests passed (84 new), simulator build succeeded, unsigned Release build succeeded (`uk.co.skylabcards.immich`, both extensions) |
 | Real-server tests (v3.4.2 test server) | 30 passed |
-| Simulator test of the real app | 2 passed (login, search by scope, paging, smart search, stored scope) |
-| CI (`SkyLab CI`) | Linux job (analysis, format, tests) passes on GitHub. iOS build job: see "Open items" |
+| Simulator tests of the real app | 3 passed: search by scope (2) and a regression pass over timeline, viewer, albums, sharing, backup screens and sign-out (1) |
+| CI (`SkyLab CI`) | Both jobs pass on GitHub: Linux (analysis, format, tests) and macOS (unsigned Release build, 31 minutes) |
 | Apple identifiers, profiles | **Not registered** |
 | Signed release build | **Not built** (needs the identifiers) |
 | App Store Connect app, TestFlight | **Not created, nothing uploaded** |
@@ -82,9 +82,25 @@ by other projects is left alone.
   | `app.futo.immich.debug` (upstream) | Immich-Debug | `group.app.immich.share.debug` |
   | `uk.co.skylabcards.immichdev.debug` (fork) | SkyLab Debug | `group.uk.co.skylabcards.immich.debug` |
 
-Not covered by automated simulator tests: timeline browsing, the asset viewer, albums, sharing and
-the backup screens. They were not changed, the full upstream test suite passes, and the app reached
-its main screen after login, but they still deserve a manual pass on a real iPhone.
+- `integration_test/skylab/regression_ui_test.dart` also passes there (4 December 2026). It covers
+  the screens the fork did not change, and compares the app with the server by ID:
+
+  | Area | What is checked |
+  |---|---|
+  | Timeline | Holds exactly the server's 1,261 assets: 1,217 own, 22 + 22 from the two partners shown in the timeline, none from anyone else. Scrolls, and the Photos tab returns to the top. |
+  | Viewer | Opens the tapped asset, swipes to the next one, closes. |
+  | Shared link for a photo | Created from the viewer menu; the server holds one new link with exactly that asset. |
+  | Albums | Album created with three chosen photos; the album page, the app's database and the server agree on name and contents; it appears in the album list. |
+  | Shared link for an album | Created from the album menu; the server holds one new link for that album. Both links appear under Library → Shared links. |
+  | Partners | Library → Partners lists the outgoing share only. A partner's library holds only that partner's 22 assets. |
+  | Backup | Backup, Backup Options and album selection open; backup is still off afterwards. |
+  | Sign-out | Returns to the login screen. |
+
+  The test deletes the album and links it created; the 30 server tests pass again afterwards.
+
+Not covered by automated simulator tests: choosing device albums and switching backup on (the
+photo-library permission is stubbed, see above), uploads, the share extension, the widget,
+background tasks and notifications. Those need a real iPhone.
 
 ## Open items
 
@@ -96,14 +112,10 @@ its main screen after login, but they still deserve a manual pass on a real iPho
 - The upstream watch's branch push may be refused by GitHub when upstream history touches
   workflow files ([upstream-maintenance.md](upstream-maintenance.md)). Unverified until a new
   upstream release appears.
-- **GitHub has not yet run the iOS job of SkyLab CI.** It was requested three times on
-  1 December 2026 (`xcode-27` twice, `macos-26` once). Each attempt ended after 15 minutes with
-  "The job was not acquired by Runner of type hosted", and GitHub added: "Due to capacity
-  constraints, jobs targeting macOS arm64 runners may experience longer queue times." The Linux job
-  (analysis, format, all tests) passes. The same Release build succeeds on the Mac. Re-run the
-  failed job from the Actions tab when GitHub has capacity; the GitHub release workflow uses the
-  same runners. The runner label can be changed with the repository variable
-  `SKYLAB_MACOS_RUNNER` (unset means `xcode-27`, the image upstream uses).
+- GitHub's hosted macOS runners can be slow to start. On 1 December 2026 three attempts at the iOS
+  job were dropped after 15 minutes in the queue ("capacity constraints" on macOS arm64 runners); the
+  fourth ran and passed. Re-run a job that was not picked up. The runner label can be changed with
+  the repository variable `SKYLAB_MACOS_RUNNER` (unset means `xcode-27`, the image upstream uses).
 - Local Xcode is 27.2; upstream and CI use 27.1. No difference seen so far.
 - The location, camera and people pickers are not scope-aware ([partner-search.md](partner-search.md)).
 

@@ -55,14 +55,26 @@ Against the real test server (see `docs/skylab/partner-search.md`):
 ```sh
 cd skylab/test-env && ./up.sh           # Colima profile immich-test; python3 seed.py on a fresh server
 SKYLAB_E2E_MANIFEST=$PWD/.state/manifest.json flutter test test/skylab/e2e   # from mobile/
+python3 e2e-defines.py > .state/e2e-defines.json                             # for the simulator tests
+flutter test integration_test/skylab/regression_ui_test.dart -d <simulator> \
+  --dart-define-from-file=../skylab/test-env/.state/e2e-defines.json         # from mobile/; also partner_search_ui_test.dart
 ./down.sh --vm                          # frees 5 GB RAM when done
 ```
+
+Run both simulator tests before a release: `regression_ui_test.dart` covers the screens the fork
+did not change (timeline, viewer, albums, sharing, backup screens, sign-out).
 
 Builds: `flutter build ios --simulator --debug`, `flutter build ios --release --no-codesign`.
 Release: `skylab/release/release.sh` (`--check` first). See `docs/skylab/release-process.md`.
 
 ## Things that will bite
 
+- **Signed builds need an unlocked screen.** Xcode's account sits in a keychain that macOS locks
+  with the screen. `xcodebuild -allowProvisioningUpdates` started while it is locked fails with
+  "No Accounts" **and removes the account from Xcode's list** (the owner then has to sign in to
+  Xcode again). `release.sh` refuses to start with a locked screen and the lanes wait for an
+  unlock before archive and export. Never call `xcodebuild` with provisioning yourself while the
+  screen is locked, and run signing commands outside any command sandbox.
 - `xcodebuild` hangs downloading Swift packages while it waits for a Keychain prompt about
   github.com. Pass `-packageAuthorizationProvider netrc` (the release lanes do). Details in
   `docs/skylab/signing.md`.
@@ -76,7 +88,8 @@ Release: `skylab/release/release.sh` (`--check` first). See `docs/skylab/release
   answer and `simctl privacy grant` does not suppress (granting while the app runs kills it). The
   integration test stubs the gallery permission and local photo sync instead; copy that pattern.
   The simulated keyboard's "search" key reaches a text field only once per run: call the field's
-  `onSubmitted` directly.
+  `onSubmitted` directly. Tap with `tapWhenReady` (`integration_test/skylab/skylab_app.dart`): a
+  plain `tester.tap` right after a scroll or a route change lands on the wrong widget.
 - Docker: the active context on the build Mac belongs to another project. The test-env scripts
   always pass `--context colima-immich-test`; never export `DOCKER_CONTEXT`.
 - The Immich version here is newer than most reference material. Read the source and
