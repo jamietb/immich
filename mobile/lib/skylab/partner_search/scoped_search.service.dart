@@ -121,7 +121,9 @@ class ScopedSearchService {
     required int startPage,
     CandidateCheck? check,
     bool Function()? isCancelled,
+    SearchPageFetcher? via,
   }) async {
+    final fetchPage = via ?? _fetchPage;
     final smart = isSmartSearch(filter);
     final restricted = !owners.isUnrestricted || check != null;
     final maxPages = !restricted ? 1 : (smart ? limits.maxSmartPages : limits.maxMetadataPages);
@@ -148,7 +150,7 @@ class ScopedSearchService {
 
       final SearchResponseDto? response;
       try {
-        response = await _fetchPage(filter, page!, size: size);
+        response = await fetchPage(filter, page!, size: size);
       } catch (error, stack) {
         _log.severe('Search request failed on page $page', error, stack);
         return result(ScopedSearchStop.error, error: error);
@@ -231,6 +233,15 @@ class ScopedSearchStatus {
   /// not return file sizes or ratings to sort by.
   final bool sortUnavailable;
 
+  /// Albums the search names that the app cannot find any more: deleted, or no
+  /// longer shared with this account. Nothing is searched in their place.
+  final Set<String> unavailableAlbumIds;
+
+  /// How many assets of the chosen albums belong to people whose libraries the
+  /// server's smart search does not cover (members of a shared album who are
+  /// not partners). They were not searched.
+  final int albumAssetsNotCovered;
+
   const ScopedSearchStatus({
     this.lastStop,
     this.scanned = 0,
@@ -242,6 +253,8 @@ class ScopedSearchStatus {
     this.uncoveredOwnerIds = const {},
     this.sortedOnDevice = false,
     this.sortUnavailable = false,
+    this.unavailableAlbumIds = const {},
+    this.albumAssetsNotCovered = 0,
   });
 
   /// The scan stopped at its budget: more matches may exist further on.
@@ -264,6 +277,8 @@ class ScopedSearchStatus {
       other.total == total &&
       other.sortedOnDevice == sortedOnDevice &&
       other.sortUnavailable == sortUnavailable &&
+      other.albumAssetsNotCovered == albumAssetsNotCovered &&
+      const SetEquality<String>().equals(other.unavailableAlbumIds, unavailableAlbumIds) &&
       const SetEquality<String>().equals(other.uncoveredOwnerIds, uncoveredOwnerIds);
 
   @override
@@ -277,6 +292,8 @@ class ScopedSearchStatus {
     total,
     sortedOnDevice,
     sortUnavailable,
+    albumAssetsNotCovered,
+    const SetEquality<String>().hash(unavailableAlbumIds),
     const SetEquality<String>().hash(uncoveredOwnerIds),
   );
 }

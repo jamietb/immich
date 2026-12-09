@@ -3,12 +3,16 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:immich_mobile/domain/models/asset/base_asset.model.dart';
+import 'package:immich_mobile/models/search/search_filter.model.dart';
 import 'package:immich_mobile/skylab/collections/pages/smart_collection.page.dart';
 import 'package:immich_mobile/skylab/collections/pages/smart_collections.page.dart';
 import 'package:immich_mobile/skylab/collections/smart_collection.model.dart';
 import 'package:immich_mobile/skylab/collections/smart_collection_store.dart';
 import 'package:immich_mobile/skylab/collections/smart_collection_transfer.dart';
 import 'package:immich_mobile/skylab/partner_search/library_scope.model.dart';
+import 'package:immich_mobile/skylab/search/advanced_criteria.dart';
+import 'package:immich_mobile/skylab/search/skylab_query.dart';
 import 'package:mocktail/mocktail.dart';
 
 import '../../unit/presentation/presentation_context.dart';
@@ -81,11 +85,97 @@ void main() {
       expect(inRow('c-2', find.textContaining('at least 40 items · Updated ')), findsOneWidget);
       final summary = tester.widget<Text>(inRow('c-2', find.textContaining('File name contains')));
       expect(summary.data, contains(' · '));
-      expect(summary.data, contains('Order: '));
+      expect(summary.data, startsWith('Oldest first · File name contains “receipt” · '));
       expect(summary.maxLines, 1);
+      expect(summary.overflow, TextOverflow.ellipsis);
 
       expect(inRow('c-3', find.text('Not opened yet')), findsOneWidget);
       expect(inRow('c-3', find.textContaining('items')), findsNothing, reason: 'no number is made up');
+    });
+
+    testWidgets('mention the albums and the order first, in the one line a row has', (tester) async {
+      app.albums = const {'a1': 'Holiday in Wales'};
+      await app.seed([
+        collection(
+          id: 'c-1',
+          name: 'Long holiday videos',
+          query: SkylabQuery(
+            base: emptySearchFilter().copyWith(context: 'a dog on a beach'),
+            advanced: const AdvancedCriteria(
+              media: MediaCriteria(kinds: {MediaKind.video}),
+              organisation: OrganisationCriteria(
+                albumsAny: [
+                  NamedRef(id: 'a1', name: 'Holiday 2024'),
+                  NamedRef(id: 'gone', name: 'Summer camp'),
+                ],
+              ),
+            ),
+            sort: SearchSort.durationLongest,
+          ),
+        ),
+        collection(
+          id: 'c-2',
+          name: 'Holiday',
+          query: const SkylabQuery(
+            base: SearchFilter(
+              people: {},
+              location: SearchLocationFilter(),
+              camera: SearchCameraFilter(),
+              date: SearchDateFilter(),
+              rating: SearchRatingFilter(),
+              display: SearchDisplayFilters(isNotInAlbum: false, isArchive: false, isFavorite: false),
+              mediaType: AssetType.other,
+            ),
+            advanced: AdvancedCriteria(
+              media: MediaCriteria(kinds: {MediaKind.video}),
+              organisation: OrganisationCriteria(
+                albumsAny: [NamedRef(id: 'a1', name: 'Holiday 2024')],
+              ),
+            ),
+            sort: SearchSort.durationLongest,
+          ),
+        ),
+      ]);
+      await pumpPage(tester);
+
+      final first = tester.widget<Text>(inRow('c-1', find.textContaining('Albums: ')));
+      expect(
+        first.data,
+        'Albums: Summer camp (not available), Holiday in Wales · Longest first · '
+        'Smart search: “a dog on a beach” · Media type: Videos',
+        reason: 'today\'s album names, the one that is gone marked and first',
+      );
+      expect(first.maxLines, 1);
+      expect(inRow('c-2', find.text('Album: Holiday in Wales · Longest first · Media type: Videos')), findsOneWidget);
+      // Still four lines of text to a row, however much the search holds.
+      expect(inRow('c-1', find.byType(Text)), findsNWidgets(4));
+      expect(app.executor.calls, isEmpty, reason: 'naming albums is not a search');
+    });
+
+    testWidgets('while the albums are not known yet, a row shows the saved names and marks nothing', (tester) async {
+      app.albums = null;
+      await app.seed([
+        collection(
+          id: 'c-1',
+          name: 'Camp',
+          query: SkylabQuery(
+            base: emptySearchFilter(),
+            advanced: const AdvancedCriteria(
+              organisation: OrganisationCriteria(
+                albumsAny: [NamedRef(id: 'gone', name: 'Summer camp')],
+              ),
+            ),
+          ),
+        ),
+      ]);
+      await pumpPage(tester);
+
+      expect(inRow('c-1', find.text('Album: Summer camp')), findsOneWidget);
+
+      app.setAlbums(const {'a1': 'Holiday in Wales'});
+      await tester.pumpAndSettle();
+
+      expect(inRow('c-1', find.text('Album: Summer camp (not available)')), findsOneWidget);
     });
 
     testWidgets('say that smart collections exist in this app on this device only', (tester) async {

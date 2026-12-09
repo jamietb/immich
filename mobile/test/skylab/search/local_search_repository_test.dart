@@ -1106,23 +1106,33 @@ int newestThenId(Fx a, Fx b) {
   return newest != 0 ? newest : a.id.compareTo(b.id);
 }
 
+/// What a sort field orders by, for one fixture. Null when the asset has no value for it.
+Comparable<Object>? sortValue(Fx fx, SortField field) => switch (field) {
+  SortField.automatic || SortField.taken => fx.day,
+  SortField.uploaded => fx.uploadedAt,
+  SortField.modified => fx.modifiedAt,
+  SortField.fileName => fx.name.toLowerCase(),
+  SortField.fileSize => fx.exif?.bytes,
+  SortField.resolution => fx.size == null ? null : fx.width! * fx.height!,
+  // A photo has no duration, whether that is stored as 0 or as nothing.
+  SortField.duration => (fx.durationMs ?? 0) == 0 ? null : fx.durationMs,
+  SortField.rating => fx.exif?.rating,
+};
+
+/// The order of a search, stated independently of the SQL: the field in its direction with
+/// assets that have no value last either way, then newest first, then the ID. Dates taken are
+/// the one exception: within a day the instants follow the direction too.
 Comparator<Fx> orderOf(SearchSort sort) {
-  final int Function(Fx, Fx) first = switch (sort) {
-    SearchSort.automatic || SearchSort.takenNewest => (a, b) => descending(a.day, b.day),
-    SearchSort.takenOldest => (a, b) {
-      final day = ascending(a.day, b.day);
-      return day != 0 ? day : a.created.compareTo(b.created);
-    },
-    SearchSort.uploadedNewest => (a, b) => descending(a.uploadedAt, b.uploadedAt),
-    SearchSort.fileName => (a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()),
-    SearchSort.fileSizeLargest => (a, b) => descending<num>(a.exif?.bytes, b.exif?.bytes),
-    SearchSort.resolutionHighest => (a, b) => descending<num>(
-      a.size == null ? null : a.width! * a.height!,
-      b.size == null ? null : b.width! * b.height!,
-    ),
-    SearchSort.durationLongest => (a, b) => descending<num>(a.durationMs, b.durationMs),
-    SearchSort.ratingHighest => (a, b) => descending<num>(a.exif?.rating, b.exif?.rating),
-  };
+  int first(Fx a, Fx b) {
+    final left = sortValue(a, sort.field);
+    final right = sortValue(b, sort.field);
+    final order = sort.descending ? descending(left, right) : ascending(left, right);
+    if (order != 0 || sort != SearchSort.takenOldest) {
+      return order;
+    }
+    return a.created.compareTo(b.created);
+  }
+
   return (a, b) {
     final order = first(a, b);
     return order != 0 ? order : newestThenId(a, b);
@@ -3047,7 +3057,7 @@ void main() {
           height: 10,
         );
         await (ctx.db.update(ctx.db.remoteAssetEntity)..where((row) => row.id.equals(id))).write(
-          RemoteAssetEntityCompanion(name: const Value('tie.jpg'), uploadedAt: Value(moment)),
+          RemoteAssetEntityCompanion(name: const Value('tie.jpg'), uploadedAt: Value(moment), updatedAt: Value(moment)),
         );
       }
       final ties = basic((f) => f.copyWith(filename: 'tie.jpg'));

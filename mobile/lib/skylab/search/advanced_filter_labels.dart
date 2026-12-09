@@ -212,6 +212,67 @@ String _refs(BuildContext context, List<NamedRef> refs) =>
     _names(context, refs.map((ref) => describeRef(context, ref)));
 
 // ---------------------------------------------------------------------------------------------
+// Albums
+// ---------------------------------------------------------------------------------------------
+//
+// A condition stores an album's ID and the name it had when it was chosen. The
+// app's own album list ([albums] below: album ID to current name) says what the
+// album is called today, and whether it still exists for this account. While
+// that list is not known (null: still loading) the stored name is shown as it
+// is, without any mark: "not available" is only said when it is known.
+
+/// Whether [album] is known to be gone: deleted, or no longer shared with this account.
+bool isAlbumUnavailable(NamedRef album, Map<String, String>? albums) => albums != null && !albums.containsKey(album.id);
+
+/// The name of [album] today, or the name it was saved with and "(not available)" when it is gone.
+String describeAlbum(BuildContext context, NamedRef album, {Map<String, String>? albums}) {
+  if (albums == null) {
+    return describeRef(context, album);
+  }
+  final current = albums[album.id];
+  if (current == null) {
+    return context.t.skylab_adv_album_unavailable(name: describeRef(context, album));
+  }
+  return current.trim().isEmpty ? context.t.skylab_adv_no_name : current;
+}
+
+/// [refs] as the screens list them: the ones that are gone first, so that the
+/// mark is never hidden behind "+2", then by name.
+List<NamedRef> albumsInDisplayOrder(BuildContext context, List<NamedRef> refs, {Map<String, String>? albums}) {
+  String name(NamedRef ref) => describeAlbum(context, ref, albums: albums).toLowerCase();
+  return [...refs]..sort((a, b) {
+    final aGone = isAlbumUnavailable(a, albums);
+    final bGone = isAlbumUnavailable(b, albums);
+    return aGone == bGone ? name(a).compareTo(name(b)) : (aGone ? -1 : 1);
+  });
+}
+
+/// The names of [refs] on one line, cut short after a few: "Family, Holiday 2024, Zoo +2".
+String describeAlbumNames(BuildContext context, List<NamedRef> refs, {Map<String, String>? albums}) => _names(
+  context,
+  albumsInDisplayOrder(context, refs, albums: albums).map((ref) => describeAlbum(context, ref, albums: albums)),
+  sorted: false,
+);
+
+/// The albums [organisation] names, to include or to exclude, whose ID is in
+/// [unavailableIds], under the names they were saved with.
+List<NamedRef> unavailableAlbumsOf(OrganisationCriteria organisation, Set<String> unavailableIds) => [
+  for (final album in {...organisation.albumsAny, ...organisation.albumsNone})
+    if (unavailableIds.contains(album.id)) album,
+];
+
+/// Whether the search is limited to albums and every one of them is gone. Such
+/// a search finds nothing, and nothing is searched in the albums' place.
+bool everyIncludedAlbumIsUnavailable(OrganisationCriteria organisation, Set<String> unavailableIds) =>
+    organisation.albumsAny.isNotEmpty && organisation.albumsAny.every((album) => unavailableIds.contains(album.id));
+
+/// The stored names of [albums], for a message about them.
+String albumNamesForMessage(BuildContext context, Iterable<NamedRef> albums) =>
+    (albums.map((album) => describeRef(context, album)).toList()
+          ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase())))
+        .join(', ');
+
+// ---------------------------------------------------------------------------------------------
 // Dates
 // ---------------------------------------------------------------------------------------------
 
@@ -298,11 +359,58 @@ String describeSort(BuildContext context, SearchSort sort) => switch (sort) {
   SearchSort.takenNewest => context.t.skylab_adv_sort_taken_newest,
   SearchSort.takenOldest => context.t.skylab_adv_sort_taken_oldest,
   SearchSort.uploadedNewest => context.t.skylab_adv_sort_uploaded_newest,
+  SearchSort.uploadedOldest => context.t.skylab_adv_sort_uploaded_oldest,
+  SearchSort.modifiedNewest => context.t.skylab_adv_sort_modified_newest,
+  SearchSort.modifiedOldest => context.t.skylab_adv_sort_modified_oldest,
   SearchSort.fileName => context.t.skylab_adv_sort_file_name,
+  SearchSort.fileNameDescending => context.t.skylab_adv_sort_file_name_desc,
   SearchSort.fileSizeLargest => context.t.skylab_adv_sort_file_size_largest,
+  SearchSort.fileSizeSmallest => context.t.skylab_adv_sort_file_size_smallest,
   SearchSort.resolutionHighest => context.t.skylab_adv_sort_resolution_highest,
+  SearchSort.resolutionLowest => context.t.skylab_adv_sort_resolution_lowest,
   SearchSort.durationLongest => context.t.skylab_adv_sort_duration_longest,
+  SearchSort.durationShortest => context.t.skylab_adv_sort_duration_shortest,
   SearchSort.ratingHighest => context.t.skylab_adv_sort_rating_highest,
+  SearchSort.ratingLowest => context.t.skylab_adv_sort_rating_lowest,
+};
+
+/// What results are ordered by, on its own: "Date taken", "File size".
+String describeSortField(BuildContext context, SortField field) => switch (field) {
+  SortField.automatic => context.t.skylab_adv_sort_field_automatic,
+  SortField.taken => context.t.skylab_adv_sort_field_taken,
+  SortField.uploaded => context.t.skylab_adv_sort_field_uploaded,
+  SortField.modified => context.t.skylab_adv_sort_field_modified,
+  SortField.fileName => context.t.skylab_adv_sort_field_file_name,
+  SortField.fileSize => context.t.skylab_adv_sort_field_file_size,
+  SortField.resolution => context.t.skylab_adv_sort_field_resolution,
+  SortField.duration => context.t.skylab_adv_sort_field_duration,
+  SortField.rating => context.t.skylab_adv_sort_field_rating,
+};
+
+/// What a direction of [field] is called: "Newest first" for a date, "A to Z"
+/// for a name, "Largest first" for a size. Empty for the default order, which
+/// has no direction to choose.
+String describeSortDirection(BuildContext context, SortField field, {required bool descending}) => switch (field) {
+  SortField.automatic => '',
+  SortField.taken ||
+  SortField.uploaded ||
+  SortField.modified => descending ? context.t.skylab_adv_sort_dir_newest : context.t.skylab_adv_sort_dir_oldest,
+  SortField.fileName => descending ? context.t.skylab_adv_sort_dir_z_to_a : context.t.skylab_adv_sort_dir_a_to_z,
+  SortField.fileSize => descending ? context.t.skylab_adv_sort_dir_largest : context.t.skylab_adv_sort_dir_smallest,
+  SortField.resolution ||
+  SortField.rating => descending ? context.t.skylab_adv_sort_dir_highest : context.t.skylab_adv_sort_dir_lowest,
+  SortField.duration => descending ? context.t.skylab_adv_sort_dir_longest : context.t.skylab_adv_sort_dir_shortest,
+};
+
+/// An order in as few words as say which one it is, for a line that has little
+/// room: "Longest first", "A to Z", "Oldest first"; "Rating, highest first"
+/// where the direction alone could be another field's.
+String describeSortBriefly(BuildContext context, SearchSort sort) => switch (sort.field) {
+  SortField.taken ||
+  SortField.fileName ||
+  SortField.fileSize ||
+  SortField.duration => describeSortDirection(context, sort.field, descending: sort.descending),
+  _ => describeSort(context, sort),
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -410,7 +518,15 @@ String _near(BuildContext context, GeoRadius near) => context.t.skylab_adv_desc_
 /// "Taken: last 30 days", "Larger than 500 MB".
 ///
 /// Empty when [filter] is not switched on in [criteria].
-String describeActiveFilter(BuildContext context, AdvancedCriteria criteria, ActiveFilter filter) {
+///
+/// With [albums] (the app's albums, ID to current name) an album is named as
+/// it is called today, and one that is gone is marked "(not available)".
+String describeActiveFilter(
+  BuildContext context,
+  AdvancedCriteria criteria,
+  ActiveFilter filter, {
+  Map<String, String>? albums,
+}) {
   final t = context.t;
   final keywords = criteria.keywords;
   final people = criteria.people;
@@ -566,11 +682,11 @@ String describeActiveFilter(BuildContext context, AdvancedCriteria criteria, Act
     case AdvancedFilterKey.albumsAny:
       return organisation.albumsAny.isEmpty
           ? ''
-          : t.skylab_adv_desc_albums_any(names: _refs(context, organisation.albumsAny));
+          : t.skylab_adv_desc_albums_any(names: describeAlbumNames(context, organisation.albumsAny, albums: albums));
     case AdvancedFilterKey.albumsNone:
       return organisation.albumsNone.isEmpty
           ? ''
-          : t.skylab_adv_desc_albums_none(names: _refs(context, organisation.albumsNone));
+          : t.skylab_adv_desc_albums_none(names: describeAlbumNames(context, organisation.albumsNone, albums: albums));
     case AdvancedFilterKey.stacked:
       return _yesNo(organisation.stacked, yes: t.skylab_adv_desc_stacked_yes, no: t.skylab_adv_desc_stacked_no);
     case AdvancedFilterKey.hasDescription:
@@ -585,6 +701,6 @@ String describeActiveFilter(BuildContext context, AdvancedCriteria criteria, Act
 }
 
 /// One line per active condition, in the order the filter sheet lists them.
-List<String> describeCriteria(BuildContext context, AdvancedCriteria criteria) => [
-  for (final filter in criteria.active) describeActiveFilter(context, criteria, filter),
+List<String> describeCriteria(BuildContext context, AdvancedCriteria criteria, {Map<String, String>? albums}) => [
+  for (final filter in criteria.active) describeActiveFilter(context, criteria, filter, albums: albums),
 ];

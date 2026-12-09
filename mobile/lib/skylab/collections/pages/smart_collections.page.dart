@@ -19,17 +19,19 @@ import 'package:immich_mobile/skylab/collections/smart_collection_entry_points.d
 import 'package:immich_mobile/skylab/collections/smart_collection_store.dart';
 import 'package:immich_mobile/skylab/collections/smart_collection_transfer.dart';
 import 'package:immich_mobile/skylab/collections/smart_collections.provider.dart';
+import 'package:immich_mobile/skylab/collections/widgets/saved_search_details.dart';
 import 'package:immich_mobile/skylab/collections/widgets/smart_collection_cover.dart';
 import 'package:immich_mobile/skylab/collections/widgets/smart_collection_dialogs.dart';
 import 'package:immich_mobile/skylab/collections/widgets/smart_collection_labels.dart';
 import 'package:immich_mobile/skylab/partner_search/library_scope.provider.dart';
+import 'package:immich_mobile/skylab/search/search.providers.dart';
 import 'package:logging/logging.dart';
 
 final _log = Logger('SmartCollectionsPage');
 
 enum _PageAction { import, export }
 
-enum _RowAction { pin, rename, duplicate, delete }
+enum _RowAction { details, pin, rename, duplicate, delete }
 
 /// How many skipped collections an import report names before it only counts them.
 const _problemsListed = 5;
@@ -296,6 +298,11 @@ class _CollectionRow extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final ownUserId = ref.watch(currentUserProvider.select((user) => user?.id));
     final directory = ref.watch(skylabLibraryDirectoryProvider);
+    // Albums are named as they are called today. Only a search that names one needs the list,
+    // which the app's database keeps: reading it is not a search.
+    final albums = collection.query.advanced.organisation.albumIds.isEmpty
+        ? null
+        : ref.watch(skylabAlbumsProvider).valueOrNull;
     final count = collectionCachedCountLabel(context, collection);
     final cache = collection.cache;
     final refreshed = cache == null
@@ -357,7 +364,7 @@ class _CollectionRow extends ConsumerWidget {
                           ],
                         ),
                         Text(
-                          collectionSummary(context, collection.query),
+                          collectionSummary(context, collection.query, albums: albums),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: detailStyle,
@@ -381,12 +388,18 @@ class _CollectionRow extends ConsumerWidget {
           key: Key('skylab_collection_row_menu_${collection.id}'),
           tooltip: context.t.skylab_collection_actions_for(name: collection.name),
           onSelected: (action) => unawaited(switch (action) {
+            _RowAction.details => showSavedSearchDetails(context, collection.id),
             _RowAction.pin => setCollectionPinned(context, ref, collection, !collection.pinned),
             _RowAction.rename => renameCollection(context, ref, collection),
             _RowAction.duplicate => duplicateCollection(context, ref, collection),
             _RowAction.delete => deleteCollection(context, ref, collection),
           }),
           itemBuilder: (context) => [
+            PopupMenuItem(
+              key: const Key('skylab_collection_menu_details'),
+              value: _RowAction.details,
+              child: Text(context.t.skylab_collection_details),
+            ),
             PopupMenuItem(
               key: const Key('skylab_collection_action_pin'),
               value: _RowAction.pin,

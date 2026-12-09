@@ -15,18 +15,75 @@ import 'package:immich_mobile/models/search/search_filter.model.dart';
 import 'package:immich_mobile/skylab/search/advanced_criteria.dart';
 import 'package:immich_mobile/utils/option.dart';
 
-/// How results are ordered.
-enum SearchSort {
+/// What results are ordered by.
+enum SortField {
   /// Best match first for a smart search, newest first otherwise.
   automatic,
-  takenNewest,
-  takenOldest,
-  uploadedNewest,
+  taken,
+  uploaded,
+
+  /// The file's own modification time: the only "modified" date the app receives.
+  modified,
   fileName,
-  fileSizeLargest,
-  resolutionHighest,
-  durationLongest,
-  ratingHighest,
+  fileSize,
+
+  /// Pixels: width times height. "Megapixels" is the same order.
+  resolution,
+  duration,
+  rating,
+}
+
+/// How results are ordered: a field and a direction.
+///
+/// The names are what a stored search holds, so a name is never changed or
+/// reused. An order that an older build does not know makes that build refuse
+/// the saved search rather than show it in another order.
+///
+/// Whatever the field, an asset that has no value for it (no rating, no known
+/// size, a photo when ordering by duration) comes after all assets that have
+/// one, in both directions, and equal assets go newest first and then by ID,
+/// so that the order is total and pages never overlap.
+enum SearchSort {
+  automatic(SortField.automatic, true),
+  takenNewest(SortField.taken, true),
+  takenOldest(SortField.taken, false),
+  uploadedNewest(SortField.uploaded, true),
+  uploadedOldest(SortField.uploaded, false),
+  modifiedNewest(SortField.modified, true),
+  modifiedOldest(SortField.modified, false),
+
+  /// A to Z.
+  fileName(SortField.fileName, false),
+
+  /// Z to A.
+  fileNameDescending(SortField.fileName, true),
+  fileSizeLargest(SortField.fileSize, true),
+  fileSizeSmallest(SortField.fileSize, false),
+  resolutionHighest(SortField.resolution, true),
+  resolutionLowest(SortField.resolution, false),
+  durationLongest(SortField.duration, true),
+  durationShortest(SortField.duration, false),
+  ratingHighest(SortField.rating, true),
+  ratingLowest(SortField.rating, false);
+
+  const SearchSort(this.field, this.descending);
+
+  final SortField field;
+
+  /// Largest, latest or last in the alphabet first.
+  final bool descending;
+
+  /// The order by [field] in the given direction.
+  static SearchSort of(SortField field, {required bool descending}) => values.firstWhere(
+    (sort) => sort.field == field && (field == SortField.automatic || sort.descending == descending),
+  );
+
+  /// The direction a field starts with when it is chosen: newest, largest,
+  /// longest and best first, names from A to Z.
+  static SearchSort startingWith(SortField field) => of(field, descending: field != SortField.fileName);
+
+  /// The same field the other way round. [automatic] has only one direction.
+  SearchSort get reversed => of(field, descending: !descending);
 }
 
 /// How the search text is matched. Mirrors the choice in the search screen's menu.

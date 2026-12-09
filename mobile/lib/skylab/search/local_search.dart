@@ -110,4 +110,21 @@ abstract interface class LocalAssetSearch {
 
   /// The people who appear (visible face) on at least one timeline-visible asset of [ownerIds].
   Future<Set<String>> personIdsIn(Set<String> ownerIds);
+
+  /// The albums this account can open (its own and those shared with it), as
+  /// the sync last brought them: ID to current name. An album that was deleted,
+  /// or that the account no longer has access to, is not in it.
+  Future<Map<String, String>> albums();
+
+  /// [albums], again whenever an album is added, renamed or removed.
+  Stream<Map<String, String>> watchAlbums();
+
+  /// Who owns the assets in [albumIds]. An album can hold assets of several
+  /// people, and being able to open the album is what gives access to them.
+  Future<Set<String>> albumOwnerIds(Set<String> albumIds);
+
+  /// What [field] orders by, as a number, for each of [assetIds] that belongs
+  /// to [ownerIds] and has a value. For the fields a search result from the
+  /// server does not carry: file size, rating and the file's modification time.
+  Future<Map<String, num>> sortValues(Set<String> ownerIds, Iterable<String> assetIds, SortField field);
 }

@@ -1,0 +1,302 @@
+// SL-003: what a saved search holds, and that it survives releases.
+//
+// `fixtures/store_v1_release_002.json` and `fixtures/export_v1_release_002.json`
+// are a store file and an export file exactly as release 002 wrote them (the
+// code that writes them has not changed since). They hold a saved search that
+// uses every kind of condition, a plain one, and one without any text. These
+// tests fail when a later change would stop an existing file from being read,
+// would read it as something else, or would write it differently.
+
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:immich_mobile/skylab/collections/smart_collection.model.dart';
+import 'package:immich_mobile/skylab/collections/smart_collection_store.dart';
+import 'package:immich_mobile/skylab/collections/smart_collection_transfer.dart';
+import 'package:immich_mobile/skylab/partner_search/library_scope.model.dart';
+import 'package:immich_mobile/skylab/search/advanced_criteria.dart';
+import 'package:immich_mobile/skylab/search/skylab_query.dart';
+import 'package:path/path.dart' as p;
+
+import 'golden_fixture.dart';
+
+String fixture(String name) => File(p.join('test', 'skylab', 'collections', 'fixtures', name)).readAsStringSync();
+
+void main() {
+  late Directory directory;
+  final now = DateTime.utc(2026, 12, 9, 10);
+
+  File storeFile() => File(p.join(directory.path, 'skylab', 'smart_collections.json'));
+  FileSmartCollectionStore newStore() => FileSmartCollectionStore(() async => directory, now: () => now);
+
+  void place(String text) {
+    storeFile().parent.createSync(recursive: true);
+    storeFile().writeAsStringSync(text);
+  }
+
+  setUp(() async => directory = await Directory.systemTemp.createTemp('skylab_saved_search_compat'));
+  tearDown(() => directory.deleteSync(recursive: true));
+
+  group('the fixture', () {
+    test('uses every advanced condition there is', () {
+      // A new condition has to be added to the fixture, and so to every test below.
+      final used = {for (final filter in everyAdvancedCondition().active) filter.key};
+      expect(used, AdvancedFilterKey.values.toSet());
+    });
+
+    test('uses every part of the upstream filter that goes with smart text', () {
+      expect(searchFilterToJson(everyBaseFilter()).keys.toSet(), {
+        'context',
+        'language',
+        'tags',
+        'people',
+        'country',
+        'state',
+        'city',
+        'make',
+        'model',
+        'takenAfter',
+        'takenBefore',
+        'rating',
+        'isArchive',
+        'isFavorite',
+        'mediaType',
+      });
+    });
+  });
+
+  group('a store file written by release 002', () {
+    test('is read as what was saved: names, identifiers, conditions, order, libraries', () async {
+      place(fixture('store_v1_release_002.json'));
+
+      final stored = await newStore().read(goldenAccount);
+
+      expect(stored.skipped, 0);
+      expect(stored.collections, goldenCollections());
+      final [everything, receipts, holiday] = stored.collections;
+      expect(everything.id, '0f1e2d3c-4b5a-4978-8695-a4b3c2d1e0f1');
+      expect(everything.query.sort, SearchSort.durationLongest);
+      expect(everything.query.advanced, everyAdvancedCondition());
+      expect(everything.query.advanced.organisation.albumsAny.map((album) => album.id).toSet(), {
+        'album-holiday',
+        'album-family',
+      });
+      expect(everything.query.advanced.organisation.albumsNone.single.id, 'album-work');
+      expect(
+        everything.libraries,
+        CollectionLibraries.fixed(LibraryScope.custom(const {'user-owner', 'user-partner'})),
+      );
+      expect(everything.pinned, isTrue);
+      expect(everything.coverAssetId, 'asset-cover');
+      expect(everything.cache?.count, 12);
+
+      // A saved search without advanced conditions or an order is what it always was.
+      expect(receipts.name, 'Receipts');
+      expect(receipts.query.base.filename, 'receipt');
+      expect(receipts.query.advanced.isEmpty, isTrue);
+      expect(receipts.query.sort, SearchSort.automatic);
+      expect(receipts.query.effectiveSort, SearchSort.takenNewest, reason: 'the default for a search without ranking');
+      expect(receipts.libraries.followsApp, isTrue);
+
+      // One without any text: conditions and an order only.
+      expect(holiday.query.base.isEmpty, isTrue);
+      expect(holiday.query.isEmpty, isFalse);
+      expect(holiday.query.sort, SearchSort.takenOldest);
+      expect(holiday.libraries.fixedScope, const LibraryScope.allPartners());
+    });
+
+    test('is written back unchanged: this release stores a saved search the same way', () async {
+      place(fixture('store_v1_release_002.json'));
+      final store = newStore();
+
+      await store.write(goldenAccount, (await store.read(goldenAccount)).collections);
+
+      expect(jsonDecode(storeFile().readAsStringSync()), jsonDecode(fixture('store_v1_release_002.json')));
+    });
+
+    test('keeps the saved searches of other accounts when one account saves', () async {
+      final file = jsonDecode(fixture('store_v1_release_002.json')) as Map<String, dynamic>;
+      final accounts = file['accounts'] as Map<String, dynamic>;
+      accounts[goldenOtherAccount] = accounts[goldenAccount];
+      place(jsonEncode(file));
+      final store = newStore();
+
+      await store.write(goldenAccount, const []);
+
+      expect((await store.read(goldenAccount)).collections, isEmpty);
+      expect((await store.read(goldenOtherAccount)).collections, goldenCollections());
+    });
+
+    test('survives a restart of the app: a new store over the same file reads the same', () async {
+      place(fixture('store_v1_release_002.json'));
+      final first = await newStore().read(goldenAccount);
+      final second = await newStore().read(goldenAccount);
+      expect(second.collections, first.collections);
+    });
+  });
+
+  group('the order of a saved search', () {
+    SmartCollection withSort(SearchSort sort) =>
+        goldenCollections()[2].copyWith(query: goldenCollections()[2].query.copyWith(sort: sort));
+
+    test('every order is stored under its own name and read back', () {
+      for (final sort in SearchSort.values) {
+        final json = jsonDecode(jsonEncode(withSort(sort).toJson())) as Map<String, dynamic>;
+        final query = json['query'] as Map<String, dynamic>;
+        if (sort == SearchSort.automatic) {
+          expect(query.containsKey('sort'), isFalse, reason: 'no order saved means the default of the search');
+        } else {
+          expect(query['sort'], sort.name);
+        }
+        expect(SmartCollection.fromJson(json)?.query.sort, sort, reason: sort.name);
+      }
+    });
+
+    test('the names release 002 knew still mean the same order', () {
+      const known = {
+        'takenNewest': (SortField.taken, true),
+        'takenOldest': (SortField.taken, false),
+        'uploadedNewest': (SortField.uploaded, true),
+        'fileName': (SortField.fileName, false),
+        'fileSizeLargest': (SortField.fileSize, true),
+        'resolutionHighest': (SortField.resolution, true),
+        'durationLongest': (SortField.duration, true),
+        'ratingHighest': (SortField.rating, true),
+      };
+      known.forEach((name, order) {
+        final sort = SearchSort.values.byName(name);
+        expect((sort.field, sort.descending), order, reason: name);
+      });
+    });
+
+    test('an order a build does not know makes it leave that saved search alone, not reorder it', () async {
+      final file = jsonDecode(fixture('store_v1_release_002.json')) as Map<String, dynamic>;
+      final collections = ((file['accounts'] as Map)[goldenAccount] as Map)['collections'] as List;
+      ((collections[2] as Map)['query'] as Map)['sort'] = 'byColour';
+      place(jsonEncode(file));
+      final store = newStore();
+
+      final stored = await store.read(goldenAccount);
+      expect(stored.collections.map((collection) => collection.name), ['Everything at once', 'Receipts']);
+      expect(stored.skipped, 1);
+
+      // Saving the others does not throw the unreadable one away.
+      await store.write(goldenAccount, stored.collections);
+      final raw = jsonDecode(storeFile().readAsStringSync()) as Map<String, dynamic>;
+      final unreadable = ((raw['accounts'] as Map)[goldenAccount] as Map)['unreadable'] as List;
+      expect(unreadable, hasLength(1));
+      expect(((unreadable.single as Map)['query'] as Map)['sort'], 'byColour');
+    });
+
+    test('leaving the order or the advanced conditions out of what is saved leaves nothing of them behind', () {
+      final full = goldenCollections().first.query;
+
+      final withoutOrder = full.copyWith(sort: SearchSort.automatic).toJson();
+      expect(withoutOrder.keys, ['base', 'advanced']);
+
+      final withoutConditions = full.copyWith(advanced: AdvancedCriteria.none).toJson();
+      expect(withoutConditions.keys, ['base', 'sort']);
+
+      final plain = full.copyWith(advanced: AdvancedCriteria.none, sort: SearchSort.automatic);
+      expect(plain.toJson().keys, ['base']);
+      expect(SkylabQuery.fromJson(plain.toJson()), plain);
+      expect(SkylabQuery.fromJson(plain.toJson())?.advanced.isEmpty, isTrue);
+    });
+  });
+
+  group('an export file written by release 002', () {
+    test('is imported with every condition, the order and the libraries', () {
+      final result = parseSmartCollectionImport(
+        fixture('export_v1_release_002.json'),
+        existingNames: const [],
+        now: now,
+      );
+
+      expect(result.error, isNull);
+      expect(result.problems, isEmpty);
+      expect(result.collections.map((collection) => collection.name), [
+        'Everything at once',
+        'Receipts',
+        'Holiday videos, oldest first',
+      ]);
+      final golden = goldenCollections();
+      for (var i = 0; i < golden.length; i++) {
+        expect(result.collections[i].definition, golden[i].definition, reason: golden[i].name);
+        expect(result.collections[i].id, isNot(golden[i].id), reason: 'an import never takes over an identifier');
+        expect(result.collections[i].cache, isNull);
+        expect(result.collections[i].pinned, golden[i].pinned);
+      }
+      expect(result.collections.first.coverAssetId, 'asset-cover');
+    });
+
+    test('is what this release exports for the same saved searches', () {
+      final exported = exportSmartCollections(goldenCollections(), now: DateTime.utc(2026, 12, 5, 9));
+      expect(jsonDecode(exported), jsonDecode(fixture('export_v1_release_002.json')));
+    });
+
+    test('importing next to saved searches of the same name makes copies, never overwrites', () {
+      final result = parseSmartCollectionImport(
+        fixture('export_v1_release_002.json'),
+        existingNames: const ['Receipts'],
+        now: now,
+      );
+      expect(result.collections.map((collection) => collection.name), contains('Receipts (2)'));
+    });
+  });
+
+  group('exporting and importing today', () {
+    test('a search with new orders goes out and comes back the same', () {
+      final collections = [
+        for (final sort in [SearchSort.durationShortest, SearchSort.fileSizeSmallest, SearchSort.modifiedNewest])
+          goldenCollections()[2].copyWith(
+            name: 'Holiday, ${sort.name}',
+            query: goldenCollections()[2].query.copyWith(sort: sort),
+          ),
+      ];
+
+      final text = exportSmartCollections(collections, now: now);
+      final result = parseSmartCollectionImport(text, existingNames: const [], now: now);
+
+      expect(result.problems, isEmpty);
+      expect(
+        [for (final collection in result.collections) collection.definition],
+        [for (final collection in collections) collection.definition],
+      );
+      expect(text, contains('"sort": "durationShortest"'));
+    });
+
+    test('a file holds definitions only: no identifiers of saved searches, no results, no account', () {
+      final document = jsonDecode(exportSmartCollections(goldenCollections(), now: now)) as Map<String, dynamic>;
+
+      expect(document.keys, ['format', 'version', 'exportedAt', 'collections']);
+      for (final collection in (document['collections'] as List).cast<Map<String, dynamic>>()) {
+        expect(collection.keys.toSet().difference({'name', 'query', 'scope', 'pinned', 'coverAssetId'}), isEmpty);
+      }
+      final text = jsonEncode(document);
+      expect(text, isNot(contains(goldenAccount)));
+      expect(text, isNot(contains('0f1e2d3c-4b5a-4978-8695-a4b3c2d1e0f1')));
+      expect(text, isNot(contains('previewAssetIds')));
+    });
+
+    test('a file from a newer release is refused as a whole; a single saved search this build '
+        'cannot read is left out and named', () {
+      final newer = jsonDecode(fixture('export_v1_release_002.json')) as Map<String, dynamic>..['version'] = 2;
+      expect(
+        parseSmartCollectionImport(jsonEncode(newer), existingNames: const [], now: now).error,
+        SmartCollectionImportError.newerVersion,
+      );
+
+      final oneUnknown = jsonDecode(fixture('export_v1_release_002.json')) as Map<String, dynamic>;
+      (((oneUnknown['collections'] as List)[1] as Map)['query'] as Map)['sort'] = 'byColour';
+      final result = parseSmartCollectionImport(jsonEncode(oneUnknown), existingNames: const [], now: now);
+      expect(result.error, isNull);
+      expect(result.collections.map((collection) => collection.name), [
+        'Everything at once',
+        'Holiday videos, oldest first',
+      ]);
+      expect(result.problems.single.name, 'Receipts');
+      expect(result.problems.single.issue, SmartCollectionImportIssue.query);
+    });
+  });
+}

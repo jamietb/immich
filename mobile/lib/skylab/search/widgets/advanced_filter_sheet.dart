@@ -14,16 +14,15 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:immich_mobile/data/store.dart';
-import 'package:immich_mobile/domain/models/album/album.model.dart';
 import 'package:immich_mobile/domain/models/person.model.dart';
 import 'package:immich_mobile/extensions/build_context_extensions.dart';
 import 'package:immich_mobile/generated/translations.g.dart';
 import 'package:immich_mobile/presentation/widgets/images/remote_image_provider.dart';
-import 'package:immich_mobile/providers/infrastructure/album.provider.dart';
 import 'package:immich_mobile/skylab/search/advanced_criteria.dart';
 import 'package:immich_mobile/skylab/search/advanced_filter_labels.dart';
 import 'package:immich_mobile/skylab/search/local_search.dart';
 import 'package:immich_mobile/skylab/search/search.providers.dart';
+import 'package:immich_mobile/skylab/search/search_session.provider.dart';
 import 'package:immich_mobile/skylab/search/skylab_query.dart';
 import 'package:immich_mobile/skylab/search/widgets/advanced_controls.dart';
 import 'package:immich_mobile/skylab/search/widgets/advanced_date_editor.dart';
@@ -86,6 +85,18 @@ Future<AdvancedFilterResult?> showAdvancedFilterSheet(
   ),
 );
 
+/// Opens the sheet on the advanced filters and the order of the search screen,
+/// and applies what comes back. [ranked] as for [showAdvancedFilterSheet].
+Future<void> editSearchScreenFilters(BuildContext context, {required bool ranked}) async {
+  // The widget that asked may be gone by the time the sheet closes; the search screen's state is not.
+  final container = ProviderScope.containerOf(context, listen: false);
+  final extras = container.read(skylabSearchExtrasProvider);
+  final result = await showAdvancedFilterSheet(context, criteria: extras.criteria, sort: extras.sort, ranked: ranked);
+  if (result != null) {
+    container.read(skylabSearchExtrasProvider.notifier).set(criteria: result.criteria, sort: result.sort);
+  }
+}
+
 /// The body of the sheet.
 class AdvancedFilterSheet extends ConsumerStatefulWidget {
   const AdvancedFilterSheet({
@@ -118,9 +129,6 @@ class _AdvancedFilterSheetState extends ConsumerState<AdvancedFilterSheet> {
   void initState() {
     super.initState();
     _form = AdvancedFilterForm(criteria: widget.criteria, sort: widget.sort)..addListener(_formChanged);
-    // The album list is only filled once the albums tab has been visited. It is
-    // read from the app's own database, so this works offline.
-    unawaited(Future.microtask(_loadAlbums));
   }
 
   @override
@@ -134,17 +142,6 @@ class _AdvancedFilterSheetState extends ConsumerState<AdvancedFilterSheet> {
   void _formChanged() {
     if (mounted) {
       setState(() {});
-    }
-  }
-
-  Future<void> _loadAlbums() async {
-    if (!mounted) {
-      return;
-    }
-    try {
-      await ref.read(remoteAlbumProvider.notifier).refresh();
-    } catch (_) {
-      // The pickers then offer the albums that are already known. Albums chosen earlier stay listed either way.
     }
   }
 
@@ -180,7 +177,13 @@ class _AdvancedFilterSheetState extends ConsumerState<AdvancedFilterSheet> {
 
     // The same list of people the upstream people filter offers.
     final peopleValue = ref.watch(Store.people.all());
-    final albums = ref.watch(remoteAlbumProvider.select((state) => state.albums));
+    // The albums this account can open, under their names of today, straight from the app's own
+    // database (so it works offline). Null until it has been read: nothing is called
+    // "not available" before that is known.
+    final albumsValue = ref.watch(skylabAlbumsProvider);
+    final albumNames = albumsValue.valueOrNull;
+    final albumsLoading = albumsValue.isLoading && !albumsValue.hasValue;
+    final albumsFailed = albumsValue.hasError && !albumsValue.hasValue;
 
     Widget section(
       AdvancedSection section, {
@@ -246,19 +249,32 @@ class _AdvancedFilterSheetState extends ConsumerState<AdvancedFilterSheet> {
       required AdvancedCriteria Function(AdvancedCriteria criteria, List<NamedRef> refs) apply,
       bool loading = false,
       bool failed = false,
+      bool Function(NamedRef ref)? isGone,
+      String? goneNote,
     }) {
       final known = {for (final option in offered) option.id: option};
+      // Shown under its current name when it still exists. Otherwise it keeps the name it was
+      // chosen under and stays listed, marked when it is known to be gone, so that it can be removed.
+      AdvancedOption<NamedRef> remembered(NamedRef ref) {
+        final gone = isGone?.call(ref) ?? false;
+        final name = describeRef(context, ref);
+        return AdvancedOption(
+          value: ref,
+          id: ref.id,
+          label: gone ? t.skylab_adv_album_unavailable(name: name) : name,
+          unavailable: gone,
+        );
+      }
+
+      final chosen = [for (final ref in selected) known[ref.id] ?? remembered(ref)];
       return AdvancedMultiSelect<NamedRef>(
         id: key.name,
         label: label,
-        selected: [
-          for (final ref in selected)
-            // Shown under its current name when it still exists, under the remembered one otherwise.
-            known[ref.id] ?? AdvancedOption(value: ref, id: ref.id, label: describeRef(context, ref)),
-        ],
+        selected: chosen,
         options: offered,
         loading: loading,
         failed: failed,
+        note: chosen.any((option) => option.unavailable) ? goneNote : null,
         onChanged: (refs) => form.change((criteria) => apply(criteria, refs)),
       );
     }
@@ -277,13 +293,19 @@ class _AdvancedFilterSheetState extends ConsumerState<AdvancedFilterSheet> {
     final peopleFailed = peopleValue.hasError && !peopleValue.hasValue;
 
     final albumOptions = [
-      for (final album in [...albums]..sort(_albumsByName))
+      for (final MapEntry(key: id, value: name)
+          in (albumNames ?? const <String, String>{}).entries.toList()..sort(_albumsByName))
         AdvancedOption(
-          value: NamedRef(id: album.id, name: album.name),
-          id: album.id,
-          label: album.name.trim().isEmpty ? t.skylab_adv_no_name : album.name,
+          value: NamedRef(id: id, name: name),
+          id: id,
+          label: name.trim().isEmpty ? t.skylab_adv_no_name : name,
         ),
     ];
+    bool albumIsGone(NamedRef album) => isAlbumUnavailable(album, albumNames);
+
+    final sortField = form.sort.field;
+    // The direction a field starts with comes first: "Newest first", but "A to Z".
+    final startsDescending = SearchSort.startingWith(sortField).descending;
 
     final ratio = AspectRatioPreset.matching(reading.ranges[RangeInput.aspectRatio]!.range);
     final activeCount = reading.criteria.activeCount;
@@ -671,6 +693,10 @@ class _AdvancedFilterSheetState extends ConsumerState<AdvancedFilterSheet> {
             t.skylab_adv_albums_any,
             selected: choices.organisation.albumsAny,
             offered: albumOptions,
+            loading: albumsLoading,
+            failed: albumsFailed,
+            isGone: albumIsGone,
+            goneNote: t.skylab_adv_albums_unavailable_note,
             apply: (criteria, refs) => criteria.copyWith(
               organisation: criteria.organisation.copyWith(
                 albumsAny: refs,
@@ -683,6 +709,10 @@ class _AdvancedFilterSheetState extends ConsumerState<AdvancedFilterSheet> {
             t.skylab_adv_albums_none,
             selected: choices.organisation.albumsNone,
             offered: albumOptions,
+            loading: albumsLoading,
+            failed: albumsFailed,
+            isGone: albumIsGone,
+            goneNote: t.skylab_adv_albums_unavailable_note,
             apply: (criteria, refs) => criteria.copyWith(
               organisation: criteria.organisation.copyWith(
                 albumsNone: refs,
@@ -721,25 +751,31 @@ class _AdvancedFilterSheetState extends ConsumerState<AdvancedFilterSheet> {
         icon: Icons.sort,
         children: [
           AdvancedNote(widget.ranked ? t.skylab_adv_order_note_ranked : t.skylab_adv_order_note_unranked),
-          RadioGroup<SearchSort>(
-            groupValue: form.sort,
-            onChanged: (sort) {
-              if (sort != null) {
-                form.sort = sort;
-              }
-            },
-            child: Column(
-              children: [
-                for (final sort in SearchSort.values)
-                  RadioListTile<SearchSort>(
-                    key: Key('skylab_adv_sort_${sort.name}'),
-                    contentPadding: EdgeInsets.zero,
-                    value: sort,
-                    title: Text(describeSort(context, sort)),
-                  ),
-              ],
-            ),
+          // First what to order by, then which way round. Every field has exactly two
+          // directions, named for what the field is.
+          AdvancedFieldLabel(t.skylab_adv_sort_by),
+          AdvancedChipChoice<SortField>(
+            keyPrefix: 'skylab_adv_sort_field',
+            options: [for (final field in SortField.values) ChipOption(field, describeSortField(context, field))],
+            selected: sortField,
+            onSelected: (field) => form.sort = SearchSort.startingWith(field),
+            nameOf: (field) => field.name,
           ),
+          if (sortField != SortField.automatic)
+            AdvancedSegmented<bool>(
+              keyName: 'skylab_adv_sort',
+              label: t.skylab_adv_sort_direction,
+              options: [
+                for (final descending in [startsDescending, !startsDescending])
+                  ChipOption(descending, describeSortDirection(context, sortField, descending: descending)),
+              ],
+              selected: form.sort.descending,
+              onSelected: (descending) => form.sort = SearchSort.of(sortField, descending: descending),
+              nameOf: (descending) => descending ? 'desc' : 'asc',
+            ),
+          if (sortField == SortField.duration || sortField == SortField.rating)
+            AdvancedNote(t.skylab_adv_order_note_missing),
+          const SizedBox(height: 8),
           unavailable(
             'minRelevance',
             t.skylab_adv_min_relevance,
@@ -826,7 +862,11 @@ int _peopleByName(Person a, Person b) {
   return aNamed == bNamed ? _byName(a.name, b.name) : (aNamed ? -1 : 1);
 }
 
-int _albumsByName(RemoteAlbum a, RemoteAlbum b) => _byName(a.name, b.name);
+/// By name; albums can share a name, and then by ID so that the list never jumps about.
+int _albumsByName(MapEntry<String, String> a, MapEntry<String, String> b) {
+  final byName = _byName(a.value, b.value);
+  return byName != 0 ? byName : a.key.compareTo(b.key);
+}
 
 List<T> _without<T>(List<T> items, int index) => [
   for (final (i, item) in items.indexed)

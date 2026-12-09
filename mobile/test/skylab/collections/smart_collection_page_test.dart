@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:immich_mobile/domain/models/asset/base_asset.model.dart';
 import 'package:immich_mobile/models/search/search_filter.model.dart';
 import 'package:immich_mobile/presentation/widgets/images/thumbnail_tile.widget.dart';
 import 'package:immich_mobile/presentation/widgets/timeline/timeline.widget.dart';
@@ -12,6 +13,7 @@ import 'package:immich_mobile/skylab/partner_search/library_scope.model.dart';
 import 'package:immich_mobile/skylab/partner_search/library_scope.provider.dart';
 import 'package:immich_mobile/skylab/partner_search/scoped_search.service.dart';
 import 'package:immich_mobile/skylab/partner_search/widgets/library_scope_picker.dart';
+import 'package:immich_mobile/skylab/search/advanced_criteria.dart';
 import 'package:immich_mobile/skylab/search/search_executor.dart';
 import 'package:immich_mobile/skylab/search/skylab_query.dart';
 import 'package:mocktail/mocktail.dart';
@@ -325,6 +327,306 @@ void main() {
       expect(app.executor.calls, isEmpty);
       expect(tester.widget<Text>(status).data, contains('No partner library is shown in your timeline'));
       expect(textOf(tester, 'skylab_collection_libraries'), 'Follows app setting (now: All partner libraries)');
+    });
+  });
+
+  group('albums and order', () {
+    const holiday = NamedRef(id: 'a1', name: 'Holiday 2024');
+    const camp = NamedRef(id: 'gone-1', name: 'Summer camp');
+    const drafts = NamedRef(id: 'gone-2', name: 'Drafts');
+
+    SmartCollection inAlbums(
+      List<NamedRef> included, {
+      List<NamedRef> excluded = const [],
+      String? smartText,
+      SearchSort sort = SearchSort.automatic,
+    }) => collection(
+      id: 'c-1',
+      name: 'From albums',
+      query: SkylabQuery(
+        base: smartText == null ? emptySearchFilter() : emptySearchFilter().copyWith(context: smartText),
+        advanced: AdvancedCriteria(
+          organisation: OrganisationCriteria(albumsAny: included, albumsNone: excluded),
+        ),
+        sort: sort,
+      ),
+    );
+
+    /// What the search engine answers for a search limited to albums.
+    SearchBatch albumBatch(
+      List<RemoteAsset> assets, {
+      Set<String> unavailable = const {},
+      int notCovered = 0,
+      SearchPlanKind kind = SearchPlanKind.local,
+      ScopedSearchStop stop = ScopedSearchStop.exhausted,
+      Map<String, num>? sortValues,
+    }) => SearchBatch(
+      assets: assets,
+      next: stop == ScopedSearchStop.budget ? const SearchCursor(SearchPlanKind.server, 5) : null,
+      kind: kind,
+      stop: stop,
+      total: kind == SearchPlanKind.local ? assets.length : null,
+      scanned: kind == SearchPlanKind.server ? 2000 : 0,
+      restricted: true,
+      unavailableAlbumIds: unavailable,
+      albumAssetsNotCovered: notCovered,
+      sortValues: sortValues,
+    );
+
+    final albumNote = find.byKey(const Key('skylab_search_note_album_unavailable'));
+    final albumNoteAction = find.byKey(const Key('skylab_search_note_album_unavailable_action'));
+    final membersNote = find.byKey(const Key('skylab_search_note_album_members'));
+    final sortedNote = find.byKey(const Key('skylab_search_note_sorted'));
+    final albumGone = find.byKey(const Key('skylab_search_album_gone'));
+
+    testWidgets('the header names albums as they are called today', (tester) async {
+      app.albums = const {'a1': 'Holiday in Wales'};
+      await app.seed([
+        inAlbums(const [holiday]),
+      ]);
+      app.executor.answer = (_) => albumBatch(remoteAssets(2));
+
+      await pumpPage(tester);
+
+      expect(textOf(tester, 'skylab_collection_criteria'), 'In: Holiday in Wales');
+      expect(albumNote, findsNothing);
+      expect(membersNote, findsNothing);
+      expect(sortedNote, findsNothing);
+    });
+
+    testWidgets('an album that is gone is named in a note, with the way to change the search', (tester) async {
+      app.albums = const {'a1': 'Holiday in Wales'};
+      final saved = inAlbums(const [holiday, camp]);
+      await app.seed([saved]);
+      app.executor.answer = (_) => albumBatch(remoteAssets(2), unavailable: const {'gone-1'});
+
+      await pumpPage(tester);
+
+      expect(
+        tester.widget<Text>(albumNote).data,
+        'Album not available: Summer camp. Deleted, or no longer shared with this account. '
+        'Nothing is searched in its place.',
+      );
+      expect(textOf(tester, 'skylab_collection_criteria'), 'In: Summer camp (not available), Holiday in Wales');
+      expect(find.byType(ThumbnailTile), findsNWidgets(2), reason: 'what the other album holds is still shown');
+      expect(albumGone, findsNothing);
+      expect(find.descendant(of: albumNoteAction, matching: find.text('Edit search')), findsOneWidget);
+
+      await tester.tap(albumNoteAction);
+      await settle(tester);
+
+      expect(app.edited.map((edited) => edited.definition), [saved.definition]);
+    });
+
+    testWidgets('several albums that are gone are all named, excluded ones too', (tester) async {
+      await app.seed([
+        inAlbums(const [holiday, camp], excluded: const [drafts]),
+      ]);
+      app.executor.answer = (_) => albumBatch(remoteAssets(1), unavailable: const {'gone-1', 'gone-2'});
+
+      await pumpPage(tester);
+
+      expect(
+        tester.widget<Text>(albumNote).data,
+        'Albums not available: Drafts, Summer camp. Deleted, or no longer shared with this account. '
+        'Nothing is searched in their place.',
+      );
+    });
+
+    testWidgets('when every album the search is limited to is gone, the page says that, not "nothing matches"', (
+      tester,
+    ) async {
+      app.albums = const {'a1': 'Holiday in Wales'};
+      final saved = inAlbums(const [camp], excluded: const [holiday]);
+      await app.seed([saved]);
+      app.executor.answer = (_) => albumBatch(const [], unavailable: const {'gone-1'});
+
+      await pumpPage(tester);
+
+      expect(albumGone, findsOneWidget);
+      expect(
+        textOf(tester, 'skylab_collection_empty_message'),
+        'The album this search is limited to is not available: Summer camp. '
+        'Deleted, or no longer shared with this account. Nothing was searched in its place.',
+      );
+      expect(find.text('Nothing matches this search at the moment.'), findsNothing);
+      expect(albumNote, findsOneWidget, reason: 'the note above the results says it as well');
+      expect(find.descendant(of: emptyAction, matching: find.text('Edit search')), findsOneWidget);
+
+      await tester.tap(emptyAction);
+      await settle(tester);
+
+      expect(app.edited.map((edited) => edited.definition), [saved.definition]);
+    });
+
+    testWidgets('several albums, all gone', (tester) async {
+      await app.seed([
+        inAlbums(const [camp, drafts]),
+      ]);
+      app.executor.answer = (_) => albumBatch(const [], unavailable: const {'gone-1', 'gone-2'});
+
+      await pumpPage(tester);
+
+      expect(
+        textOf(tester, 'skylab_collection_empty_message'),
+        'None of the albums this search is limited to is available: Drafts, Summer camp. '
+        'Deleted, or no longer shared with this account. Nothing was searched in their place.',
+      );
+    });
+
+    testWidgets('an album that is gone among others, or only excluded, leaves the usual "nothing matches"', (
+      tester,
+    ) async {
+      await app.seed([
+        inAlbums(const [holiday, camp]),
+      ]);
+      app.executor.answer = (_) => albumBatch(const [], unavailable: const {'gone-1'});
+      await pumpPage(tester);
+
+      expect(albumGone, findsNothing);
+      expect(textOf(tester, 'skylab_collection_empty_message'), 'Nothing matches this search at the moment.');
+      expect(albumNote, findsOneWidget);
+    });
+
+    testWidgets('a failure comes before the albums: it may be why nothing was found', (tester) async {
+      await app.seed([
+        inAlbums(const [camp]),
+      ]);
+      app.executor.answer = (_) => failedBatch();
+
+      await pumpPage(tester);
+
+      expect(albumGone, findsNothing);
+      expect(textOf(tester, 'skylab_collection_empty_message'), contains('could not be refreshed'));
+    });
+
+    testWidgets('items of album members who are not partners are counted in a note', (tester) async {
+      await app.seed([
+        inAlbums(const [holiday], smartText: 'a dog on a beach'),
+      ]);
+      app.executor.answer = (_) => albumBatch(remoteAssets(2), kind: SearchPlanKind.server, notCovered: 12);
+
+      await pumpPage(tester);
+
+      expect(
+        tester.widget<Text>(membersNote).data,
+        '12 items in this album were not searched. Smart search only covers your library and the partners shown in your timeline.',
+      );
+      expect(status, findsNothing, reason: 'it is something to know, not a problem');
+    });
+
+    testWidgets('one such item is worded as one', (tester) async {
+      await app.seed([
+        inAlbums(const [holiday], smartText: 'a dog on a beach'),
+      ]);
+      app.executor.answer = (_) => albumBatch(remoteAssets(2), kind: SearchPlanKind.server, notCovered: 1);
+
+      await pumpPage(tester);
+
+      expect(
+        tester.widget<Text>(membersNote).data,
+        '1 item in this album was not searched. Smart search only covers your library and the partners shown in your timeline.',
+      );
+    });
+
+    testWidgets('with several albums the note speaks of "these albums"', (tester) async {
+      await app.seed([
+        inAlbums(const [holiday, NamedRef(id: 'a2', name: 'Family')], smartText: 'a dog on a beach'),
+      ]);
+      app.executor.answer = (_) => albumBatch(remoteAssets(2), kind: SearchPlanKind.server, notCovered: 1200);
+
+      await pumpPage(tester);
+
+      expect(
+        tester.widget<Text>(membersNote).data,
+        '1,200 items in these albums were not searched. Smart search only covers your library and the partners shown in your timeline.',
+      );
+    });
+
+    testWidgets('a smart search in another order says that only what was looked at is sorted', (tester) async {
+      await app.seed([inAlbums(const [], smartText: 'a dog on a beach', sort: SearchSort.fileSizeLargest)]);
+      app.executor.answer = (call) => call.cursor == null
+          ? albumBatch(
+              remoteAssets(2),
+              kind: SearchPlanKind.server,
+              stop: ScopedSearchStop.budget,
+              sortValues: const {'asset-1': 10, 'asset-2': 20},
+            )
+          : albumBatch(
+              remoteAssets(1, prefix: 'more'),
+              kind: SearchPlanKind.server,
+              sortValues: const {'more-1': 5},
+            );
+
+      await pumpPage(tester);
+
+      expect(
+        tester.widget<Text>(sortedNote).data,
+        'Sorted among the best matches looked at so far, not among everything.',
+      );
+      expect(textOf(tester, 'skylab_collection_criteria'), 'Smart search: “a dog on a beach”');
+
+      // Once everything was looked at, the order is the order of everything.
+      await tester.tap(find.byKey(const Key('skylab_search_status_action')));
+      await settle(tester);
+      expect(sortedNote, findsNothing);
+    });
+
+    testWidgets('an order that could not be applied is said, too', (tester) async {
+      await app.seed([
+        collection(
+          id: 'c-1',
+          query: SkylabQuery(
+            base: emptySearchFilter().copyWith(context: 'a dog on a beach'),
+            sort: SearchSort.ratingHighest,
+          ),
+        ),
+      ]);
+      // No values to sort by came back with the results.
+      app.executor.answer = (_) => albumBatch(remoteAssets(2), kind: SearchPlanKind.server);
+
+      await pumpPage(tester);
+
+      expect(
+        textOf(tester, 'skylab_search_note_sort_unavailable'),
+        'The values to sort by could not be read, so results are shown best match first.',
+      );
+    });
+
+    testWidgets('with nothing found, nothing is said about an order that could not be applied', (tester) async {
+      await app.seed([
+        collection(
+          id: 'c-1',
+          query: SkylabQuery(
+            base: emptySearchFilter().copyWith(context: 'a dog on a beach'),
+            sort: SearchSort.ratingHighest,
+          ),
+        ),
+      ]);
+      app.executor.answer = (_) => albumBatch(const [], kind: SearchPlanKind.server);
+
+      await pumpPage(tester);
+
+      expect(find.byKey(const Key('skylab_search_note_sort_unavailable')), findsNothing);
+      expect(textOf(tester, 'skylab_collection_empty_message'), 'Nothing matches this search at the moment.');
+    });
+
+    testWidgets('lays out with every note at the largest text size, in dark mode', (tester) async {
+      await app.seed([
+        inAlbums(const [holiday, camp], smartText: 'a dog on a beach', sort: SearchSort.takenOldest),
+      ]);
+      app.executor.answer = (_) => albumBatch(
+        remoteAssets(2),
+        kind: SearchPlanKind.server,
+        stop: ScopedSearchStop.budget,
+        unavailable: const {'gone-1'},
+        notCovered: 12,
+      );
+
+      await pumpPage(tester, theme: ThemeData.dark(useMaterial3: true), textScale: 2.5);
+
+      expect(tester.takeException(), isNull);
+      expect(albumNote, findsOneWidget);
     });
   });
 

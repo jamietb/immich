@@ -34,7 +34,7 @@ import 'package:immich_mobile/skylab/search/skylab_query.dart';
 import 'package:immich_mobile/utils/option.dart';
 
 /// The tables a statement reads. A watched statement runs again when one of them changes.
-enum SearchTable { asset, exif, face, person, albumAsset, stack }
+enum SearchTable { asset, exif, face, person, albumAsset, stack, album }
 
 /// A statement, the values of its numbered parameters (`?1` is `variables[0]`)
 /// and the tables it reads.
@@ -206,6 +206,53 @@ SearchStatement? searchPersonIdsSql(Set<String> ownerIds) {
     'SELECT DISTINCT afe.person_id AS person_id FROM asset_face_entity afe '
     'INNER JOIN remote_asset_entity rae ON rae.id = afe.asset_id WHERE $where',
   );
+}
+
+/// Every album the database holds. Columns: `id`, `name`.
+SearchStatement searchAlbumsSql() => const SearchStatement(
+  sql: 'SELECT rale.id AS id, rale.name AS name FROM remote_album_entity rale',
+  variables: [],
+  tables: {SearchTable.album},
+);
+
+/// The owners of the assets in [albumIds]. Column: `owner_id`.
+SearchStatement? searchAlbumOwnersSql(Set<String> albumIds) {
+  if (albumIds.isEmpty) {
+    return null;
+  }
+  final sql = _Builder();
+  sql.tables.add(SearchTable.albumAsset);
+  return sql.statement(
+    'SELECT DISTINCT rae.owner_id AS owner_id FROM remote_album_asset_entity raae '
+    'INNER JOIN remote_asset_entity rae ON rae.id = raae.asset_id '
+    'WHERE ${sql.isIn('raae.album_id', albumIds)} AND rae.deleted_at IS NULL',
+  );
+}
+
+/// What [field] orders by for each of [assetIds] owned by [ownerIds]. Columns:
+/// `id` and `sort_value`, a number; assets without a value are left out. Null
+/// for a field whose value the assets themselves carry.
+SearchStatement? searchSortValuesSql(Set<String> ownerIds, Iterable<String> assetIds, SortField field) {
+  final ids = assetIds.toSet();
+  if (ownerIds.isEmpty || ids.isEmpty) {
+    return null;
+  }
+  final sql = _Builder();
+  final String? value = switch (field) {
+    SortField.fileSize => sql.exif('file_size'),
+    SortField.rating => sql.exif('rating'),
+    SortField.modified => sql.moment('rae.updated_at'),
+    _ => null,
+  };
+  if (value == null) {
+    return null;
+  }
+  final where = sql.all([
+    sql.isIn('rae.owner_id', ownerIds),
+    'rae.id IN (SELECT value FROM json_each(${sql.text(jsonEncode(ids.toList()))}))',
+    '$value IS NOT NULL',
+  ]);
+  return sql.statement('SELECT rae.id AS id, $value AS sort_value ${sql.from()} WHERE $where');
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -406,6 +453,13 @@ class _Builder {
   }
 
   /// The asset is in an album that meets [condition].
+  /// The asset is in at least one of the albums [albumIds].
+  String inAlbums(Iterable<String> albumIds) {
+    tables.add(SearchTable.albumAsset);
+    return 'rae.id IN (SELECT raae.asset_id FROM remote_album_asset_entity raae '
+        'WHERE ${isIn('raae.album_id', albumIds)})';
+  }
+
   String album([String? condition]) {
     tables.add(SearchTable.albumAsset);
     return 'EXISTS (SELECT 1 FROM remote_album_asset_entity raae WHERE raae.asset_id = rae.id'
@@ -415,8 +469,12 @@ class _Builder {
   // --- conditions ----------------------------------------------------------------------------
 
   /// Whose assets, and which of them, a statement may see at all.
-  List<String> scope(Set<String> ownerIds, {required bool archive}) => [
-    isIn('rae.owner_id', ownerIds),
+  ///
+  /// With [startFromAlbum] the owner condition is written so that SQLite does not start from its
+  /// index on owners (the unary plus says "do not use an index for this"): a search that is
+  /// limited to albums then starts from the albums' few assets, not from the whole library.
+  List<String> scope(Set<String> ownerIds, {required bool archive, bool startFromAlbum = false}) => [
+    isIn(startFromAlbum ? '+rae.owner_id' : 'rae.owner_id', ownerIds),
     'rae.deleted_at IS NULL',
     'rae.visibility = ${(archive ? AssetVisibility.archive : AssetVisibility.timeline).index}',
   ];
@@ -426,7 +484,11 @@ class _Builder {
     final base = request.query.base;
     final advanced = request.query.advanced;
     return [
-      ...scope(request.ownerIds, archive: base.display.isArchive),
+      ...scope(
+        request.ownerIds,
+        archive: base.display.isArchive,
+        startFromAlbum: advanced.organisation.albumsAny.isNotEmpty,
+      ),
       ..._base(base),
       ..._keywords(advanced.keywords),
       ..._people(advanced.people, base.people.map((person) => person.id).toSet(), request.currentUserId),
@@ -677,7 +739,9 @@ class _Builder {
   List<String> _organisation(OrganisationCriteria organisation) => [
     if (organisation.favourite != null) 'rae.is_favorite = ${organisation.favourite! ? 1 : 0}',
     if (organisation.inAnyAlbum != null) '${organisation.inAnyAlbum! ? '' : 'NOT '}${album()}',
-    if (organisation.albumsAny.isNotEmpty) album(isIn('raae.album_id', organisation.albumsAny.map((ref) => ref.id))),
+    // Written as a list of the albums' assets, not as a test per asset: the album is then where
+    // the search starts, a few hundred rows instead of the whole library.
+    if (organisation.albumsAny.isNotEmpty) inAlbums(organisation.albumsAny.map((ref) => ref.id)),
     if (organisation.albumsNone.isNotEmpty)
       'NOT ${album(isIn('raae.album_id', organisation.albumsNone.map((ref) => ref.id)))}',
     if (organisation.stacked != null) 'rae.stack_id IS ${organisation.stacked! ? 'NOT NULL' : 'NULL'}',
@@ -696,15 +760,18 @@ class _Builder {
   /// orders them: the sync stores them all in UTC, which sorts correctly as
   /// text, and an index can then supply the order.
   String orderBy(SearchSort sort) {
-    final first = switch (sort) {
-      SearchSort.automatic || SearchSort.takenNewest => 'rae.group_date DESC',
-      SearchSort.takenOldest => 'rae.group_date ASC NULLS LAST, rae.created_at ASC',
-      SearchSort.uploadedNewest => 'rae.uploaded_at DESC NULLS LAST',
-      SearchSort.fileName => 'rae.name COLLATE NOCASE ASC',
-      SearchSort.fileSizeLargest => '${exif('file_size')} DESC NULLS LAST',
-      SearchSort.resolutionHighest => 'rae.width * rae.height DESC NULLS LAST',
-      SearchSort.durationLongest => 'rae.duration_ms DESC NULLS LAST',
-      SearchSort.ratingHighest => '${exif('rating')} DESC NULLS LAST',
+    final direction = sort.descending ? 'DESC' : 'ASC';
+    final first = switch (sort.field) {
+      SortField.automatic => 'rae.group_date DESC',
+      SortField.taken => sort.descending ? 'rae.group_date DESC' : 'rae.group_date ASC NULLS LAST, rae.created_at ASC',
+      SortField.uploaded => 'rae.uploaded_at $direction NULLS LAST',
+      SortField.modified => 'rae.updated_at $direction NULLS LAST',
+      SortField.fileName => 'rae.name COLLATE NOCASE $direction',
+      SortField.fileSize => '${exif('file_size')} $direction NULLS LAST',
+      SortField.resolution => 'rae.width * rae.height $direction NULLS LAST',
+      // A photo has no duration; the sync stores that as 0 or as nothing.
+      SortField.duration => 'NULLIF(rae.duration_ms, 0) $direction NULLS LAST',
+      SortField.rating => '${exif('rating')} $direction NULLS LAST',
     };
     return '$first, rae.created_at DESC, rae.id ASC';
   }

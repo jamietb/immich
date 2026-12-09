@@ -233,13 +233,52 @@ void main() {
   });
 
   group('owners', () {
+    test('a search limited to albums lists the albums\' assets and still names its owners', () {
+      const inAlbum = AdvancedCriteria(
+        organisation: OrganisationCriteria(
+          albumsAny: [NamedRef(id: 'album-1', name: 'One')],
+        ),
+      );
+      final sql = searchPageSql(
+        req(SkylabQuery(base: emptySearchFilter(), advanced: inAlbum)),
+        offset: 0,
+        limit: 10,
+      )!.sql;
+
+      expect(sql, contains('(+rae.owner_id IN (?1, ?2))'));
+      expect(
+        sql,
+        contains('rae.id IN (SELECT raae.asset_id FROM remote_album_asset_entity raae WHERE raae.album_id IN ('),
+      );
+      // An excluded album does not make the search start anywhere else.
+      const notInAlbum = AdvancedCriteria(
+        organisation: OrganisationCriteria(
+          albumsNone: [NamedRef(id: 'album-1', name: 'One')],
+        ),
+      );
+      final excluded = searchPageSql(
+        req(SkylabQuery(base: emptySearchFilter(), advanced: notInAlbum)),
+        offset: 0,
+        limit: 10,
+      )!.sql;
+      expect(excluded, contains('(rae.owner_id IN (?1, ?2))'));
+      expect(excluded, contains('NOT EXISTS (SELECT 1 FROM remote_album_asset_entity raae'));
+    });
+
     test('every search statement is: these owners AND … AND …, nothing else', () {
       for (final query in searches) {
         for (final MapEntry(key: name, value: statement) in statementsOf(query).entries) {
           final where = outerWhere(statement!.sql);
           final reason = '$name: ${statement.sql}';
           expect(where.hasOr, isFalse, reason: reason);
-          expect(where.conditions.first, '(rae.owner_id IN (?1, ?2))', reason: reason);
+          // A search that is limited to albums starts from the albums: the plus sign tells SQLite
+          // not to start from its index on owners. The condition itself is the same.
+          final startsFromAlbum = query.advanced.organisation.albumsAny.isNotEmpty;
+          expect(
+            where.conditions.first,
+            startsFromAlbum ? '(+rae.owner_id IN (?1, ?2))' : '(rae.owner_id IN (?1, ?2))',
+            reason: reason,
+          );
           expect(where.conditions[1], '(rae.deleted_at IS NULL)', reason: reason);
           expect(where.conditions[2], '(rae.visibility = ${query.base.display.isArchive ? 2 : 0})', reason: reason);
           for (final condition in where.conditions) {
@@ -562,11 +601,45 @@ void main() {
       expect(orderOf(SearchSort.takenNewest), orderOf(SearchSort.automatic));
       expect(orderOf(SearchSort.takenOldest), startsWith('rae.group_date ASC NULLS LAST, rae.created_at ASC, '));
       expect(orderOf(SearchSort.uploadedNewest), startsWith('rae.uploaded_at DESC NULLS LAST, '));
+      expect(orderOf(SearchSort.uploadedOldest), startsWith('rae.uploaded_at ASC NULLS LAST, '));
+      expect(orderOf(SearchSort.modifiedNewest), startsWith('rae.updated_at DESC NULLS LAST, '));
+      expect(orderOf(SearchSort.modifiedOldest), startsWith('rae.updated_at ASC NULLS LAST, '));
       expect(orderOf(SearchSort.fileName), startsWith('rae.name COLLATE NOCASE ASC, '));
+      expect(orderOf(SearchSort.fileNameDescending), startsWith('rae.name COLLATE NOCASE DESC, '));
       expect(orderOf(SearchSort.fileSizeLargest), startsWith('rxe.file_size DESC NULLS LAST, '));
+      expect(orderOf(SearchSort.fileSizeSmallest), startsWith('rxe.file_size ASC NULLS LAST, '));
       expect(orderOf(SearchSort.resolutionHighest), startsWith('rae.width * rae.height DESC NULLS LAST, '));
-      expect(orderOf(SearchSort.durationLongest), startsWith('rae.duration_ms DESC NULLS LAST, '));
+      expect(orderOf(SearchSort.resolutionLowest), startsWith('rae.width * rae.height ASC NULLS LAST, '));
+      // A photo has no duration: 0 and nothing both go last, whichever way the videos are ordered.
+      expect(orderOf(SearchSort.durationLongest), startsWith('NULLIF(rae.duration_ms, 0) DESC NULLS LAST, '));
+      expect(orderOf(SearchSort.durationShortest), startsWith('NULLIF(rae.duration_ms, 0) ASC NULLS LAST, '));
       expect(orderOf(SearchSort.ratingHighest), startsWith('rxe.rating DESC NULLS LAST, '));
+      expect(orderOf(SearchSort.ratingLowest), startsWith('rxe.rating ASC NULLS LAST, '));
+    });
+
+    test('whichever way a field is ordered, assets without a value come last', () {
+      for (final sort in SearchSort.values) {
+        if (const {SortField.automatic, SortField.taken, SortField.fileName}.contains(sort.field)) {
+          continue;
+        }
+        expect(orderOf(sort), contains(' NULLS LAST, rae.created_at DESC'), reason: sort.name);
+      }
+    });
+
+    test('every field has both directions, and reversing an order twice gives it back', () {
+      for (final field in SortField.values) {
+        final orders = SearchSort.values.where((sort) => sort.field == field).toList();
+        expect(orders, hasLength(field == SortField.automatic ? 1 : 2), reason: field.name);
+        for (final sort in orders) {
+          expect(sort.reversed.field, field);
+          expect(sort.reversed.reversed, sort);
+          expect(SearchSort.of(field, descending: sort.descending), sort);
+          if (field != SortField.automatic) {
+            expect(sort.reversed, isNot(sort));
+          }
+        }
+        expect(SearchSort.startingWith(field).descending, field != SortField.fileName, reason: field.name);
+      }
     });
 
     test('a timeline is ordered by the day its buckets are made of', () {

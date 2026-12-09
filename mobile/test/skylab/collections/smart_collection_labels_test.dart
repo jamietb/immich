@@ -7,6 +7,7 @@ import 'package:immich_mobile/models/search/search_filter.model.dart';
 import 'package:immich_mobile/skylab/collections/smart_collection.model.dart';
 import 'package:immich_mobile/skylab/collections/widgets/smart_collection_labels.dart';
 import 'package:immich_mobile/skylab/partner_search/library_scope.model.dart';
+import 'package:immich_mobile/skylab/search/advanced_criteria.dart';
 import 'package:immich_mobile/skylab/search/advanced_filter_labels.dart';
 import 'package:immich_mobile/skylab/search/skylab_query.dart';
 import 'package:immich_mobile/utils/option.dart';
@@ -117,7 +118,326 @@ void main() {
     expect(lines.first, 'File name contains “receipt”');
     expect(lines.last, startsWith('Order: '));
     expect(lines, hasLength(5), reason: 'the text, three advanced conditions, the order');
-    expect(collectionSummary(context, richQuery()), lines.join(' · '));
+  });
+
+  testWidgets('the parts of a search can be asked for one by one', (tester) async {
+    final context = await pumpContext(tester);
+    final filter = base().copyWith(
+      context: 'a dog on a beach',
+      mediaType: AssetType.video,
+      display: const SearchDisplayFilters(isNotInAlbum: false, isArchive: false, isFavorite: true),
+    );
+
+    expect(describeSearchText(context, filter), 'Smart search: “a dog on a beach”');
+    expect(describeSearchText(context, base()), isNull);
+    expect(describeBaseFilters(context, filter), ['Videos only', 'Favourites']);
+    expect(
+      describeBaseFilters(context, base().copyWith(filename: 'scan')),
+      isEmpty,
+      reason: 'the text is not a filter',
+    );
+    expect(describeCollectionQuery(context, SkylabQuery(base: filter)), [
+      'Smart search: “a dog on a beach”',
+      'Videos only',
+      'Favourites',
+    ]);
+  });
+
+  group('the one line a row has for the search', () {
+    const holiday = NamedRef(id: 'a1', name: 'Holiday');
+    const videos = MediaCriteria(kinds: {MediaKind.video});
+
+    testWidgets('starts with the albums and the order, then the text and every other condition', (tester) async {
+      final context = await pumpContext(tester);
+
+      expect(
+        collectionSummary(
+          context,
+          const SkylabQuery(
+            base: SearchFilter(
+              people: {},
+              location: SearchLocationFilter(),
+              camera: SearchCameraFilter(),
+              date: SearchDateFilter(),
+              rating: SearchRatingFilter(),
+              display: SearchDisplayFilters(isNotInAlbum: false, isArchive: false, isFavorite: false),
+              mediaType: AssetType.other,
+            ),
+            advanced: AdvancedCriteria(
+              media: videos,
+              organisation: OrganisationCriteria(albumsAny: [holiday]),
+            ),
+            sort: SearchSort.durationLongest,
+          ),
+        ),
+        'Album: Holiday · Longest first · Media type: Videos',
+      );
+      expect(
+        collectionSummary(
+          context,
+          SkylabQuery(
+            base: base().copyWith(context: 'a dog on a beach', mediaType: AssetType.image),
+            advanced: const AdvancedCriteria(
+              media: MediaCriteria(livePhoto: false),
+              organisation: OrganisationCriteria(
+                favourite: true,
+                albumsAny: [
+                  holiday,
+                  NamedRef(id: 'a2', name: 'Family'),
+                ],
+                albumsNone: [NamedRef(id: 'a3', name: 'Drafts')],
+              ),
+            ),
+            sort: SearchSort.ratingHighest,
+          ),
+        ),
+        'Albums: Family, Holiday · Not in album: Drafts · Rating, highest first · '
+        'Smart search: “a dog on a beach” · Photos only · No Live Photos · Favourites only',
+      );
+    });
+
+    testWidgets('a search without albums or order reads as before', (tester) async {
+      final context = await pumpContext(tester);
+
+      expect(collectionSummary(context, fileNameQuery('receipt')), 'File name contains “receipt”');
+      expect(
+        collectionSummary(
+          context,
+          SkylabQuery(
+            base: base().copyWith(filename: 'scan'),
+            advanced: const AdvancedCriteria(media: videos),
+          ),
+        ),
+        'File name contains “scan” · Media type: Videos',
+      );
+    });
+
+    testWidgets('names albums as they are called today and marks one that is gone', (tester) async {
+      final context = await pumpContext(tester);
+      const query = SkylabQuery(
+        base: SearchFilter(
+          people: {},
+          location: SearchLocationFilter(),
+          camera: SearchCameraFilter(),
+          date: SearchDateFilter(),
+          rating: SearchRatingFilter(),
+          display: SearchDisplayFilters(isNotInAlbum: false, isArchive: false, isFavorite: false),
+          mediaType: AssetType.other,
+        ),
+        advanced: AdvancedCriteria(
+          organisation: OrganisationCriteria(
+            albumsAny: [
+              holiday,
+              NamedRef(id: 'gone', name: 'Summer camp'),
+            ],
+          ),
+        ),
+      );
+
+      expect(collectionSummary(context, query), 'Albums: Holiday, Summer camp', reason: 'not known: as saved');
+      expect(
+        collectionSummary(context, query, albums: const {'a1': 'Holiday in Wales'}),
+        'Albums: Summer camp (not available), Holiday in Wales',
+      );
+    });
+
+    testWidgets('the order is said in as few words as tell which one it is', (tester) async {
+      final context = await pumpContext(tester);
+      String brief(SearchSort sort) => describeSortBriefly(context, sort);
+
+      expect(brief(SearchSort.durationLongest), 'Longest first');
+      expect(brief(SearchSort.durationShortest), 'Shortest first');
+      expect(brief(SearchSort.fileName), 'A to Z');
+      expect(brief(SearchSort.fileNameDescending), 'Z to A');
+      expect(brief(SearchSort.fileSizeLargest), 'Largest first');
+      expect(brief(SearchSort.takenOldest), 'Oldest first');
+      // "Newest first" and "Highest first" alone could be more than one field.
+      expect(brief(SearchSort.uploadedNewest), 'Date uploaded, newest first');
+      expect(brief(SearchSort.modifiedOldest), 'Date modified, oldest first');
+      expect(brief(SearchSort.resolutionHighest), 'Resolution, highest first');
+      expect(brief(SearchSort.ratingLowest), 'Rating, lowest first');
+      final all = {for (final sort in SearchSort.values) brief(sort)};
+      expect(all, hasLength(SearchSort.values.length), reason: 'no two orders read the same');
+    });
+  });
+
+  testWidgets('the order is the chosen one, or the default for the kind of search', (tester) async {
+    final context = await pumpContext(tester);
+
+    expect(describeQueryOrder(context, fileNameQuery('receipt')), 'Default: newest first');
+    expect(
+      describeQueryOrder(context, SkylabQuery(base: base().copyWith(context: 'beach'))),
+      'Default: best match first',
+    );
+    expect(
+      describeQueryOrder(context, SkylabQuery(base: base().copyWith(assetId: 'asset-1'))),
+      'Default: best match first',
+    );
+    expect(describeQueryOrder(context, SkylabQuery(base: base().copyWith(ocr: 'invoice'))), 'Default: newest first');
+    expect(
+      describeQueryOrder(
+        context,
+        SkylabQuery(
+          base: base().copyWith(context: 'beach'),
+          sort: SearchSort.fileSizeSmallest,
+        ),
+      ),
+      'File size, smallest first',
+    );
+  });
+
+  group('limits', () {
+    const album = NamedRef(id: 'a1', name: 'Holiday');
+    const second = NamedRef(id: 'a2', name: 'Family');
+    SkylabQuery smart({List<NamedRef> albums = const [], SearchSort sort = SearchSort.automatic}) => SkylabQuery(
+      base: emptySearchFilter().copyWith(context: 'a dog on a beach'),
+      advanced: AdvancedCriteria(organisation: OrganisationCriteria(albumsAny: albums)),
+      sort: sort,
+    );
+    List<SearchLimit> limits(SkylabQuery query, {bool allLibraries = true, Map<String, String>? albums}) =>
+        searchLimitsOf(query, allLibraries: allLibraries, albums: albums);
+
+    test('smart search: the results are the best matches, never a complete list', () {
+      expect(limits(smart()), [SearchLimit.ranked]);
+      expect(limits(smart(), allLibraries: false), [SearchLimit.ranked]);
+      expect(limits(SkylabQuery(base: emptySearchFilter().copyWith(assetId: 'asset-1'))), [
+        SearchLimit.ranked,
+      ], reason: '"similar to" is ranked too');
+    });
+
+    test('smart search in another order: the order only sorts what was looked at', () {
+      expect(limits(smart(sort: SearchSort.takenNewest)), [SearchLimit.ranked, SearchLimit.rankedOrder]);
+      for (final sort in SearchSort.values.where((sort) => sort != SearchSort.automatic)) {
+        expect(limits(smart(sort: sort)), contains(SearchLimit.rankedOrder), reason: sort.name);
+      }
+    });
+
+    test('smart search in one album: the assets of the user and of partners only', () {
+      expect(limits(smart(albums: const [album])), [SearchLimit.ranked, SearchLimit.rankedOneAlbum]);
+      expect(limits(smart(albums: const [album], sort: SearchSort.ratingHighest)), [
+        SearchLimit.ranked,
+        SearchLimit.rankedOrder,
+        SearchLimit.rankedOneAlbum,
+      ]);
+    });
+
+    test('smart search in several albums: checked on the device, within a limit', () {
+      expect(limits(smart(albums: const [album, second])), [SearchLimit.ranked, SearchLimit.rankedSeveralAlbums]);
+    });
+
+    test('an album that is gone is not an album searched; an excluded album is not one either', () {
+      const known = {'a1': 'Holiday'};
+      expect(limits(smart(albums: const [album, second]), albums: known), [
+        SearchLimit.ranked,
+        SearchLimit.rankedOneAlbum,
+      ]);
+      expect(limits(smart(albums: const [second]), albums: known), [SearchLimit.ranked]);
+      expect(
+        limits(
+          SkylabQuery(
+            base: emptySearchFilter().copyWith(context: 'beach'),
+            advanced: const AdvancedCriteria(organisation: OrganisationCriteria(albumsNone: [album])),
+          ),
+        ),
+        [SearchLimit.ranked],
+      );
+    });
+
+    test('text in pictures or tags without smart text: the server, page by page', () {
+      final ocr = SkylabQuery(base: emptySearchFilter().copyWith(ocr: 'invoice'));
+      final tagged = SkylabQuery(
+        base: emptySearchFilter().copyWith(
+          tags: {const Tag(id: 't-1', value: 'paper')},
+        ),
+      );
+      expect(limits(ocr), [SearchLimit.serverPaged]);
+      expect(limits(tagged), [SearchLimit.serverPaged]);
+      expect(limits(ocr, allLibraries: false), [SearchLimit.serverPaged]);
+      expect(limits(ocr.copyWith(sort: SearchSort.fileName)), [SearchLimit.serverPaged, SearchLimit.serverPagedOrder]);
+      expect(
+        limits(
+          SkylabQuery(
+            base: emptySearchFilter().copyWith(
+              context: 'beach',
+              tags: {const Tag(id: 't-1', value: 'paper')},
+            ),
+          ),
+        ),
+        [SearchLimit.ranked],
+        reason: 'with smart text the ranking is what matters',
+      );
+    });
+
+    test('everything else is answered from this device', () {
+      final byName = fileNameQuery('receipt');
+      expect(limits(byName, allLibraries: false), [SearchLimit.onDevice]);
+      expect(limits(byName.copyWith(sort: SearchSort.fileName)), [SearchLimit.onDevice]);
+      expect(limits(richQuery()), [SearchLimit.onDevice]);
+      expect(
+        limits(
+          SkylabQuery(
+            base: emptySearchFilter(),
+            advanced: const AdvancedCriteria(media: MediaCriteria(kinds: {MediaKind.video})),
+          ),
+        ),
+        [SearchLimit.onDevice],
+      );
+    });
+
+    test('with all libraries, no advanced filter and no order the server answers, as in the official app', () {
+      final byName = fileNameQuery('receipt');
+      expect(limits(byName), [SearchLimit.serverAsUpstream]);
+      expect(limits(SkylabQuery(base: emptySearchFilter().copyWith(mediaType: AssetType.video))), [
+        SearchLimit.serverAsUpstream,
+      ]);
+    });
+
+    test('a search that asks for nothing has no limits to state', () {
+      expect(limits(SkylabQuery.empty()), isEmpty);
+      expect(limits(SkylabQuery.empty().copyWith(sort: SearchSort.fileName)), isEmpty);
+    });
+
+    testWidgets('every limit is a sentence of its own', (tester) async {
+      final context = await pumpContext(tester);
+      final sentences = {for (final limit in SearchLimit.values) limit: describeSearchLimit(context, limit)};
+
+      expect(sentences.values.toSet(), hasLength(SearchLimit.values.length));
+      for (final sentence in sentences.values) {
+        expect(sentence, isNot(contains('skylab_')), reason: 'translated');
+        expect(sentence, endsWith('.'));
+      }
+      expect(
+        sentences[SearchLimit.ranked],
+        'Smart search ranks everything and has no cut-off. The results are the best matches, not a complete list.',
+      );
+      expect(
+        sentences[SearchLimit.rankedOrder],
+        'The order is applied to the best matches looked at so far, not to everything.',
+      );
+      expect(
+        sentences[SearchLimit.rankedOneAlbum],
+        'Within an album, smart search covers your own library and the partners shown in your timeline. '
+        'What other members added is not searched, and the screen says how much that is.',
+      );
+      expect(
+        sentences[SearchLimit.rankedSeveralAlbums],
+        'With more than one album, the server is asked about everything and the albums are checked on this device, '
+        'within a limit. Matches can be missed until Keep searching is used.',
+      );
+      expect(
+        sentences[SearchLimit.serverPaged],
+        'Text in pictures and tags are searched by the server, page by page, within a limit. '
+        'Keep searching goes on from there.',
+      );
+      expect(
+        sentences[SearchLimit.onDevice],
+        'Answered from this device: complete, with an exact count, and also offline.',
+      );
+      expect(
+        describeSearchLimits(context, smart(albums: const [album], sort: SearchSort.takenOldest), allLibraries: true),
+        [sentences[SearchLimit.ranked], sentences[SearchLimit.rankedOrder], sentences[SearchLimit.rankedOneAlbum]],
+      );
+    });
   });
 
   testWidgets('counts are exact, "at least", or not given at all', (tester) async {
@@ -144,6 +464,19 @@ void main() {
     expect(collectionRefreshedLabel(context, local.toUtc()), 'Updated Mar 2, 2026 10:30');
   });
 
+  testWidgets('the last refresh is the count and the time, or "Not opened yet"', (tester) async {
+    final context = await pumpContext(tester);
+    final refreshed = collectionRefreshedLabel(context, cacheOf(7).refreshedAt);
+
+    expect(collectionLastRefreshLabel(context, collection()), 'Not opened yet');
+    expect(collectionLastRefreshLabel(context, collection(cache: cacheOf(7))), '7 items · $refreshed');
+    expect(
+      collectionLastRefreshLabel(context, collection(cache: cacheOf(7, exact: false))),
+      'at least 7 items · $refreshed',
+    );
+    expect(collectionLastRefreshLabel(context, collection(cache: cacheOf(null, exact: false))), refreshed);
+  });
+
   testWidgets('libraries are "Follows app setting" or the fixed libraries by name', (tester) async {
     final context = await pumpContext(tester);
     final directory = standardDirectory();
@@ -154,5 +487,22 @@ void main() {
     expect(label(const CollectionLibraries.fixed(LibraryScope.all())), 'All libraries');
     expect(label(const CollectionLibraries.fixed(LibraryScope.allPartners())), 'All partner libraries');
     expect(label(CollectionLibraries.fixed(LibraryScope.custom(const {ownerId, alexId}))), 'My library, Alex Partner');
+  });
+
+  testWidgets('where a search is shown in full, every library is named', (tester) async {
+    final context = await pumpContext(tester);
+    final directory = standardDirectory();
+    String full(LibraryScope scope) => libraryScopeFullLabel(context, scope, ownUserId: ownerId, directory: directory);
+
+    expect(full(const LibraryScope.all()), 'All libraries');
+    expect(full(const LibraryScope.allPartners()), 'All partner libraries');
+    expect(full(LibraryScope.custom(const {alexId})), 'Alex Partner');
+    expect(
+      full(LibraryScope.custom(const {ownerId, alexId, blakeId, caseyId})),
+      'My library, Alex Partner, Blake Partner, Casey Hidden',
+      reason: 'a row would say "+2"',
+    );
+    expect(full(LibraryScope.custom(const {alexId, 'somebody-else'})), 'Alex Partner, 1 library');
+    expect(full(LibraryScope.custom(const {})), 'No libraries');
   });
 }

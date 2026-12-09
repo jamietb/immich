@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
@@ -5,11 +7,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:immich_mobile/constants/locales.dart';
 import 'package:immich_mobile/data/store.dart';
-import 'package:immich_mobile/domain/models/album/album.model.dart';
 import 'package:immich_mobile/domain/models/person.model.dart';
 import 'package:immich_mobile/generated/codegen_loader.g.dart';
-import 'package:immich_mobile/providers/infrastructure/album.provider.dart';
-import 'package:immich_mobile/providers/infrastructure/remote_album.provider.dart';
 import 'package:immich_mobile/skylab/search/advanced_criteria.dart';
 import 'package:immich_mobile/skylab/search/advanced_filter_labels.dart';
 import 'package:immich_mobile/skylab/search/date_criterion.dart';
@@ -38,21 +37,8 @@ const facets = SearchFacets(
 
 const people = [Person(id: 'p2', name: 'Ben'), Person(id: 'p3', name: ''), Person(id: 'p1', name: 'Anna')];
 
-RemoteAlbum album(String id, String name) => RemoteAlbum(
-  id: id,
-  name: name,
-  ownerId: 'owner',
-  description: '',
-  createdAt: DateTime.utc(2026, 1, 1),
-  updatedAt: DateTime.utc(2026, 1, 1),
-  isActivityEnabled: false,
-  order: AlbumAssetOrder.desc,
-  assetCount: 3,
-  ownerName: 'Owner',
-  isShared: false,
-);
-
-final albums = [album('a2', 'Holiday 2024'), album('a1', 'Family')];
+/// The albums the account can open, as the app's database has them: ID to current name.
+const albums = {'a2': 'Holiday 2024', 'a1': 'Family'};
 
 const paris = PlaceSuggestion(name: 'Paris', region: 'Île-de-France', latitude: 48.8566, longitude: 2.3522);
 const parisTexas = PlaceSuggestion(
@@ -63,18 +49,17 @@ const parisTexas = PlaceSuggestion(
   longitude: -95.5555,
 );
 
-/// The album list as the app has it once it is loaded, without a database behind it.
-class FixedAlbums extends RemoteAlbumNotifier {
-  FixedAlbums(this._albums);
-
-  final List<RemoteAlbum> _albums;
-
-  @override
-  RemoteAlbumState build() => RemoteAlbumState(albums: _albums);
-
-  @override
-  Future<void> refresh() async {}
-}
+/// The two directions of every field, as the sheet words them: the one a field starts with first.
+const directionWords = {
+  SortField.taken: ['Newest first', 'Oldest first'],
+  SortField.uploaded: ['Newest first', 'Oldest first'],
+  SortField.modified: ['Newest first', 'Oldest first'],
+  SortField.fileName: ['A to Z', 'Z to A'],
+  SortField.fileSize: ['Largest first', 'Smallest first'],
+  SortField.resolution: ['Highest first', 'Lowest first'],
+  SortField.duration: ['Longest first', 'Shortest first'],
+  SortField.rating: ['Highest first', 'Lowest first'],
+};
 
 /// Every kind of condition at once, with a person and a city that are no longer
 /// offered and a file size that is not a round number of megabytes.
@@ -183,6 +168,7 @@ void main() {
     Object? facetsError,
     PlaceLookup? lookup,
     List<Person> peopleValue = people,
+    Stream<Map<String, String>>? albumsValue,
   }) => [
     skylabSearchFacetsProvider.overrideWith((ref) {
       if (facetsError != null) {
@@ -191,7 +177,7 @@ void main() {
       return facetsValue ?? facets;
     }),
     Store.people.all().overrideWith((ref) => Stream.value(peopleValue)),
-    remoteAlbumProvider.overrideWith(() => FixedAlbums(albums)),
+    skylabAlbumsProvider.overrideWith((ref) => albumsValue ?? Stream.value(albums)),
     if (lookup != null) skylabPlaceLookupProvider.overrideWithValue(lookup),
   ];
 
@@ -204,6 +190,7 @@ void main() {
     ThemeData? theme,
     double textScale = 1,
     Size size = const Size(390, 844),
+    bool settle = true,
   }) async {
     tester.view.physicalSize = size * 3;
     tester.view.devicePixelRatio = 3;
@@ -237,7 +224,13 @@ void main() {
         ),
       ),
     );
-    await tester.pumpAndSettle();
+    if (settle) {
+      await tester.pumpAndSettle();
+    } else {
+      // Something on screen keeps moving (a list that is still being read shows a spinner).
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+    }
   }
 
   /// Pumps the body of the sheet. "Apply" adds to [applied].
@@ -251,6 +244,7 @@ void main() {
     ThemeData? theme,
     double textScale = 1,
     Size size = const Size(390, 844),
+    bool settle = true,
   }) => pumpApp(
     tester,
     AdvancedFilterSheet(
@@ -264,6 +258,7 @@ void main() {
     theme: theme,
     textScale: textScale,
     size: size,
+    settle: settle,
   );
 
   /// Scrolls to [finder] and taps it.
@@ -324,6 +319,25 @@ void main() {
 
   String countOf(WidgetTester tester, AdvancedSection section) =>
       tester.widget<Text>(byName('skylab_adv_count_${section.name}')).data!;
+
+  Finder fieldChip(SortField field) => byName('skylab_adv_sort_field_${field.name}');
+
+  /// The field the order section shows as chosen.
+  SortField chosenField(WidgetTester tester) =>
+      SortField.values.singleWhere((field) => tester.widget<ChoiceChip>(fieldChip(field)).selected);
+
+  /// Whether the direction control is on "descending". Null when there is no direction to choose.
+  bool? chosenDescending(WidgetTester tester) => byName('skylab_adv_sort').evaluate().isEmpty
+      ? null
+      : tester.widget<SegmentedButton<bool>>(byName('skylab_adv_sort')).selected.single;
+
+  /// Chooses [sort] the way a person does: the field, then the direction if it is not the one the field starts with.
+  Future<void> chooseOrder(WidgetTester tester, SearchSort sort) async {
+    await tapOn(tester, fieldChip(sort.field));
+    if (sort != SearchSort.startingWith(sort.field)) {
+      await tapOn(tester, byName(sort.descending ? 'skylab_adv_sort_desc' : 'skylab_adv_sort_asc'));
+    }
+  }
 
   /// Types a date into the platform date picker that is open, and confirms it.
   Future<void> pickDate(WidgetTester tester, String usDate) async {
@@ -511,10 +525,8 @@ void main() {
       expect(textIn(tester, 'skylab_adv_rating_max'), '5');
 
       // Order
-      expect(
-        tester.widget<RadioGroup<SearchSort>>(find.byType(RadioGroup<SearchSort>)).groupValue,
-        SearchSort.fileSizeLargest,
-      );
+      expect(chosenField(tester), SortField.fileSize);
+      expect(chosenDescending(tester), isTrue);
       expect(applied, isEmpty, reason: 'opening reports nothing');
     });
 
@@ -581,7 +593,7 @@ void main() {
       await type(tester, 'skylab_adv_rating_min', '4');
 
       await open(tester, AdvancedSection.order);
-      await tapOn(tester, byName('skylab_adv_sort_takenOldest'));
+      await chooseOrder(tester, SearchSort.takenOldest);
 
       expect(applied, isEmpty, reason: 'nothing is reported until Apply');
       expect(find.descendant(of: applyButton, matching: find.text('Apply (20)')), findsOneWidget);
@@ -665,21 +677,105 @@ void main() {
       );
     });
 
-    testWidgets('the order round-trips, and every order can be chosen', (tester) async {
+    testWidgets('the order round-trips, and every order is reached through a field and a direction', (tester) async {
       await pumpSheet(tester, sort: SearchSort.ratingHighest);
 
       expect(sectionBody(AdvancedSection.order), findsOneWidget, reason: 'a chosen order opens the section');
+      expect(chosenField(tester), SortField.rating);
+      expect(chosenDescending(tester), isTrue);
       expect((await apply(tester)).sort, SearchSort.ratingHighest);
 
       // Ends on the default order.
       for (final sort in SearchSort.values.reversed) {
-        await tapOn(tester, byName('skylab_adv_sort_${sort.name}'));
+        await chooseOrder(tester, sort);
+
+        expect(chosenField(tester), sort.field, reason: sort.name);
+        expect(chosenDescending(tester), sort == SearchSort.automatic ? isNull : sort.descending, reason: sort.name);
         final result = await apply(tester);
         expect(result.sort, sort);
         expect(result.criteria.isEmpty, isTrue, reason: 'the order is not a filter');
       }
       expect(find.descendant(of: applyButton, matching: find.text('Apply')), findsOneWidget);
       expect(byName('skylab_adv_count_order'), findsNothing, reason: 'back on the default order');
+    });
+
+    testWidgets('choosing a field starts with its usual direction, and the other direction is one tap away', (
+      tester,
+    ) async {
+      await pumpSheet(tester);
+      await open(tester, AdvancedSection.order);
+      expect(chosenField(tester), SortField.automatic);
+      expect(byName('skylab_adv_sort'), findsNothing, reason: 'the default order has no direction to choose');
+
+      for (final field in SortField.values.where((field) => field != SortField.automatic)) {
+        await tapOn(tester, fieldChip(field));
+        final starting = SearchSort.startingWith(field);
+        expect((await apply(tester)).sort, starting, reason: field.name);
+        expect(countOf(tester, AdvancedSection.order), '1');
+
+        await tapOn(tester, byName(starting.descending ? 'skylab_adv_sort_asc' : 'skylab_adv_sort_desc'));
+        expect((await apply(tester)).sort, starting.reversed, reason: field.name);
+
+        // Choosing the field again goes back to the direction it starts with.
+        await tapOn(tester, fieldChip(field));
+        expect((await apply(tester)).sort, starting, reason: field.name);
+      }
+    });
+
+    testWidgets('fields and directions are named for what they are', (tester) async {
+      await pumpSheet(tester);
+      await open(tester, AdvancedSection.order);
+
+      String wordOn(String key) => tester.widget<Text>(byName(key)).data!;
+      String labelOf(SortField field) =>
+          tester.widget<Text>(find.descendant(of: fieldChip(field), matching: find.byType(Text))).data!;
+
+      expect(
+        [for (final field in SortField.values) labelOf(field)],
+        [
+          'Default',
+          'Date taken',
+          'Date uploaded',
+          'Date modified',
+          'File name',
+          'File size',
+          'Resolution (megapixels)',
+          'Duration',
+          'Rating',
+        ],
+      );
+      expect(directionWords.keys.toSet(), SortField.values.toSet()..remove(SortField.automatic));
+      for (final MapEntry(key: field, value: words) in directionWords.entries) {
+        await tapOn(tester, fieldChip(field));
+
+        final starting = SearchSort.startingWith(field);
+        final first = starting.descending ? 'skylab_adv_sort_desc' : 'skylab_adv_sort_asc';
+        final second = starting.descending ? 'skylab_adv_sort_asc' : 'skylab_adv_sort_desc';
+        expect([wordOn(first), wordOn(second)], words, reason: field.name);
+        expect(
+          tester.getTopLeft(byName(first)).dx,
+          lessThan(tester.getTopLeft(byName(second)).dx),
+          reason: 'the direction ${field.name} starts with comes first',
+        );
+        // The chip row and the stored order say the same thing in the same words.
+        final context = tester.element(byName('skylab_adv_sort'));
+        expect(describeSort(context, starting).toLowerCase(), endsWith(words.first.toLowerCase()), reason: field.name);
+        expect(describeSort(context, starting.reversed).toLowerCase(), endsWith(words.last.toLowerCase()));
+      }
+    });
+
+    testWidgets('ordering by duration or rating says where items without one go', (tester) async {
+      await pumpSheet(tester);
+      await open(tester, AdvancedSection.order);
+      const note = 'Items that have no value for this order come last, in both directions.';
+      expect(find.text(note), findsNothing);
+
+      await tapOn(tester, fieldChip(SortField.duration));
+      expect(find.text(note), findsOneWidget);
+      await tapOn(tester, fieldChip(SortField.rating));
+      expect(find.text(note), findsOneWidget);
+      await tapOn(tester, fieldChip(SortField.taken));
+      expect(find.text(note), findsNothing);
     });
 
     testWidgets('explains the default order', (tester) async {
@@ -690,18 +786,27 @@ void main() {
       expect(find.textContaining('best match first'), findsNothing);
     });
 
-    testWidgets('explains what another order means for a ranked search', (tester) async {
+    testWidgets('for a ranked search every order can still be chosen, and the sheet says what it then means', (
+      tester,
+    ) async {
       await pumpSheet(tester, ranked: true);
       await open(tester, AdvancedSection.order);
 
       expect(find.text('The default is newest first.'), findsNothing);
       expect(
         find.text(
-          'With smart search text the default is best match first. '
-          'Any other order can only sort the results found so far.',
+          'With smart search the default is best match first. '
+          'Any other order is applied to the best matches looked at so far, not to everything.',
         ),
         findsOneWidget,
       );
+      for (final field in SortField.values) {
+        expect(tester.widget<ChoiceChip>(fieldChip(field)).onSelected, isNotNull, reason: '${field.name} is enabled');
+      }
+      await chooseOrder(tester, SearchSort.fileSizeSmallest);
+      expect((await apply(tester)).sort, SearchSort.fileSizeSmallest);
+      await chooseOrder(tester, SearchSort.ratingHighest);
+      expect((await apply(tester)).sort, SearchSort.ratingHighest);
     });
   });
 
@@ -1106,6 +1211,193 @@ void main() {
       final criteria = (await apply(tester)).criteria;
       expect(criteria.people.none, isEmpty);
       expect(criteria.organisation, full.organisation);
+    });
+  });
+
+  group('albums', () {
+    const stored = AdvancedCriteria(
+      organisation: OrganisationCriteria(
+        albumsAny: [
+          NamedRef(id: 'a1', name: 'Family (old name)'),
+          NamedRef(id: 'gone-1', name: 'Summer camp'),
+        ],
+        albumsNone: [NamedRef(id: 'gone-2', name: 'Drafts')],
+      ),
+    );
+
+    String chipLabel(WidgetTester tester, String chip) =>
+        tester.widget<Text>(find.descendant(of: byName(chip), matching: find.byType(Text))).data!;
+
+    testWidgets('are offered from the app\'s own album list, by name, for both pickers', (tester) async {
+      await pumpSheet(
+        tester,
+        extra: overrides(
+          albumsValue: Stream.value(const {'a3': '', 'a2': 'Holiday 2024', 'a1': 'Family', 'a4': 'family'}),
+        ),
+      );
+      await open(tester, AdvancedSection.organisation);
+
+      for (final picker in [AdvancedFilterKey.albumsAny, AdvancedFilterKey.albumsNone]) {
+        await tapOn(tester, byName('skylab_adv_select_${picker.name}'));
+        final tiles = tester.widgetList<CheckboxListTile>(find.byType(CheckboxListTile)).toList();
+        expect(
+          [for (final tile in tiles) tile.key],
+          const [
+            Key('skylab_adv_option_a3'),
+            Key('skylab_adv_option_a1'),
+            Key('skylab_adv_option_a4'),
+            Key('skylab_adv_option_a2'),
+          ],
+          reason: picker.name,
+        );
+        expect(
+          [for (final tile in tiles) (tile.title! as Text).data],
+          ['No name', 'Family', 'family', 'Holiday 2024'],
+          reason: picker.name,
+        );
+        await tapOn(tester, byName('skylab_adv_picker_cancel'));
+      }
+
+      await choose(tester, AdvancedFilterKey.albumsAny, ['a2']);
+      expect((await apply(tester)).criteria.organisation.albumsAny.single.toJson(), {
+        'id': 'a2',
+        'name': 'Holiday 2024',
+      });
+    });
+
+    testWidgets('a chosen album is shown under the name it has today', (tester) async {
+      await pumpSheet(tester, criteria: stored);
+
+      expect(chipLabel(tester, 'skylab_adv_selected_albumsAny_a1'), 'Family');
+      expect(find.text('Family (old name)'), findsNothing);
+      expect(byName('skylab_adv_selected_gone_albumsAny_a1'), findsNothing, reason: 'it exists');
+    });
+
+    testWidgets('an album that is gone stays chosen and visible under its saved name, marked "not available"', (
+      tester,
+    ) async {
+      await pumpSheet(tester, criteria: stored);
+
+      expect(chipLabel(tester, 'skylab_adv_selected_albumsAny_gone-1'), 'Summer camp (not available)');
+      expect(chipLabel(tester, 'skylab_adv_selected_albumsNone_gone-2'), 'Drafts (not available)');
+      expect(byName('skylab_adv_selected_gone_albumsAny_gone-1'), findsOneWidget);
+      expect(byName('skylab_adv_selected_gone_albumsNone_gone-2'), findsOneWidget);
+      expect(
+        find.text(
+          'An album marked “not available” was deleted or is no longer shared with this account. '
+          'Nothing is searched in its place.',
+        ),
+        findsNWidgets(2),
+        reason: 'under each picker that has one',
+      );
+      expect(countOf(tester, AdvancedSection.organisation), '2');
+
+      // Nothing is dropped behind the user's back: applying as it is keeps all three.
+      final untouched = await apply(tester);
+      expect(untouched.criteria, stored);
+      expect(untouched.criteria.toJson(), stored.toJson());
+    });
+
+    testWidgets('an album that is gone can be removed with its chip', (tester) async {
+      await pumpSheet(tester, criteria: stored);
+
+      await tapOn(tester, find.byTooltip('Remove Summer camp (not available)'));
+
+      expect(byName('skylab_adv_selected_albumsAny_gone-1'), findsNothing);
+      final organisation = (await apply(tester)).criteria.organisation;
+      expect(organisation.albumsAny.map((album) => album.id), ['a1']);
+      expect(organisation.albumsNone.map((album) => album.id), ['gone-2'], reason: 'the other picker is left alone');
+    });
+
+    testWidgets('an album that is gone is listed in the picker, marked, and can be unticked there', (tester) async {
+      await pumpSheet(tester, criteria: stored);
+
+      await tapOn(tester, byName('skylab_adv_select_albumsAny'));
+      final gone = tester.widget<CheckboxListTile>(byName('skylab_adv_option_gone-1'));
+      expect(gone.value, isTrue);
+      expect((gone.title! as Text).data, 'Summer camp (not available)');
+      expect(gone.secondary, isA<Icon>());
+      expect(tester.widget<CheckboxListTile>(byName('skylab_adv_option_a2')).secondary, isNull);
+      expect(byName('skylab_adv_option_gone-2'), findsNothing, reason: 'it belongs to the other picker');
+
+      await tapOn(tester, byName('skylab_adv_option_gone-1'));
+      await tapOn(tester, byName('skylab_adv_option_a2'));
+      await tapOn(tester, byName('skylab_adv_picker_done'));
+
+      final organisation = (await apply(tester)).criteria.organisation;
+      expect(organisation.albumsAny.map((album) => album.toJson()), [
+        {'id': 'a1', 'name': 'Family'},
+        {'id': 'a2', 'name': 'Holiday 2024'},
+      ], reason: 'what comes out of the list carries the names of today');
+      expect(organisation.albumsNone.single.toJson(), {'id': 'gone-2', 'name': 'Drafts'});
+    });
+
+    testWidgets('nothing is called "not available" while the album list is still being read', (tester) async {
+      final reading = StreamController<Map<String, String>>();
+      addTearDown(reading.close);
+      await pumpSheet(
+        tester,
+        criteria: stored,
+        extra: overrides(albumsValue: reading.stream),
+        settle: false,
+      );
+
+      expect(chipLabel(tester, 'skylab_adv_selected_albumsAny_a1'), 'Family (old name)');
+      expect(chipLabel(tester, 'skylab_adv_selected_albumsAny_gone-1'), 'Summer camp');
+      expect(chipLabel(tester, 'skylab_adv_selected_albumsNone_gone-2'), 'Drafts');
+      expect(find.textContaining('not available'), findsNothing);
+      expect(byName('skylab_adv_selected_gone_albumsAny_gone-1'), findsNothing);
+      expect(tester.widget<ActionChip>(byName('skylab_adv_select_albumsAny')).onPressed, isNull, reason: 'not yet');
+
+      reading.add(albums);
+      await tester.pumpAndSettle();
+
+      expect(chipLabel(tester, 'skylab_adv_selected_albumsAny_a1'), 'Family');
+      expect(chipLabel(tester, 'skylab_adv_selected_albumsAny_gone-1'), 'Summer camp (not available)');
+      expect(tester.widget<ActionChip>(byName('skylab_adv_select_albumsAny')).onPressed, isNotNull);
+    });
+
+    testWidgets('an album that is renamed or removed while the sheet is open shows at once', (tester) async {
+      final changes = StreamController<Map<String, String>>();
+      addTearDown(changes.close);
+      changes.add(albums);
+      await pumpSheet(
+        tester,
+        criteria: const AdvancedCriteria(
+          organisation: OrganisationCriteria(
+            albumsAny: [
+              NamedRef(id: 'a1', name: 'Family'),
+              NamedRef(id: 'a2', name: 'Holiday 2024'),
+            ],
+          ),
+        ),
+        extra: overrides(albumsValue: changes.stream),
+      );
+      expect(chipLabel(tester, 'skylab_adv_selected_albumsAny_a2'), 'Holiday 2024');
+
+      changes.add(const {'a2': 'Holiday in Wales'});
+      await tester.pumpAndSettle();
+
+      expect(chipLabel(tester, 'skylab_adv_selected_albumsAny_a2'), 'Holiday in Wales');
+      expect(chipLabel(tester, 'skylab_adv_selected_albumsAny_a1'), 'Family (not available)');
+    });
+
+    testWidgets('when the album list cannot be read the pickers say so and what is chosen can still be removed', (
+      tester,
+    ) async {
+      await pumpSheet(
+        tester,
+        criteria: stored,
+        extra: overrides(albumsValue: Stream.error(StateError('no database'))),
+      );
+
+      expect(tester.widget<ActionChip>(byName('skylab_adv_select_albumsAny')).onPressed, isNull);
+      expect(byName('skylab_adv_select_error_albumsAny'), findsOneWidget);
+      expect(byName('skylab_adv_select_error_albumsNone'), findsOneWidget);
+      expect(find.textContaining('not available'), findsNothing, reason: 'unknown is not "gone"');
+
+      await tapOn(tester, find.byTooltip('Remove Summer camp'));
+      expect((await apply(tester)).criteria.organisation.albumsAny.map((album) => album.id), ['a1']);
     });
   });
 
@@ -1594,7 +1886,7 @@ void main() {
       await open(tester, AdvancedSection.mediaType);
       await tapOn(tester, byName('skylab_adv_kind_photo'));
       await open(tester, AdvancedSection.order);
-      await tapOn(tester, byName('skylab_adv_sort_fileName'));
+      await chooseOrder(tester, SearchSort.fileName);
 
       await tapOn(tester, applyButton);
 

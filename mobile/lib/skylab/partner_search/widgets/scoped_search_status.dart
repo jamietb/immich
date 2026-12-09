@@ -16,6 +16,9 @@ import 'package:immich_mobile/skylab/partner_search/library_scope.model.dart';
 import 'package:immich_mobile/skylab/partner_search/library_scope.provider.dart';
 import 'package:immich_mobile/skylab/partner_search/scoped_search.service.dart';
 import 'package:immich_mobile/skylab/partner_search/widgets/library_scope_picker.dart';
+import 'package:immich_mobile/skylab/search/advanced_filter_labels.dart';
+import 'package:immich_mobile/skylab/search/search_session.provider.dart';
+import 'package:immich_mobile/skylab/search/widgets/advanced_filter_sheet.dart';
 
 /// Shown under the filter chips while the search covers less than everything,
 /// on the search screen and above the results alike. Says whether the choice is
@@ -185,7 +188,8 @@ String _incompleteMessage(BuildContext context, ScopedSearchStatus status) => st
     : context.t.skylab_search_incomplete(count: status.scanned);
 
 /// Replaces upstream's "no results" view when there is more to say: the scope
-/// cannot be searched, the request failed, or the scan stopped at its budget.
+/// cannot be searched, the request failed, the albums the search is limited to
+/// are gone, or the scan stopped at its budget.
 class ScopedSearchEmptyState extends ConsumerWidget {
   /// Upstream's own "no results" sliver, used when no scope is in effect.
   final Widget fallback;
@@ -198,6 +202,7 @@ class ScopedSearchEmptyState extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final status = ref.watch(paginatedSearchProvider.select((state) => state.skylab));
+    final organisation = ref.watch(skylabSearchExtrasProvider.select((extras) => extras.criteria.organisation));
 
     final Widget message;
     if (status.problem != ScopeProblem.none) {
@@ -225,6 +230,16 @@ class ScopedSearchEmptyState extends ConsumerWidget {
         message: context.t.skylab_search_error,
         actionLabel: context.t.retry,
         onAction: onContinue,
+      );
+    } else if (everyIncludedAlbumIsUnavailable(organisation, status.unavailableAlbumIds)) {
+      // Not "no results": nothing was searched, because there is nothing left to search in.
+      final gone = organisation.albumsAny;
+      message = _StatusMessage(
+        key: const Key('skylab_search_album_gone'),
+        icon: Icons.photo_album_outlined,
+        message: context.t.skylab_search_album_gone(count: gone.length, albums: albumNamesForMessage(context, gone)),
+        actionLabel: context.t.skylab_adv_title,
+        onAction: () => unawaited(editSearchScreenFilters(context, ranked: status.smart)),
       );
     } else if (status.isIncomplete) {
       message = _StatusMessage(

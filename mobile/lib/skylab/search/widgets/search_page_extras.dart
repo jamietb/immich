@@ -22,6 +22,8 @@ import 'package:immich_mobile/skylab/collections/smart_collections.provider.dart
 import 'package:immich_mobile/skylab/collections/widgets/save_search_dialog.dart';
 import 'package:immich_mobile/skylab/partner_search/library_scope.provider.dart';
 import 'package:immich_mobile/skylab/partner_search/widgets/library_scope_picker.dart';
+import 'package:immich_mobile/skylab/search/advanced_filter_labels.dart';
+import 'package:immich_mobile/skylab/search/search.providers.dart';
 import 'package:immich_mobile/skylab/search/search_session.provider.dart';
 import 'package:immich_mobile/skylab/search/skylab_query.dart';
 import 'package:immich_mobile/skylab/search/widgets/active_filter_chips.dart';
@@ -42,18 +44,6 @@ class AdvancedSearchChip extends ConsumerWidget {
     final extras = ref.watch(skylabSearchExtrasProvider);
     final count = extras.criteria.activeCount + (extras.sort == SearchSort.automatic ? 0 : 1);
 
-    Future<void> open() async {
-      final result = await showAdvancedFilterSheet(
-        context,
-        criteria: extras.criteria,
-        sort: extras.sort,
-        ranked: ranked,
-      );
-      if (result != null) {
-        ref.read(skylabSearchExtrasProvider.notifier).set(criteria: result.criteria, sort: result.sort);
-      }
-    }
-
     return Semantics(
       button: true,
       excludeSemantics: true,
@@ -62,7 +52,7 @@ class AdvancedSearchChip extends ConsumerWidget {
         key: const Key('skylab_advanced_chip'),
         icon: Icons.tune_rounded,
         label: context.t.skylab_search_advanced,
-        onTap: () => unawaited(open()),
+        onTap: () => unawaited(editSearchScreenFilters(context, ranked: ranked)),
         currentFilter: count == 0
             ? null
             : Text(context.t.skylab_search_advanced_count(count: count), style: context.textTheme.labelLarge),
@@ -118,6 +108,8 @@ class SearchExtrasBar extends HookConsumerWidget {
         ? null
         : ref.watch(smartCollectionProvider(extras.editingCollectionId!));
     final hasSearch = !filter.isEmpty || !extras.criteria.isEmpty;
+    // The app's albums are only looked at when the search names one: a simple search needs none of this.
+    final albums = extras.criteria.organisation.albumIds.isEmpty ? null : ref.watch(skylabAlbumsProvider).valueOrNull;
     final container = ProviderScope.containerOf(context, listen: false);
 
     useEffect(() {
@@ -161,9 +153,17 @@ class SearchExtrasBar extends HookConsumerWidget {
         return;
       }
       if (editing != null) {
-        // Back to the collection, which now shows the changed search.
+        // Back to a collection: the edited one, which now shows the changed search, or the
+        // new one that was saved beside it. Either way the editing is over.
         ref.read(skylabSearchExtrasProvider.notifier).stopEditing();
         ref.read(skylabEditedSearchScopeProvider.notifier).state = null;
+        if (saved.id != editing.id) {
+          ImmichToast.show(
+            context: context,
+            msg: context.t.skylab_search_saved(name: saved.name),
+            toastType: ToastType.success,
+          );
+        }
         await openSmartCollection(context, saved.id);
       } else {
         ImmichToast.show(
@@ -208,6 +208,7 @@ class SearchExtrasBar extends HookConsumerWidget {
           ActiveFilterChips(
             criteria: extras.criteria,
             sort: extras.sort,
+            albums: albums,
             onChanged: (criteria) => ref.read(skylabSearchExtrasProvider.notifier).setCriteria(criteria),
             onSortCleared: () => ref.read(skylabSearchExtrasProvider.notifier).setSort(SearchSort.automatic),
           ),
@@ -217,7 +218,7 @@ class SearchExtrasBar extends HookConsumerWidget {
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
-                  const Expanded(child: _SearchNotes()),
+                  Expanded(child: _SearchNotes(ranked: filter.isRanked)),
                   TextButton.icon(
                     key: const Key('skylab_search_save'),
                     onPressed: () => unawaited(save()),
@@ -235,29 +236,70 @@ class SearchExtrasBar extends HookConsumerWidget {
 
 /// What the search found, beyond the results themselves. Only built while there
 /// is a search, because looking at the results is what starts the search machinery.
+///
+/// Each note has a key of its own: `skylab_search_note_total`, `…_sorted`,
+/// `…_sort_unavailable`, `…_uncovered`, `…_album_unavailable` (with the button
+/// `…_album_unavailable_action`) and `…_album_members`.
 class _SearchNotes extends ConsumerWidget {
-  const _SearchNotes();
+  /// Whether the search is ranked by the server (smart search).
+  final bool ranked;
+
+  const _SearchNotes({required this.ranked});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final t = context.t;
     final status = ref.watch(paginatedSearchProvider.select((state) => state.skylab));
     final isLoading = ref.watch(paginatedSearchProvider.select((state) => state.isLoading));
+    final hasResults = ref.watch(paginatedSearchProvider.select((state) => state.assets.isNotEmpty));
     final directory = ref.watch(skylabLibraryDirectoryProvider);
+    final organisation = ref.watch(skylabSearchExtrasProvider.select((extras) => extras.criteria.organisation));
     final muted = context.textTheme.bodySmall?.copyWith(color: context.colorScheme.onSurfaceVariant);
-    final notes = <String>[
-      if (!isLoading && status.total != null) context.t.skylab_search_total(count: status.total!),
-      if (status.sortedOnDevice && !status.isComplete) context.t.skylab_search_sorted_found_only,
-      if (status.sortUnavailable) context.t.skylab_search_sort_unavailable,
-      if (status.uncoveredOwnerIds.isNotEmpty)
-        context.t.skylab_search_uncovered(
-          libraries: libraryNames(context, status.uncoveredOwnerIds, directory: directory),
-        ),
-    ];
+
+    // Albums the search names that are gone, under the names the search knows them by.
+    final gone = unavailableAlbumsOf(organisation, status.unavailableAlbumIds);
+    final notCovered = status.albumAssetsNotCovered;
+
+    Widget note(String id, String text, {TextStyle? style}) =>
+        Text(text, key: Key('skylab_search_note_$id'), style: style ?? muted);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        for (final (index, note) in notes.indexed) Text(note, key: Key('skylab_search_note_$index'), style: muted),
+        if (!isLoading && status.total != null) note('total', t.skylab_search_total(count: status.total!)),
+        if (status.sortedOnDevice && !status.isComplete) note('sorted', t.skylab_search_sorted_found_only),
+        // With nothing found there is nothing that could be in the wrong order.
+        if (status.sortUnavailable && hasResults) note('sort_unavailable', t.skylab_search_sort_unavailable),
+        if (status.uncoveredOwnerIds.isNotEmpty)
+          note(
+            'uncovered',
+            t.skylab_search_uncovered(libraries: libraryNames(context, status.uncoveredOwnerIds, directory: directory)),
+          ),
+        if (gone.isNotEmpty) ...[
+          Semantics(
+            liveRegion: true,
+            child: note(
+              'album_unavailable',
+              t.skylab_search_note_album_unavailable(count: gone.length, albums: albumNamesForMessage(context, gone)),
+              style: muted?.copyWith(color: context.colorScheme.error),
+            ),
+          ),
+          // The way to take the album out of the search, or to choose another.
+          TextButton(
+            key: const Key('skylab_search_note_album_unavailable_action'),
+            // In line with the notes; the button keeps its full height to be easy to hit.
+            style: TextButton.styleFrom(padding: EdgeInsets.zero, alignment: AlignmentDirectional.centerStart),
+            onPressed: () => unawaited(editSearchScreenFilters(context, ranked: ranked)),
+            child: Text(t.skylab_adv_title),
+          ),
+        ],
+        if (notCovered > 0)
+          note(
+            'album_members',
+            organisation.albumsAny.length > 1
+                ? t.skylab_search_note_album_members_many(count: notCovered)
+                : t.skylab_search_note_album_members(count: notCovered),
+          ),
       ],
     );
   }

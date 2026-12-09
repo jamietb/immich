@@ -27,6 +27,7 @@ import 'package:immich_mobile/skylab/partner_search/library_scope.model.dart';
 import 'package:immich_mobile/skylab/partner_search/library_scope.provider.dart';
 import 'package:immich_mobile/skylab/partner_search/library_scope_store.dart';
 import 'package:immich_mobile/skylab/partner_search/widgets/library_scope_picker.dart';
+import 'package:immich_mobile/skylab/search/search.providers.dart';
 import 'package:immich_mobile/skylab/search/search_session.provider.dart';
 
 import '../../unit/presentation/presentation_context.dart';
@@ -107,11 +108,19 @@ class CollectionsApp {
   LibraryScopeChoice? libraryChoice;
   final List<({LibraryScope initial, bool followsApp})> libraryRequests = [];
 
-  /// Set to give "New" the flow that needs no search screen ([createEmptySmartCollection]) and to
-  /// leave the library sheet as the app has it, instead of the stand-ins above. In the app "New"
-  /// starts on the search screen, which these tests do not have.
-  bool realNewFlow = false;
+  /// Set to leave the library sheet as the app has it, instead of the stand-in above.
   bool realLibrarySheet = false;
+
+  /// The albums the account can open, ID to current name, as the app's database has them. Null
+  /// stands for "not read yet". Change it with [setAlbums] once the widgets are on screen.
+  Map<String, String>? albums = const {};
+  final StreamController<Map<String, String>> _albumChanges = StreamController.broadcast();
+
+  /// What the database says from now on: an album was renamed, deleted or is no longer shared.
+  void setAlbums(Map<String, String> next) {
+    albums = next;
+    _albumChanges.add(next);
+  }
 
   /// A database nothing is ever read from: the timeline's factory only has to exist.
   static Drift? _db;
@@ -152,9 +161,13 @@ class CollectionsApp {
       shared.add((fileName: fileName, text: text));
     }),
     skylabEditCollectionProvider.overrideWithValue((context, collection) => edited.add(collection)),
-    skylabNewCollectionProvider.overrideWithValue(
-      realNewFlow ? (context) => unawaited(createEmptySmartCollection(context)) : (context) => newRequests++,
-    ),
+    skylabNewCollectionProvider.overrideWithValue((context) => newRequests++),
+    skylabAlbumsProvider.overrideWith((ref) async* {
+      if (albums case final known?) {
+        yield known;
+      }
+      yield* _albumChanges.stream;
+    }),
     if (!realLibrarySheet)
       skylabCollectionLibrariesPickerProvider.overrideWithValue((
         context, {
@@ -240,4 +253,21 @@ extension CollectionsTester on WidgetTester {
     await tap(find.byKey(entry));
     await pumpAndSettle();
   }
+
+  /// Whether a saved search that is written out in full has the section [id]
+  /// (`search`, `libraries`, `albums`, `filters`, `order`, `limits`, `extra_0`).
+  bool hasSavedSearchSection(String id) => find.byKey(Key('skylab_lines_$id')).evaluate().isNotEmpty;
+
+  /// The heading of that section.
+  String savedSearchHeading(String id) => _savedSearchTexts(id).first;
+
+  /// The lines of that section, without its heading.
+  List<String> savedSearchLines(String id) => _savedSearchTexts(id).skip(1).toList();
+
+  List<String> _savedSearchTexts(String id) => [
+    for (final text in widgetList<Text>(
+      find.descendant(of: find.byKey(Key('skylab_lines_$id')), matching: find.byType(Text)),
+    ))
+      text.data!,
+  ];
 }

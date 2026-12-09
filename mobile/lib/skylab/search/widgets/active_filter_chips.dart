@@ -22,9 +22,15 @@ class ActiveFilterChips extends StatelessWidget {
     required this.onChanged,
     this.sort = SearchSort.automatic,
     this.onSortCleared,
+    this.albums,
   });
 
   final AdvancedCriteria criteria;
+
+  /// The app's albums, ID to current name, when they are known. An album chip
+  /// then shows today's name, and says so when the album is not available any
+  /// more. Without it the names the search was made with are shown as they are.
+  final Map<String, String>? albums;
 
   /// Called with [criteria] minus one condition when that condition's chip is removed.
   final ValueChanged<AdvancedCriteria> onChanged;
@@ -64,7 +70,7 @@ class ActiveFilterChips extends StatelessWidget {
             for (final filter in filters)
               _RemovableChip(
                 chipKey: chipKey(filter),
-                label: describeActiveFilter(context, criteria, filter),
+                label: describeActiveFilter(context, criteria, filter, albums: albums),
                 onDeleted: () => onChanged(criteria.without(filter)),
               ),
             if (sort != SearchSort.automatic)

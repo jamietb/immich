@@ -3,6 +3,7 @@
 
 import 'package:flutter/foundation.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
+import 'package:immich_mobile/providers/infrastructure/search.provider.dart';
 import 'package:immich_mobile/providers/user.provider.dart';
 import 'package:immich_mobile/skylab/partner_search/library_scope.provider.dart';
 import 'package:immich_mobile/skylab/search/advanced_criteria.dart';
@@ -14,6 +15,10 @@ final skylabSearchExecutorProvider = Provider<SkylabSearchExecutor>(
   (ref) => SkylabSearchExecutor(
     server: ref.watch(skylabScopedSearchServiceProvider),
     local: ref.watch(skylabLocalSearchProvider),
+    // Read when a search names an album, not before: most searches never need it.
+    inAlbums: (albumIds) =>
+        (filter, page, {size}) =>
+            ref.read(searchApiRepositoryProvider).search(filter, page, size: size, albumIds: albumIds),
   ),
 );
 

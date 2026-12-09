@@ -11,7 +11,9 @@ import 'package:immich_mobile/domain/services/timeline.service.dart';
 import 'package:immich_mobile/models/search/search_filter.model.dart';
 import 'package:immich_mobile/skylab/partner_search/library_scope.model.dart';
 import 'package:immich_mobile/skylab/partner_search/library_scope.provider.dart';
+import 'package:immich_mobile/skylab/search/advanced_criteria.dart';
 import 'package:immich_mobile/skylab/search/local_search.dart';
+import 'package:immich_mobile/skylab/search/skylab_query.dart';
 import 'package:openapi/api.dart' as api;
 
 /// Stable synthetic user IDs. Tests assert on these, never on names.
@@ -233,6 +235,19 @@ class FakeLocalSearch implements LocalAssetSearch {
   Map<String, Set<String>> peopleByOwner = {};
   SearchFacets facetsAnswer = const SearchFacets();
 
+  /// The albums the account can open: ID to current name.
+  Map<String, String> albumNames = {};
+
+  /// Which assets each album holds: album ID to asset IDs.
+  Map<String, Set<String>> albumAssets = {};
+
+  /// What the database knows to sort by (file size, rating, modification time), per asset ID.
+  Map<String, num> sortValuesAnswer = {};
+
+  /// How often the albums and the sort values were asked for.
+  int albumReads = 0;
+  int sortValueReads = 0;
+
   FakeLocalSearch([Iterable<RemoteAsset> assets = const []]) : assets = assets.toList();
 
   Iterable<LocalCall> callsOf(LocalCallKind kind) => calls.where((call) => call.kind == kind);
@@ -242,11 +257,16 @@ class FakeLocalSearch implements LocalAssetSearch {
 
   List<RemoteAsset> _matching(LocalSearchRequest request) {
     final text = request.query.base.filename?.toLowerCase() ?? '';
+    final organisation = request.query.advanced.organisation;
+    bool inOneOf(RemoteAsset asset, Iterable<NamedRef> albums) =>
+        albums.any((album) => albumAssets[album.id]?.contains(asset.id) ?? false);
     return assets
         .where(
           (asset) =>
               request.ownerIds.contains(asset.ownerId) &&
               (text.isEmpty || asset.name.toLowerCase().contains(text)) &&
+              (organisation.albumsAny.isEmpty || inOneOf(asset, organisation.albumsAny)) &&
+              !inOneOf(asset, organisation.albumsNone) &&
               (matches?.call(request, asset) ?? true),
         )
         .toList()
@@ -283,6 +303,34 @@ class FakeLocalSearch implements LocalAssetSearch {
     );
     final known = {for (final asset in _matching(request)) asset.id};
     return candidates.where(known.contains).toSet();
+  }
+
+  @override
+  Future<Map<String, String>> albums() async {
+    albumReads++;
+    return Map.of(albumNames);
+  }
+
+  @override
+  Stream<Map<String, String>> watchAlbums() => Stream.value(Map.of(albumNames));
+
+  @override
+  Future<Set<String>> albumOwnerIds(Set<String> albumIds) async => {
+    for (final asset in assets)
+      if (albumIds.any((album) => albumAssets[album]?.contains(asset.id) ?? false)) asset.ownerId,
+  };
+
+  @override
+  Future<Map<String, num>> sortValues(Set<String> ownerIds, Iterable<String> assetIds, SortField field) async {
+    sortValueReads++;
+    final owned = {
+      for (final asset in assets)
+        if (ownerIds.contains(asset.ownerId)) asset.id,
+    };
+    return {
+      for (final id in assetIds)
+        if (owned.contains(id) && sortValuesAnswer.containsKey(id)) id: sortValuesAnswer[id]!,
+    };
   }
 
   @override

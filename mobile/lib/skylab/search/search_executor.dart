@@ -21,6 +21,7 @@ import 'package:immich_mobile/domain/models/asset/base_asset.model.dart';
 import 'package:immich_mobile/models/search/search_filter.model.dart';
 import 'package:immich_mobile/skylab/partner_search/library_scope.model.dart';
 import 'package:immich_mobile/skylab/partner_search/scoped_search.service.dart';
+import 'package:immich_mobile/skylab/search/advanced_criteria.dart';
 import 'package:immich_mobile/skylab/search/local_search.dart';
 import 'package:immich_mobile/skylab/search/skylab_query.dart';
 import 'package:logging/logging.dart';
@@ -76,6 +77,16 @@ class SearchBatch {
 
   /// Chosen libraries the server could not cover for this search.
   final Set<String> uncoveredOwnerIds;
+
+  /// Albums the search names that the database does not hold (any more).
+  final Set<String> unavailableAlbumIds;
+
+  /// Assets of the chosen albums whose owners the server's smart search leaves out.
+  final int albumAssetsNotCovered;
+
+  /// For server results in an order the results themselves cannot be put in:
+  /// the value to order by, per asset ID, read from the database.
+  final Map<String, num>? sortValues;
   final Object? error;
 
   const SearchBatch({
@@ -87,49 +98,58 @@ class SearchBatch {
     this.total,
     this.restricted = false,
     this.uncoveredOwnerIds = const {},
+    this.unavailableAlbumIds = const {},
+    this.albumAssetsNotCovered = 0,
+    this.sortValues,
     this.error,
   });
 }
 
-/// An order the device can apply to results it already holds, or null when the
-/// order needs data the results do not carry (file size and rating live in EXIF).
-Comparator<RemoteAsset>? deviceComparator(SearchSort sort) {
+/// Whether the results of a server search carry what [field] orders by. For the
+/// other fields the values are read from the database ([SearchBatch.sortValues]).
+bool sortNeedsDatabase(SortField field) =>
+    field == SortField.fileSize || field == SortField.rating || field == SortField.modified;
+
+/// An order the device can apply to results it already holds. File size, rating
+/// and the modification time are not part of a search result; for those
+/// [values] must hold what the database says, per asset ID, and without it the
+/// answer is null: the order cannot be applied.
+///
+/// It is the order of the database search (see [SearchSort]): assets without a
+/// value last in both directions, equal assets newest first and then by ID.
+Comparator<RemoteAsset>? deviceComparator(SearchSort sort, {Map<String, num>? values}) {
   int byIdentity(RemoteAsset a, RemoteAsset b) {
     final newest = b.createdAt.compareTo(a.createdAt);
     return newest != 0 ? newest : a.id.compareTo(b.id);
   }
 
-  /// Larger first, unknown last.
-  Comparator<RemoteAsset> descending(num? Function(RemoteAsset asset) value) => (a, b) {
+  Comparator<RemoteAsset> by<T extends Comparable<Object>>(T? Function(RemoteAsset asset) value) => (a, b) {
     final left = value(a);
     final right = value(b);
     if (left == null || right == null) {
       return left == right ? byIdentity(a, b) : (left == null ? 1 : -1);
     }
-    final order = right.compareTo(left);
+    final order = sort.descending ? right.compareTo(left) : left.compareTo(right);
     return order != 0 ? order : byIdentity(a, b);
   };
 
-  switch (sort) {
-    case SearchSort.automatic:
-    case SearchSort.fileSizeLargest:
-    case SearchSort.ratingHighest:
+  switch (sort.field) {
+    case SortField.automatic:
       return null;
-    case SearchSort.takenNewest:
-      return byIdentity;
-    case SearchSort.takenOldest:
-      return (a, b) => byIdentity(b, a);
-    case SearchSort.uploadedNewest:
-      return descending((asset) => asset.uploadedAt?.millisecondsSinceEpoch);
-    case SearchSort.fileName:
-      return (a, b) {
-        final order = a.name.toLowerCase().compareTo(b.name.toLowerCase());
-        return order != 0 ? order : byIdentity(a, b);
-      };
-    case SearchSort.resolutionHighest:
-      return descending((asset) => asset.width == null || asset.height == null ? null : asset.width! * asset.height!);
-    case SearchSort.durationLongest:
-      return descending((asset) => asset.durationMs);
+    case SortField.fileSize:
+    case SortField.rating:
+    case SortField.modified:
+      return values == null ? null : by<num>((asset) => values[asset.id]);
+    case SortField.taken:
+      return sort.descending ? byIdentity : (a, b) => byIdentity(b, a);
+    case SortField.uploaded:
+      return by<num>((asset) => asset.uploadedAt?.millisecondsSinceEpoch);
+    case SortField.fileName:
+      return by<String>((asset) => asset.name.toLowerCase());
+    case SortField.resolution:
+      return by<num>((asset) => asset.width == null || asset.height == null ? null : asset.width! * asset.height!);
+    case SortField.duration:
+      return by<num>((asset) => (asset.durationMs ?? 0) == 0 ? null : asset.durationMs);
   }
 }
 
@@ -140,9 +160,13 @@ class SkylabSearchExecutor {
   final ScopedSearchService _server;
   final LocalAssetSearch _local;
   final DateTime Function() _now;
+
+  /// A way of asking the server that limits the search to one album. Without it
+  /// the server is asked about everything and the album is checked on the device.
+  final SearchPageFetcher Function(List<String> albumIds)? _inAlbums;
   final _log = Logger('SkylabSearchExecutor');
 
-  SkylabSearchExecutor({required this._server, required this._local, this._now = DateTime.now});
+  SkylabSearchExecutor({required this._server, required this._local, this._now = DateTime.now, this._inAlbums});
 
   /// Who answers [query] under [scope].
   SearchPlanKind planFor(SkylabQuery query, ResolvedLibraryScope scope) {
@@ -175,13 +199,26 @@ class SkylabSearchExecutor {
     int offset,
     bool Function()? isCancelled,
   ) async {
-    final request = LocalSearchRequest(
-      query: query,
-      ownerIds: scope.ownerIds,
-      currentUserId: scope.ownUserId,
-      now: _now(),
-    );
     try {
+      final albums = await _albumsOf(query);
+      if (albums.nothingToSearch) {
+        // Every album the search is limited to is gone. Nothing is searched in its place.
+        return SearchBatch(
+          assets: const [],
+          next: null,
+          kind: SearchPlanKind.local,
+          stop: ScopedSearchStop.exhausted,
+          total: 0,
+          restricted: true,
+          unavailableAlbumIds: albums.unavailable,
+        );
+      }
+      final request = LocalSearchRequest(
+        query: query,
+        ownerIds: await _ownersFor(scope, albums, scope.ownerIds),
+        currentUserId: scope.ownUserId,
+        now: _now(),
+      );
       final total = offset == 0 ? await _local.count(request) : null;
       final assets = await _local.page(request, offset: offset, limit: localPageSize);
       if (isCancelled?.call() ?? false) {
@@ -200,6 +237,7 @@ class SkylabSearchExecutor {
         stop: more ? ScopedSearchStop.enough : ScopedSearchStop.exhausted,
         total: total,
         restricted: scope.isRestricted || !query.advanced.isEmpty,
+        unavailableAlbumIds: albums.unavailable,
       );
     } catch (error, stack) {
       _log.severe('Local search failed at offset $offset', error, stack);
@@ -222,14 +260,51 @@ class SkylabSearchExecutor {
     // The server leaves partners that are hidden from the timeline out of its search.
     final uncovered = scope.isRestricted ? scope.notServerSearchable : const <String>{};
     final restricted = scope.isRestricted || !query.advanced.isEmpty;
+    SearchBatch nothing({Set<String> unavailableAlbumIds = const {}}) => SearchBatch(
+      assets: const [],
+      next: null,
+      kind: SearchPlanKind.server,
+      stop: ScopedSearchStop.exhausted,
+      restricted: true,
+      uncoveredOwnerIds: uncovered,
+      unavailableAlbumIds: unavailableAlbumIds,
+    );
     if (scope.isRestricted && scope.serverOwnerIds.isEmpty) {
+      return nothing();
+    }
+
+    final _Albums albums;
+    final Set<String> checkOwners;
+    var notCovered = 0;
+    try {
+      albums = await _albumsOf(query);
+      if (albums.nothingToSearch) {
+        return nothing(unavailableAlbumIds: albums.unavailable);
+      }
+      checkOwners = await _ownersFor(scope, albums, scope.serverOwnerIds);
+      if (page == 1 && query.base.isRanked && albums.included.isNotEmpty) {
+        // A smart search covers the user's library and the partners in the timeline, whatever
+        // album it is limited to. What other members put into the album is counted, and said.
+        final others = checkOwners.difference(scope.serverOwnerIds);
+        if (others.isNotEmpty) {
+          notCovered = await _local.count(
+            LocalSearchRequest(
+              query: _albumsOnly(query),
+              ownerIds: others,
+              currentUserId: scope.ownUserId,
+              now: _now(),
+            ),
+          );
+        }
+      }
+    } catch (error, stack) {
+      _log.severe('Reading the albums of a search failed', error, stack);
       return SearchBatch(
         assets: const [],
-        next: null,
+        next: SearchCursor(SearchPlanKind.server, page),
         kind: SearchPlanKind.server,
-        stop: ScopedSearchStop.exhausted,
-        restricted: true,
-        uncoveredOwnerIds: uncovered,
+        stop: ScopedSearchStop.error,
+        error: error,
       );
     }
 
@@ -249,12 +324,19 @@ class SkylabSearchExecutor {
       );
       final request = LocalSearchRequest(
         query: extras,
-        ownerIds: scope.serverOwnerIds,
+        ownerIds: checkOwners,
         currentUserId: scope.ownUserId,
         now: _now(),
       );
       check = (assetIds) => _local.filterIds(request, assetIds);
     }
+
+    // One album: the server can limit the search to it, so that its best matches are those of
+    // the album and not a handful among the best matches of everything. (Given several albums
+    // the server wants assets that are in all of them, which is not what "any of these" means,
+    // so those are checked on the device like every other condition.)
+    final inAlbums = _inAlbums;
+    final via = inAlbums != null && albums.included.length == 1 ? inAlbums(albums.included.toList()) : null;
 
     final result = await _server.fetch(
       filter: query.base,
@@ -262,7 +344,22 @@ class SkylabSearchExecutor {
       startPage: page,
       check: check,
       isCancelled: isCancelled,
+      via: via,
     );
+
+    Map<String, num>? sortValues;
+    if (sortNeedsDatabase(query.sort.field)) {
+      try {
+        // Nothing to read for an empty batch, which is not the same as not having been able to.
+        sortValues = result.assets.isEmpty
+            ? const {}
+            : await _local.sortValues(checkOwners, result.assets.map((asset) => asset.id), query.sort.field);
+      } catch (error, stack) {
+        // The results are still right; only their order falls back to the server's.
+        _log.warning('Reading the values to sort by failed', error, stack);
+      }
+    }
+
     return SearchBatch(
       assets: result.assets,
       next: result.nextPage == null ? null : SearchCursor(SearchPlanKind.server, result.nextPage!),
@@ -271,9 +368,67 @@ class SkylabSearchExecutor {
       scanned: result.scanned,
       restricted: restricted,
       uncoveredOwnerIds: uncovered,
+      unavailableAlbumIds: albums.unavailable,
+      albumAssetsNotCovered: notCovered,
+      sortValues: sortValues,
       error: result.error,
     );
   }
+
+  /// Which of the albums [query] names the database still holds.
+  Future<_Albums> _albumsOf(SkylabQuery query) async {
+    final organisation = query.advanced.organisation;
+    final included = {for (final album in organisation.albumsAny) album.id};
+    final excluded = {for (final album in organisation.albumsNone) album.id};
+    if (included.isEmpty && excluded.isEmpty) {
+      return const _Albums();
+    }
+    final known = (await _local.albums()).keys.toSet();
+    return _Albums(
+      included: included.intersection(known),
+      unavailable: {...included, ...excluded}.difference(known),
+      nothingToSearch: included.isNotEmpty && included.intersection(known).isEmpty,
+    );
+  }
+
+  /// Whose assets a search may return. Chosen libraries are exactly that. With
+  /// all libraries shown, a search that is limited to albums also covers what
+  /// other members put into those albums: being able to open an album is what
+  /// gives access to its assets, as on the album's own page and in the server's
+  /// own album search.
+  Future<Set<String>> _ownersFor(ResolvedLibraryScope scope, _Albums albums, Set<String> owners) async {
+    if (scope.isRestricted || albums.included.isEmpty) {
+      return owners;
+    }
+    return {...owners, ...await _local.albumOwnerIds(albums.included)};
+  }
+
+  /// [query] reduced to its album conditions.
+  SkylabQuery _albumsOnly(SkylabQuery query) => SkylabQuery(
+    base: emptySearchFilter().copyWith(
+      display: SearchDisplayFilters(isNotInAlbum: false, isArchive: query.base.display.isArchive, isFavorite: false),
+    ),
+    advanced: AdvancedCriteria(
+      organisation: OrganisationCriteria(
+        albumsAny: query.advanced.organisation.albumsAny,
+        albumsNone: query.advanced.organisation.albumsNone,
+      ),
+    ),
+  );
+}
+
+/// The albums of one search, checked against the database.
+class _Albums {
+  /// The albums the search is limited to that exist.
+  final Set<String> included;
+
+  /// Albums the search names, to include or to exclude, that do not exist (any more).
+  final Set<String> unavailable;
+
+  /// The search is limited to albums and none of them exists.
+  final bool nothingToSearch;
+
+  const _Albums({this.included = const {}, this.unavailable = const {}, this.nothingToSearch = false});
 }
 
 /// Collects the batches of one search into the list a results screen shows.
@@ -288,6 +443,11 @@ class SearchAccumulator {
   bool _started = false;
   ScopedSearchStatus _status = const ScopedSearchStatus();
 
+  /// What the database says about the results, for orders they cannot be put in by themselves,
+  /// and whether it has been read at all.
+  final Map<String, num> _sortValues = {};
+  bool _hasSortValues = false;
+
   List<RemoteAsset> get results => _results;
 
   SearchCursor? get cursor => _cursor;
@@ -300,6 +460,8 @@ class SearchAccumulator {
   void reset() {
     _results = const [];
     _seenIds.clear();
+    _sortValues.clear();
+    _hasSortValues = false;
     _cursor = null;
     _started = false;
     _status = const ScopedSearchStatus();
@@ -327,12 +489,17 @@ class SearchAccumulator {
     var sortedOnDevice = false;
     var sortUnavailable = false;
     if (batch.kind == SearchPlanKind.server && query.sort != SearchSort.automatic) {
-      final comparator = deviceComparator(query.sort);
+      final values = batch.sortValues;
+      if (values != null) {
+        _sortValues.addAll(values);
+        _hasSortValues = true;
+      }
+      final comparator = deviceComparator(query.sort, values: _hasSortValues ? _sortValues : null);
       if (comparator != null) {
         results = results..sort(comparator);
         sortedOnDevice = true;
       } else {
-        // File size and rating are not part of what the server returns for a search.
+        // The values to order by could not be read: the server's order stands.
         sortUnavailable = true;
       }
     }
@@ -347,6 +514,11 @@ class SearchAccumulator {
       uncoveredOwnerIds: batch.uncoveredOwnerIds,
       sortedOnDevice: sortedOnDevice,
       sortUnavailable: sortUnavailable,
+      unavailableAlbumIds: batch.unavailableAlbumIds,
+      // Counted with the first batch of a search and kept for the following ones.
+      albumAssetsNotCovered: batch.albumAssetsNotCovered > 0
+          ? batch.albumAssetsNotCovered
+          : _status.albumAssetsNotCovered,
     );
   }
 }

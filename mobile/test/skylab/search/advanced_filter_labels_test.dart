@@ -471,16 +471,221 @@ void main() {
         SearchSort.takenNewest: 'Date taken, newest first',
         SearchSort.takenOldest: 'Date taken, oldest first',
         SearchSort.uploadedNewest: 'Date uploaded, newest first',
+        SearchSort.uploadedOldest: 'Date uploaded, oldest first',
+        SearchSort.modifiedNewest: 'Date modified, newest first',
+        SearchSort.modifiedOldest: 'Date modified, oldest first',
         SearchSort.fileName: 'File name, A to Z',
+        SearchSort.fileNameDescending: 'File name, Z to A',
         SearchSort.fileSizeLargest: 'File size, largest first',
+        SearchSort.fileSizeSmallest: 'File size, smallest first',
         SearchSort.resolutionHighest: 'Resolution, highest first',
+        SearchSort.resolutionLowest: 'Resolution, lowest first',
         SearchSort.durationLongest: 'Duration, longest first',
+        SearchSort.durationShortest: 'Duration, shortest first',
         SearchSort.ratingHighest: 'Rating, highest first',
+        SearchSort.ratingLowest: 'Rating, lowest first',
       };
+      expect(expected.keys.toSet(), SearchSort.values.toSet());
 
       for (final sort in SearchSort.values) {
         expect(describeSort(context, sort), expected[sort], reason: sort.name);
       }
+    });
+  });
+
+  group('order, as a field and a direction', () {
+    testWidgets('names every field', (tester) async {
+      final context = await pumpContext(tester);
+      const expected = {
+        SortField.automatic: 'Default',
+        SortField.taken: 'Date taken',
+        SortField.uploaded: 'Date uploaded',
+        SortField.modified: 'Date modified',
+        SortField.fileName: 'File name',
+        SortField.fileSize: 'File size',
+        SortField.resolution: 'Resolution (megapixels)',
+        SortField.duration: 'Duration',
+        SortField.rating: 'Rating',
+      };
+      expect(expected.keys.toSet(), SortField.values.toSet());
+
+      for (final field in SortField.values) {
+        expect(describeSortField(context, field), expected[field], reason: field.name);
+      }
+    });
+
+    testWidgets('names the two directions of every field for what the field is', (tester) async {
+      final context = await pumpContext(tester);
+      // Descending first.
+      const expected = {
+        SortField.taken: ('Newest first', 'Oldest first'),
+        SortField.uploaded: ('Newest first', 'Oldest first'),
+        SortField.modified: ('Newest first', 'Oldest first'),
+        SortField.fileName: ('Z to A', 'A to Z'),
+        SortField.fileSize: ('Largest first', 'Smallest first'),
+        SortField.resolution: ('Highest first', 'Lowest first'),
+        SortField.duration: ('Longest first', 'Shortest first'),
+        SortField.rating: ('Highest first', 'Lowest first'),
+      };
+
+      for (final field in SortField.values) {
+        final descending = describeSortDirection(context, field, descending: true);
+        final ascending = describeSortDirection(context, field, descending: false);
+        if (field == SortField.automatic) {
+          expect((descending, ascending), ('', ''), reason: 'the default order has no direction');
+          continue;
+        }
+        expect((descending, ascending), expected[field], reason: field.name);
+        // A field and a direction say what the one name of the order says.
+        for (final sort in SearchSort.values.where((sort) => sort.field == field)) {
+          final direction = describeSortDirection(context, field, descending: sort.descending);
+          expect(
+            describeSort(context, sort).toLowerCase(),
+            endsWith(', ${direction.toLowerCase()}'),
+            reason: sort.name,
+          );
+        }
+      }
+    });
+  });
+
+  group('albums', () {
+    const holiday = NamedRef(id: 'a1', name: 'Holiday 2024');
+    const family = NamedRef(id: 'a2', name: 'Family');
+    const camp = NamedRef(id: 'gone-1', name: 'Summer camp');
+    const drafts = NamedRef(id: 'gone-2', name: 'Drafts');
+    const today = {'a1': 'Holiday in Wales', 'a2': 'Family', 'a3': '  '};
+
+    testWidgets('an album is named as it is called today, or marked when it is gone', (tester) async {
+      final context = await pumpContext(tester);
+
+      expect(describeAlbum(context, holiday, albums: today), 'Holiday in Wales');
+      expect(describeAlbum(context, family, albums: today), 'Family');
+      expect(describeAlbum(context, camp, albums: today), 'Summer camp (not available)');
+      expect(
+        describeAlbum(
+          context,
+          const NamedRef(id: 'a3', name: 'Was named'),
+          albums: today,
+        ),
+        'No name',
+      );
+      expect(
+        describeAlbum(
+          context,
+          const NamedRef(id: 'gone', name: ''),
+          albums: today,
+        ),
+        'No name (not available)',
+      );
+      expect(isAlbumUnavailable(camp, today), isTrue);
+      expect(isAlbumUnavailable(holiday, today), isFalse);
+    });
+
+    testWidgets('while the albums are not known, the saved name is shown and nothing is called gone', (tester) async {
+      final context = await pumpContext(tester);
+
+      expect(describeAlbum(context, holiday), 'Holiday 2024');
+      expect(describeAlbum(context, camp), 'Summer camp');
+      expect(isAlbumUnavailable(camp, null), isFalse);
+      expect(isAlbumUnavailable(camp, const {}), isTrue, reason: 'known, and it holds no album');
+    });
+
+    testWidgets('the album conditions use today\'s names when they are given', (tester) async {
+      final context = await pumpContext(tester);
+      const criteria = AdvancedCriteria(
+        organisation: OrganisationCriteria(albumsAny: [holiday, camp], albumsNone: [family, drafts]),
+      );
+      String any({Map<String, String>? albums}) =>
+          describeActiveFilter(context, criteria, const ActiveFilter(AdvancedFilterKey.albumsAny), albums: albums);
+      String none({Map<String, String>? albums}) =>
+          describeActiveFilter(context, criteria, const ActiveFilter(AdvancedFilterKey.albumsNone), albums: albums);
+
+      // Callers that do not know the albums keep getting what they always got.
+      expect(any(), 'In: Holiday 2024, Summer camp');
+      expect(none(), 'Not in: Drafts, Family');
+      expect(describeCriteria(context, criteria), ['In: Holiday 2024, Summer camp', 'Not in: Drafts, Family']);
+
+      expect(any(albums: today), 'In: Summer camp (not available), Holiday in Wales');
+      expect(none(albums: today), 'Not in: Drafts (not available), Family');
+      expect(describeCriteria(context, criteria, albums: today), [
+        'In: Summer camp (not available), Holiday in Wales',
+        'Not in: Drafts (not available), Family',
+      ]);
+    });
+
+    testWidgets('an album that is gone is never hidden behind "+2"', (tester) async {
+      final context = await pumpContext(tester);
+      const many = [
+        NamedRef(id: 'b1', name: 'Alps'),
+        NamedRef(id: 'b2', name: 'Berlin'),
+        NamedRef(id: 'b3', name: 'Coast'),
+        NamedRef(id: 'b4', name: 'Dunes'),
+        NamedRef(id: 'gone', name: 'Zoo'),
+      ];
+      const known = {'b1': 'Alps', 'b2': 'Berlin', 'b3': 'Coast', 'b4': 'Dunes'};
+
+      expect(describeAlbumNames(context, many), 'Alps, Berlin, Coast +2');
+      expect(describeAlbumNames(context, many, albums: known), 'Zoo (not available), Alps, Berlin +2');
+      expect(albumsInDisplayOrder(context, many, albums: known).map((album) => album.id), [
+        'gone',
+        'b1',
+        'b2',
+        'b3',
+        'b4',
+      ]);
+    });
+
+    testWidgets('only the album conditions change with the albums', (tester) async {
+      final context = await pumpContext(tester);
+
+      for (final MapEntry(key: key, value: variants) in cases.entries) {
+        if (key == AdvancedFilterKey.albumsAny || key == AdvancedFilterKey.albumsNone) {
+          continue;
+        }
+        for (final (criteria, text) in variants) {
+          expect(
+            describeActiveFilter(context, criteria, criteria.active.single, albums: const {}),
+            text,
+            reason: key.name,
+          );
+        }
+      }
+    });
+
+    test('the albums of a search that are gone are found by ID, included and excluded alike', () {
+      const criteria = OrganisationCriteria(albumsAny: [holiday, camp], albumsNone: [family, drafts]);
+
+      expect(unavailableAlbumsOf(criteria, const {}), isEmpty);
+      expect(unavailableAlbumsOf(criteria, const {'gone-1'}).map((album) => album.name), ['Summer camp']);
+      expect(unavailableAlbumsOf(criteria, const {'gone-1', 'gone-2', 'elsewhere'}).map((album) => album.name), [
+        'Summer camp',
+        'Drafts',
+      ]);
+      expect(unavailableAlbumsOf(const OrganisationCriteria(), const {'gone-1'}), isEmpty);
+    });
+
+    test('a search finds nothing for want of albums only when every album it is limited to is gone', () {
+      bool allGone(OrganisationCriteria criteria, Set<String> gone) => everyIncludedAlbumIsUnavailable(criteria, gone);
+
+      expect(allGone(const OrganisationCriteria(albumsAny: [camp]), const {'gone-1'}), isTrue);
+      expect(allGone(const OrganisationCriteria(albumsAny: [camp, drafts]), const {'gone-1', 'gone-2'}), isTrue);
+      expect(allGone(const OrganisationCriteria(albumsAny: [camp, holiday]), const {'gone-1'}), isFalse);
+      expect(allGone(const OrganisationCriteria(albumsAny: [holiday]), const {}), isFalse);
+      expect(
+        allGone(const OrganisationCriteria(albumsNone: [camp]), const {'gone-1'}),
+        isFalse,
+        reason: 'an excluded album that is gone excludes nothing: the search still runs',
+      );
+      expect(allGone(const OrganisationCriteria(), const {'gone-1'}), isFalse);
+    });
+
+    testWidgets('a message names albums by the names they were saved with, in order', (tester) async {
+      final context = await pumpContext(tester);
+
+      expect(albumNamesForMessage(context, const [camp, drafts]), 'Drafts, Summer camp');
+      expect(albumNamesForMessage(context, const [NamedRef(id: 'x', name: '')]), 'No name');
+      expect(albumNamesForMessage(context, const []), '');
     });
   });
 

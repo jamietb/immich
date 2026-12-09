@@ -940,6 +940,18 @@ class OrganisationCriteria {
       hasDescription == null &&
       rating.isEmpty;
 
+  /// The IDs of every album named here, to include or to exclude.
+  Set<String> get albumIds => {for (final album in albumsAny) album.id, for (final album in albumsNone) album.id};
+
+  /// The same conditions with each album under its name in [current] (album ID
+  /// to name). An album that is not in [current] keeps the name it was saved with.
+  OrganisationCriteria withAlbumNames(Map<String, String> current) {
+    List<NamedRef> renamed(List<NamedRef> albums) => [
+      for (final album in albums) NamedRef(id: album.id, name: current[album.id] ?? album.name),
+    ];
+    return copyWith(albumsAny: renamed(albumsAny), albumsNone: renamed(albumsNone));
+  }
+
   OrganisationCriteria copyWith({
     bool? Function()? favourite,
     bool? Function()? inAnyAlbum,

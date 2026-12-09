@@ -1,0 +1,304 @@
+{
+  "version": 1,
+  "accounts": {
+    "https://photos.example/api|user-owner": {
+      "collections": [
+        {
+          "id": "0f1e2d3c-4b5a-4978-8695-a4b3c2d1e0f1",
+          "name": "Everything at once",
+          "query": {
+            "base": {
+              "context": "cats on a sofa",
+              "language": "en",
+              "tags": [
+                {
+                  "id": "tag-pets",
+                  "value": "pets"
+                }
+              ],
+              "people": [
+                {
+                  "id": "person-ada",
+                  "name": "Ada"
+                }
+              ],
+              "country": "France",
+              "state": "Brittany",
+              "city": "Brest",
+              "make": "Apple",
+              "model": "iPhone 15 Pro",
+              "takenAfter": "2020-01-01T00:00:00.000Z",
+              "takenBefore": "2026-01-01T00:00:00.000Z",
+              "rating": 4,
+              "isArchive": true,
+              "isFavorite": true,
+              "mediaType": "video"
+            },
+            "advanced": {
+              "keywords": {
+                "include": [
+                  "holiday",
+                  "beach house"
+                ],
+                "includeMatch": "all",
+                "exclude": [
+                  "draft"
+                ]
+              },
+              "people": {
+                "any": [
+                  {
+                    "id": "person-ada",
+                    "name": "Ada"
+                  },
+                  {
+                    "id": "person-ben",
+                    "name": "Ben"
+                  }
+                ],
+                "none": [
+                  {
+                    "id": "person-cy",
+                    "name": "Cy"
+                  }
+                ],
+                "onlySelected": true,
+                "faces": "recognised"
+              },
+              "dates": [
+                {
+                  "field": "taken",
+                  "when": {
+                    "kind": "preset",
+                    "preset": "last30Days"
+                  }
+                },
+                {
+                  "field": "uploaded",
+                  "when": {
+                    "kind": "rolling",
+                    "amount": 6,
+                    "unit": "weeks"
+                  }
+                },
+                {
+                  "field": "modified",
+                  "when": {
+                    "kind": "fixed",
+                    "start": "2024-03-01",
+                    "end": "2024-09-30"
+                  }
+                },
+                {
+                  "field": "taken",
+                  "when": {
+                    "kind": "onThisDay"
+                  }
+                },
+                {
+                  "field": "taken",
+                  "when": {
+                    "kind": "calendar",
+                    "years": [
+                      2019,
+                      2021
+                    ],
+                    "months": [
+                      7,
+                      8
+                    ]
+                  }
+                }
+              ],
+              "location": {
+                "countries": [
+                  "France",
+                  "Japan"
+                ],
+                "states": [
+                  "Brittany"
+                ],
+                "cities": [
+                  "Brest",
+                  "Kyoto"
+                ],
+                "hasGps": true,
+                "near": {
+                  "lat": 48.39,
+                  "lon": -4.49,
+                  "km": 25.0,
+                  "label": "Brest"
+                }
+              },
+              "media": {
+                "kinds": [
+                  "photo",
+                  "video"
+                ],
+                "livePhoto": false,
+                "screenshot": false,
+                "edited": true,
+                "formats": [
+                  "heic",
+                  "jpeg"
+                ],
+                "extensions": [
+                  "mov",
+                  "mp4"
+                ],
+                "fileSize": {
+                  "min": 1048576.0,
+                  "max": 524288000.0
+                },
+                "width": {
+                  "min": 1920.0
+                },
+                "height": {
+                  "min": 1080.0
+                },
+                "megapixels": {
+                  "min": 2.0,
+                  "max": 48.0
+                },
+                "aspectRatio": {
+                  "min": 1.7,
+                  "max": 1.8
+                },
+                "orientations": [
+                  "landscape"
+                ],
+                "duration": {
+                  "min": 5.0,
+                  "max": 600.0
+                }
+              },
+              "camera": {
+                "makes": [
+                  "Apple",
+                  "Sony"
+                ],
+                "models": [
+                  "iPhone 15 Pro"
+                ],
+                "lenses": [
+                  "FE 24-70mm F2.8 GM II"
+                ],
+                "iso": {
+                  "min": 100.0,
+                  "max": 3200.0
+                },
+                "aperture": {
+                  "min": 1.8,
+                  "max": 8.0
+                },
+                "focalLength": {
+                  "min": 24.0,
+                  "max": 70.0
+                },
+                "exposure": {
+                  "min": 0.001,
+                  "max": 0.5
+                },
+                "hasCameraInfo": true
+              },
+              "organisation": {
+                "favourite": true,
+                "inAnyAlbum": true,
+                "albumsAny": [
+                  {
+                    "id": "album-family",
+                    "name": "Family"
+                  },
+                  {
+                    "id": "album-holiday",
+                    "name": "Holiday 2024"
+                  }
+                ],
+                "albumsNone": [
+                  {
+                    "id": "album-work",
+                    "name": "Work"
+                  }
+                ],
+                "stacked": false,
+                "hasDescription": true,
+                "rating": {
+                  "min": 3.0,
+                  "max": 5.0
+                }
+              }
+            },
+            "sort": "durationLongest"
+          },
+          "scope": {
+            "libraries": {
+              "mode": "custom",
+              "ownerIds": [
+                "user-owner",
+                "user-partner"
+              ]
+            }
+          },
+          "pinned": true,
+          "coverAssetId": "asset-cover",
+          "createdAt": "2026-12-04T13:02:11.000Z",
+          "updatedAt": "2026-12-05T08:30:00.000Z",
+          "cache": {
+            "refreshedAt": "2026-12-05T08:30:00.000Z",
+            "count": 12,
+            "previewAssetIds": [
+              "asset-1",
+              "asset-2"
+            ]
+          }
+        },
+        {
+          "id": "11111111-2222-4333-8444-555555555555",
+          "name": "Receipts",
+          "query": {
+            "base": {
+              "filename": "receipt"
+            }
+          },
+          "scope": {
+            "follow": true
+          },
+          "pinned": false,
+          "createdAt": "2026-12-04T13:02:11.000Z",
+          "updatedAt": "2026-12-04T13:02:11.000Z"
+        },
+        {
+          "id": "66666666-7777-4888-8999-aaaaaaaaaaaa",
+          "name": "Holiday videos, oldest first",
+          "query": {
+            "base": {},
+            "advanced": {
+              "media": {
+                "kinds": [
+                  "video"
+                ]
+              },
+              "organisation": {
+                "albumsAny": [
+                  {
+                    "id": "album-holiday",
+                    "name": "Holiday 2024"
+                  }
+                ]
+              }
+            },
+            "sort": "takenOldest"
+          },
+          "scope": {
+            "libraries": {
+              "mode": "allPartners"
+            }
+          },
+          "pinned": false,
+          "createdAt": "2026-12-04T13:02:11.000Z",
+          "updatedAt": "2026-12-04T13:02:11.000Z"
+        }
+      ]
+    }
+  }
+}

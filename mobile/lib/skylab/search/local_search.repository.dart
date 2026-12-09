@@ -15,6 +15,7 @@ import 'package:immich_mobile/domain/models/timeline.model.dart';
 import 'package:immich_mobile/domain/services/timeline.service.dart';
 import 'package:immich_mobile/skylab/search/local_search.dart';
 import 'package:immich_mobile/skylab/search/local_search.sql.dart';
+import 'package:immich_mobile/skylab/search/skylab_query.dart';
 
 /// What a file extension offered in the filter sheet looks like (the same rule stored searches are held to).
 final _extension = RegExp(r'^[a-z0-9]{1,10}$');
@@ -122,6 +123,37 @@ class DriftLocalAssetSearch implements LocalAssetSearch {
     return ids.toSet();
   }
 
+  @override
+  Future<Map<String, String>> albums() => _albums().get().then(_byId);
+
+  @override
+  Stream<Map<String, String>> watchAlbums() => _albums().watch().map(_byId);
+
+  Selectable<(String, String)> _albums() =>
+      _select(searchAlbumsSql()).map((row) => (row.read<String>('id'), row.read<String>('name')));
+
+  static Map<String, String> _byId(List<(String, String)> rows) => {for (final (id, name) in rows) id: name};
+
+  @override
+  Future<Set<String>> albumOwnerIds(Set<String> albumIds) async {
+    final statement = searchAlbumOwnersSql(albumIds);
+    if (statement == null) {
+      return const {};
+    }
+    final owners = await _select(statement).map((row) => row.read<String>('owner_id')).get();
+    return owners.toSet();
+  }
+
+  @override
+  Future<Map<String, num>> sortValues(Set<String> ownerIds, Iterable<String> assetIds, SortField field) async {
+    final statement = searchSortValuesSql(ownerIds, assetIds, field);
+    if (statement == null) {
+      return const {};
+    }
+    final rows = await _select(statement).map((row) => (row.read<String>('id'), row.read<double>('sort_value'))).get();
+    return {for (final (id, value) in rows) id: value};
+  }
+
   Stream<List<Bucket>> _watchBuckets(
     LocalSearchRequest request, {
     required GroupAssetsBy groupBy,
@@ -165,6 +197,7 @@ class DriftLocalAssetSearch implements LocalAssetSearch {
     SearchTable.person => _db.personEntity,
     SearchTable.albumAsset => _db.remoteAlbumAssetEntity,
     SearchTable.stack => _db.stackEntity,
+    SearchTable.album => _db.remoteAlbumEntity,
   };
 }
 

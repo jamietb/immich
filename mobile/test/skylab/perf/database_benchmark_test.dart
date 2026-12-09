@@ -14,6 +14,7 @@ import 'dart:math' as math;
 
 import 'package:drift/drift.dart' hide isNotNull, isNull;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:immich_mobile/data/db/main/table/remote/album_asset.drift.dart';
 import 'package:immich_mobile/data/db/main/table/remote/asset.drift.dart';
 import 'package:immich_mobile/data/db/main/table/remote/exif.drift.dart';
 import 'package:immich_mobile/domain/models/asset/base_asset.model.dart';
@@ -31,6 +32,8 @@ import 'package:intl/date_symbol_data_local.dart';
 
 import '../../medium/repository_context.dart';
 
+const _smallAlbum = 'album-small';
+const _largeAlbum = 'album-large';
 const _me = 'me';
 const _partnerA = 'partner-a';
 const _partnerB = 'partner-b';
@@ -119,6 +122,28 @@ void main() {
         });
       }
     }
+    // Two albums: a small one (500 assets of all three owners) and a large one (20,000).
+    await ctx.newRemoteAlbum(id: _smallAlbum, name: 'Small album', ownerId: _me);
+    await ctx.newRemoteAlbum(id: _largeAlbum, name: 'Large album', ownerId: _me);
+    await ctx.db.batch((batch) {
+      for (final MapEntry(key: owner, value: size) in _sizes.entries) {
+        for (var i = 0; i < size; i++) {
+          final id = '$owner-${i.toString().padLeft(6, '0')}';
+          if (i % (size ~/ 167) == 0) {
+            batch.insert(
+              ctx.db.remoteAlbumAssetEntity,
+              RemoteAlbumAssetEntityCompanion.insert(albumId: _smallAlbum, assetId: id),
+            );
+          }
+          if (owner == _me && i % 5 == 0) {
+            batch.insert(
+              ctx.db.remoteAlbumAssetEntity,
+              RemoteAlbumAssetEntityCompanion.insert(albumId: _largeAlbum, assetId: id),
+            );
+          }
+        }
+      }
+    });
     print('SKYLAB_BENCH filled $number assets in ${fill.elapsedMilliseconds} ms');
   });
 
@@ -291,6 +316,52 @@ void main() {
       final total = await fork.count(wanted);
       await report('$label: first 500', () => fork.page(wanted, offset: 0, limit: 500), size: '$total found');
       await report('$label: exact count', () => fork.count(wanted));
+    }
+
+    // Searches limited to an album: the album is a few hundred assets among 150,000.
+    AdvancedCriteria inAlbum(String id, [MediaCriteria media = const MediaCriteria()]) => AdvancedCriteria(
+      media: media,
+      organisation: OrganisationCriteria(
+        albumsAny: [NamedRef(id: id, name: '')],
+      ),
+    );
+    const onlyVideos = MediaCriteria(kinds: {MediaKind.video});
+    for (final (label, query) in [
+      ('small album, videos, longest first', advanced(inAlbum(_smallAlbum, onlyVideos), SearchSort.durationLongest)),
+      ('small album, everything, largest file first', advanced(inAlbum(_smallAlbum), SearchSort.fileSizeLargest)),
+      ('large album, videos, shortest first', advanced(inAlbum(_largeAlbum, onlyVideos), SearchSort.durationShortest)),
+      (
+        'not in the large album, newest first',
+        advanced(
+          const AdvancedCriteria(
+            organisation: OrganisationCriteria(
+              albumsNone: [NamedRef(id: _largeAlbum, name: '')],
+            ),
+          ),
+        ),
+      ),
+    ]) {
+      final wanted = request(all, query);
+      final total = await fork.count(wanted);
+      await report('$label: first 500', () => fork.page(wanted, offset: 0, limit: 500), size: '$total found');
+      await report('$label: exact count', () => fork.count(wanted));
+    }
+    await report('albums and their names', () => fork.albums());
+    await report('owners of what the small album holds', () => fork.albumOwnerIds({_smallAlbum}));
+    await report(
+      'values to sort 500 server results by file size',
+      () => fork.sortValues(all, [
+        for (var i = 0; i < 500; i++) '$_me-${(i * 97).toString().padLeft(6, '0')}',
+      ], SortField.fileSize),
+    );
+    final albumPlan = searchPageSql(
+      request(all, advanced(inAlbum(_smallAlbum, onlyVideos), SearchSort.durationLongest)),
+      offset: 0,
+      limit: 500,
+    )!;
+    for (final row
+        in await ctx.db.customSelect('EXPLAIN QUERY PLAN ${albumPlan.sql}', variables: albumPlan.variables).get()) {
+      print('SKYLAB_BENCH plan for an album search: ${row.data['detail']}');
     }
 
     // A page of smart-search results checked against the database (one query per server page).

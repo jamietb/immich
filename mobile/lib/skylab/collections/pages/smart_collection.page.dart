@@ -22,6 +22,7 @@ import 'package:immich_mobile/providers/user.provider.dart';
 import 'package:immich_mobile/skylab/collections/smart_collection.model.dart';
 import 'package:immich_mobile/skylab/collections/smart_collection_entry_points.dart';
 import 'package:immich_mobile/skylab/collections/smart_collections.provider.dart';
+import 'package:immich_mobile/skylab/collections/widgets/saved_search_details.dart';
 import 'package:immich_mobile/skylab/collections/widgets/smart_collection_cover.dart';
 import 'package:immich_mobile/skylab/collections/widgets/smart_collection_dialogs.dart';
 import 'package:immich_mobile/skylab/collections/widgets/smart_collection_labels.dart';
@@ -29,9 +30,11 @@ import 'package:immich_mobile/skylab/partner_search/library_scope.model.dart';
 import 'package:immich_mobile/skylab/partner_search/library_scope.provider.dart';
 import 'package:immich_mobile/skylab/partner_search/widgets/library_scope_picker.dart';
 import 'package:immich_mobile/skylab/partner_search/widgets/scoped_search_status.dart';
+import 'package:immich_mobile/skylab/search/advanced_filter_labels.dart';
+import 'package:immich_mobile/skylab/search/search.providers.dart';
 import 'package:immich_mobile/skylab/search/search_results.controller.dart';
 
-enum _Action { edit, rename, duplicate, libraries, chooseCover, automaticCover, pin, refresh, delete }
+enum _Action { details, edit, rename, duplicate, libraries, chooseCover, automaticCover, pin, refresh, delete }
 
 /// How many of the loaded results are offered as a cover.
 const _coverChoices = 120;
@@ -78,6 +81,8 @@ class SmartCollectionPage extends ConsumerWidget {
   Future<void> _run(BuildContext context, WidgetRef ref, SmartCollection collection, _Action action) async {
     final notifier = ref.read(smartCollectionsProvider.notifier);
     switch (action) {
+      case _Action.details:
+        await showSavedSearchDetails(context, collection.id);
       case _Action.edit:
         ref.read(skylabEditCollectionProvider)(context, collection);
       case _Action.rename:
@@ -133,7 +138,8 @@ class SmartCollectionPage extends ConsumerWidget {
 
     final results = ref.watch(smartCollectionResultsProvider(collectionId));
     final controller = ref.read(smartCollectionResultsProvider(collectionId).notifier);
-    final header = _Header(collection: collection, results: results);
+    void edit() => ref.read(skylabEditCollectionProvider)(context, collection);
+    final header = _Header(collection: collection, results: results, onEdit: edit);
 
     // A run that never produced a first batch is started again as a whole, so
     // that it counts as a refresh. One that stopped part-way continues from there.
@@ -148,6 +154,11 @@ class SmartCollectionPage extends ConsumerWidget {
             tooltip: context.t.skylab_collection_more_actions,
             onSelected: (action) => unawaited(_run(context, ref, collection, action)),
             itemBuilder: (context) => [
+              PopupMenuItem(
+                key: const Key('skylab_collection_menu_details'),
+                value: _Action.details,
+                child: Text(context.t.skylab_collection_details),
+              ),
               PopupMenuItem(
                 key: const Key('skylab_collection_action_edit'),
                 value: _Action.edit,
@@ -209,7 +220,7 @@ class SmartCollectionPage extends ConsumerWidget {
                 results: results,
                 header: header,
                 onContinue: onContinue,
-                onEdit: () => ref.read(skylabEditCollectionProvider)(context, collection),
+                onEdit: edit,
                 onLibraries: () => unawaited(_chooseLibraries(context, ref, collection)),
               )
             // A new run gets a new grid. The timeline only reloads what it shows when the
@@ -233,7 +244,10 @@ class _Header extends ConsumerWidget {
   final SmartCollection collection;
   final SearchResultsState results;
 
-  const _Header({required this.collection, required this.results});
+  /// Opens the search for editing: the way out when the search names an album that is gone.
+  final VoidCallback onEdit;
+
+  const _Header({required this.collection, required this.results, required this.onEdit});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -242,8 +256,11 @@ class _Header extends ConsumerWidget {
     final directory = ref.watch(skylabLibraryDirectoryProvider);
     final appScope = ref.watch(skylabLibraryPrefsProvider.select((state) => state.prefs.global));
     final status = results.status;
+    final organisation = collection.query.advanced.organisation;
+    // Albums are named as they are called today. Only a search that names one needs the list.
+    final albums = organisation.albumIds.isEmpty ? null : ref.watch(skylabAlbumsProvider).valueOrNull;
 
-    final conditions = describeCollectionQuery(context, collection.query);
+    final conditions = describeCollectionQuery(context, collection.query, albums: albums);
     final libraries = switch (collection.libraries) {
       FollowAppLibraries() => t.skylab_collection_libraries_follow_now(
         libraries: libraryScopeLabel(context, appScope, ownUserId: ownUserId, directory: directory),
@@ -274,6 +291,22 @@ class _Header extends ConsumerWidget {
       if (status.uncoveredOwnerIds.isNotEmpty)
         t.skylab_collection_status_uncovered(
           libraries: libraryNames(context, status.uncoveredOwnerIds, directory: directory),
+        ),
+    ];
+    // Albums the search names that are gone, under the names they were saved with.
+    final goneAlbums = unavailableAlbumsOf(organisation, status.unavailableAlbumIds);
+    final notCovered = status.albumAssetsNotCovered;
+    // Not problems, but things to know about how the results came about.
+    final remarks = [
+      if (status.sortedOnDevice && !status.isComplete) ('sorted', t.skylab_search_sorted_found_only),
+      // With nothing found there is nothing that could be in the wrong order.
+      if (status.sortUnavailable && results.assets.isNotEmpty) ('sort_unavailable', t.skylab_search_sort_unavailable),
+      if (notCovered > 0)
+        (
+          'album_members',
+          organisation.albumsAny.length > 1
+              ? t.skylab_search_note_album_members_many(count: notCovered)
+              : t.skylab_search_note_album_members(count: notCovered),
         ),
     ];
 
@@ -332,6 +365,31 @@ class _Header extends ConsumerWidget {
                 color: context.colorScheme.error,
               ),
             ),
+          if (goneAlbums.isNotEmpty) ...[
+            Semantics(
+              liveRegion: true,
+              child: line(
+                Icons.info_outline_rounded,
+                t.skylab_search_note_album_unavailable(
+                  count: goneAlbums.length,
+                  albums: albumNamesForMessage(context, goneAlbums),
+                ),
+                key: const Key('skylab_search_note_album_unavailable'),
+                color: context.colorScheme.error,
+              ),
+            ),
+            Padding(
+              // Under the text of the note, past its icon.
+              padding: const EdgeInsets.only(left: 12),
+              child: TextButton(
+                key: const Key('skylab_search_note_album_unavailable_action'),
+                onPressed: onEdit,
+                child: Text(t.skylab_collection_edit_search),
+              ),
+            ),
+          ],
+          for (final (id, remark) in remarks)
+            line(Icons.info_outline_rounded, remark, key: Key('skylab_search_note_$id')),
         ],
       ),
     );
@@ -366,6 +424,9 @@ class _NoResults extends StatelessWidget {
     final String message;
     String? actionLabel;
     VoidCallback? onAction;
+    // Set for the one message that is not a kind of "no results", so that it can be told apart.
+    Key? messageKind;
+    final organisation = collection.query.advanced.organisation;
     if (collection.query.isEmpty) {
       icon = Icons.tune_rounded;
       message = t.skylab_collection_empty_no_conditions;
@@ -381,6 +442,16 @@ class _NoResults extends StatelessWidget {
       message = t.skylab_collection_empty_failed;
       actionLabel = t.retry;
       onAction = onContinue;
+    } else if (everyIncludedAlbumIsUnavailable(organisation, status.unavailableAlbumIds)) {
+      // The search is limited to albums and every one of them is gone: nothing was searched.
+      messageKind = const Key('skylab_search_album_gone');
+      icon = Icons.photo_album_outlined;
+      message = t.skylab_search_album_gone(
+        count: organisation.albumsAny.length,
+        albums: albumNamesForMessage(context, organisation.albumsAny),
+      );
+      actionLabel = t.skylab_collection_edit_search;
+      onAction = onEdit;
     } else if (status.isIncomplete) {
       icon = Icons.manage_search_rounded;
       message = t.skylab_collection_empty_partial;
@@ -408,11 +479,14 @@ class _NoResults extends StatelessWidget {
                     children: [
                       Icon(icon, size: 56, color: context.colorScheme.onSurfaceVariant),
                       const SizedBox(height: 16),
-                      Text(
-                        message,
-                        key: const Key('skylab_collection_empty_message'),
-                        textAlign: TextAlign.center,
-                        style: context.textTheme.bodyLarge?.copyWith(color: context.colorScheme.onSurfaceVariant),
+                      KeyedSubtree(
+                        key: messageKind,
+                        child: Text(
+                          message,
+                          key: const Key('skylab_collection_empty_message'),
+                          textAlign: TextAlign.center,
+                          style: context.textTheme.bodyLarge?.copyWith(color: context.colorScheme.onSurfaceVariant),
+                        ),
                       ),
                       if (actionLabel != null) ...[
                         const SizedBox(height: 12),

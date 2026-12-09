@@ -15,3 +15,11 @@ final skylabSearchFacetsProvider = FutureProvider.autoDispose<SearchFacets>((ref
   final scope = ref.watch(skylabResolvedScopeProvider);
   return ref.watch(skylabLocalSearchProvider).facets(scope.ownerIds);
 });
+
+/// The albums this account can open, ID to current name, kept current by the
+/// sync. A saved search stores album IDs; this is where their names of today
+/// come from, and an ID that is not in it is an album that was deleted or is no
+/// longer shared.
+final skylabAlbumsProvider = StreamProvider<Map<String, String>>(
+  (ref) => ref.watch(skylabLocalSearchProvider).watchAlbums(),
+);

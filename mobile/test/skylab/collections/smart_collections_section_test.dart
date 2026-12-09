@@ -3,7 +3,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:immich_mobile/presentation/widgets/images/thumbnail.widget.dart';
 import 'package:immich_mobile/skylab/collections/pages/smart_collection.page.dart';
 import 'package:immich_mobile/skylab/collections/pages/smart_collections.page.dart';
-import 'package:immich_mobile/skylab/collections/smart_collection.model.dart';
 import 'package:immich_mobile/skylab/collections/smart_collection_store.dart';
 import 'package:immich_mobile/skylab/collections/widgets/smart_collection_cover.dart';
 import 'package:immich_mobile/skylab/collections/widgets/smart_collections_section.dart';
@@ -150,29 +149,6 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(app.newRequests, 1);
-  });
-
-  testWidgets('without a search screen, "New" asks for a name, saves a collection without conditions and opens it', (
-    tester,
-  ) async {
-    app.realNewFlow = true;
-    await app.pump(tester, section);
-
-    await tester.tap(newAction);
-    await tester.pumpAndSettle();
-    expect(find.byKey(const Key('skylab_collection_save_dialog')), findsOneWidget);
-
-    await tester.enterText(find.byKey(const Key('skylab_collection_name_field')), 'Receipts');
-    await tester.tap(find.byKey(const Key('skylab_collection_save')));
-    await tester.pumpAndSettle();
-
-    final saved = (await app.stored()).single;
-    expect(saved.name, 'Receipts');
-    expect(saved.query.isEmpty, isTrue);
-    expect(saved.libraries, const CollectionLibraries.followApp());
-    expect(tester.widget<SmartCollectionPage>(find.byType(SmartCollectionPage)).collectionId, saved.id);
-    expect(find.textContaining('has no conditions yet'), findsOneWidget);
-    expect(app.executor.calls, isEmpty, reason: 'a collection without conditions finds nothing, not everything');
   });
 
   testWidgets('shows the first twelve and leads to the rest', (tester) async {

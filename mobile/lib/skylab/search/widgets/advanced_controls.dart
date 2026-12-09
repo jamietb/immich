@@ -688,7 +688,13 @@ class AdvancedTermsInput extends StatelessWidget {
 /// One entry of a pick-from-a-list field.
 @immutable
 class AdvancedOption<T> {
-  const AdvancedOption({required this.value, required this.id, required this.label, this.leading});
+  const AdvancedOption({
+    required this.value,
+    required this.id,
+    required this.label,
+    this.leading,
+    this.unavailable = false,
+  });
 
   final T value;
 
@@ -696,6 +702,11 @@ class AdvancedOption<T> {
   final String id;
   final String label;
   final Widget? leading;
+
+  /// The entry is chosen but no longer exists (an album that was deleted or is
+  /// no longer shared). It is shown with a warning mark, and its [label] says
+  /// so in words; it stays listed so that it can be removed.
+  final bool unavailable;
 }
 
 /// Several values chosen from a list: the chosen ones as removable chips, and a
@@ -758,6 +769,14 @@ class AdvancedMultiSelect<T> extends StatelessWidget {
           for (final option in selected)
             InputChip(
               key: Key('skylab_adv_selected_${id}_${option.id}'),
+              avatar: option.unavailable
+                  ? Icon(
+                      Icons.error_outline,
+                      key: Key('skylab_adv_selected_gone_${id}_${option.id}'),
+                      size: 18,
+                      color: context.colorScheme.error,
+                    )
+                  : null,
               label: Text(option.label),
               onDeleted: () => onChanged([
                 for (final other in selected)
@@ -906,7 +925,9 @@ class _AdvancedPickerState<T> extends State<_AdvancedPicker<T>> {
                             _selected.remove(option.id);
                           }
                         }),
-                        secondary: option.leading,
+                        secondary:
+                            option.leading ??
+                            (option.unavailable ? Icon(Icons.error_outline, color: context.colorScheme.error) : null),
                         title: Text(option.label),
                       );
                     },

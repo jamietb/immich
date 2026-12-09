@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
+import 'package:immich_mobile/data/store.dart';
 import 'package:immich_mobile/domain/models/asset/base_asset.model.dart';
+import 'package:immich_mobile/domain/models/person.model.dart';
 import 'package:immich_mobile/models/server_info/server_features.model.dart';
 import 'package:immich_mobile/presentation/pages/search/paginated_search.provider.dart';
 import 'package:immich_mobile/presentation/pages/search/search.page.dart';
@@ -15,6 +17,7 @@ import 'package:immich_mobile/skylab/search/advanced_criteria.dart';
 import 'package:immich_mobile/skylab/search/search_executor.dart';
 import 'package:immich_mobile/skylab/search/search_session.provider.dart';
 import 'package:immich_mobile/skylab/search/skylab_query.dart';
+import 'package:immich_mobile/skylab/search/widgets/advanced_filter_sheet.dart';
 import 'package:mocktail/mocktail.dart';
 
 import '../library/library_harness.dart';
@@ -1066,6 +1069,141 @@ void main() {
       expect(action, findsOneWidget);
     });
 
+    group('albums the search names that are gone', () {
+      const holiday = NamedRef(id: 'a1', name: 'Holiday 2024');
+      const camp = NamedRef(id: 'gone-1', name: 'Summer camp');
+      const drafts = NamedRef(id: 'gone-2', name: 'Drafts');
+      final albumGone = find.byKey(const Key('skylab_search_album_gone'));
+
+      /// The empty state for a search limited to [included] of which [gone] no longer exist.
+      Future<void> pumpFor(
+        WidgetTester tester, {
+        required List<NamedRef> included,
+        List<NamedRef> excluded = const [],
+        required Set<String> gone,
+        ScopedSearchStop stop = ScopedSearchStop.exhausted,
+        ScopeProblem problem = ScopeProblem.none,
+      }) async {
+        continued = 0;
+        await pumpControls(
+          tester,
+          more: [
+            paginatedSearchProvider.overrideWith(
+              (ref) => PresetSearch(
+                fixture,
+                ScopedSearchStatus(
+                  lastStop: stop,
+                  restricted: true,
+                  local: true,
+                  total: 0,
+                  problem: problem,
+                  unavailableAlbumIds: gone,
+                ),
+              ),
+            ),
+            Store.people.all().overrideWith((ref) => Stream.value(const <Person>[])),
+          ],
+          wrap: CustomScrollView(
+            slivers: [
+              ScopedSearchEmptyState(
+                fallback: const SliverToBoxAdapter(
+                  child: Text('upstream: no results', key: Key('upstream_no_results')),
+                ),
+                onContinue: () => continued++,
+              ),
+            ],
+          ),
+        );
+        tester.container
+            .read(skylabSearchExtrasProvider.notifier)
+            .setCriteria(
+              AdvancedCriteria(
+                organisation: OrganisationCriteria(albumsAny: included, albumsNone: excluded),
+              ),
+            );
+        await tester.pumpAndSettle();
+      }
+
+      testWidgets('every album the search is limited to: says that, not "no results"', (tester) async {
+        await pumpFor(tester, included: const [camp], excluded: const [holiday], gone: const {'gone-1'});
+
+        expect(
+          find.descendant(
+            of: albumGone,
+            matching: find.text(
+              'The album this search is limited to is not available: Summer camp. '
+              'Deleted, or no longer shared with this account. Nothing was searched in its place.',
+            ),
+          ),
+          findsOneWidget,
+        );
+        expect(nothingInScope, findsNothing);
+        expect(upstream, findsNothing);
+        tester.expectEverythingTranslated();
+      });
+
+      testWidgets('several, all gone: all are named', (tester) async {
+        await pumpFor(tester, included: const [camp, drafts], gone: const {'gone-1', 'gone-2'});
+
+        expect(
+          find.descendant(
+            of: albumGone,
+            matching: find.text(
+              'None of the albums this search is limited to is available: Drafts, Summer camp. '
+              'Deleted, or no longer shared with this account. Nothing was searched in their place.',
+            ),
+          ),
+          findsOneWidget,
+        );
+      });
+
+      testWidgets('its button opens the advanced filters, where the album can be removed', (tester) async {
+        fixture.local.albumNames = {'a1': 'Holiday in Wales'};
+        await pumpFor(tester, included: const [camp], gone: const {'gone-1'});
+        expect(find.descendant(of: action, matching: find.text(tester.t.skylab_adv_title)), findsOneWidget);
+
+        await tapAndSettle(tester, action);
+
+        expect(find.byType(AdvancedFilterSheet), findsOneWidget);
+        expect(find.byKey(const Key('skylab_adv_selected_gone_albumsAny_gone-1')), findsOneWidget);
+        expect(continued, 0);
+
+        await tapAndSettle(tester, find.byTooltip('Remove Summer camp (not available)'));
+        await tapAndSettle(tester, find.byKey(const Key('skylab_adv_apply')));
+
+        expect(find.byType(AdvancedFilterSheet), findsNothing);
+        expect(tester.container.read(skylabSearchExtrasProvider).criteria.isEmpty, isTrue);
+      });
+
+      testWidgets('one of several: the usual "nothing for these filters"', (tester) async {
+        await pumpFor(tester, included: const [holiday, camp], gone: const {'gone-1'});
+
+        expect(albumGone, findsNothing);
+        expect(nothingInScope, findsOneWidget);
+      });
+
+      testWidgets('only an excluded one: the usual "nothing for these filters"', (tester) async {
+        await pumpFor(tester, included: const [holiday], excluded: const [drafts], gone: const {'gone-2'});
+
+        expect(albumGone, findsNothing);
+        expect(nothingInScope, findsOneWidget);
+      });
+
+      testWidgets('a problem with the libraries comes first', (tester) async {
+        await pumpFor(tester, included: const [camp], gone: const {'gone-1'}, problem: ScopeProblem.noPartners);
+
+        expect(albumGone, findsNothing);
+        expect(scopeProblem, findsOneWidget);
+      });
+
+      testWidgets('so does a failure: it may be why nothing was found', (tester) async {
+        await pumpFor(tester, included: const [camp], gone: const {'gone-1'}, stop: ScopedSearchStop.error);
+
+        expect(albumGone, findsNothing);
+        expect(searchError, findsOneWidget);
+      });
+    });
+
     testWidgets('a problem with the libraries comes before any other message', (tester) async {
       await pumpEmptyState(
         tester,
@@ -1288,6 +1426,131 @@ void main() {
       expect(server.requestedPages, [1, 2, 3, 4]);
       expect(nothingInScope, findsOneWidget, reason: 'now everything was checked');
       expect(incomplete, findsNothing);
+
+      await leaveSearchPage(tester, server);
+    });
+
+    testWidgets('a search limited to an album that is gone asks nobody, and says why it is empty', (tester) async {
+      fixture.local.albumNames = {'a1': 'Holiday in Wales'};
+      fixture.local.assets.addAll(storedFor(fixture.me, 3, name: 'beach.jpg'));
+      final server = FakeSearchServer([ownedBy(fixture.me, 3)]);
+      await pumpSearchPage(tester, server);
+      await submit(tester, 'beach');
+      final requestsBefore = server.requests.length;
+
+      tester.container
+          .read(skylabSearchExtrasProvider.notifier)
+          .setCriteria(
+            const AdvancedCriteria(
+              organisation: OrganisationCriteria(
+                albumsAny: [NamedRef(id: 'gone-1', name: 'Summer camp')],
+              ),
+            ),
+          );
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('skylab_search_album_gone')), findsOneWidget);
+      expect(nothingInScope, findsNothing);
+      expect(server.requests, hasLength(requestsBefore), reason: 'nothing is searched in the album\'s place');
+      expect(fixture.local.callsOf(LocalCallKind.page), isEmpty);
+      expect(fixture.local.callsOf(LocalCallKind.count), isEmpty);
+      expect(tester.container.read(paginatedSearchProvider).assets, isEmpty);
+      // The chip and the note say it too.
+      expect(tester.textOf('skylab_search_note_album_unavailable'), startsWith('Album not available: Summer camp.'));
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('skylab_adv_chip_albumsAny')),
+          matching: find.text('In: Summer camp (not available)'),
+        ),
+        findsOneWidget,
+      );
+      tester.expectEverythingTranslated();
+
+      await leaveSearchPage(tester, server);
+    });
+
+    testWidgets('with one of its albums gone, a search still asks the device about the other', (tester) async {
+      // Nothing in the album that is left matches, so the result area has only words to show.
+      fixture.local.assets.addAll(storedFor(fixture.me, 3, name: 'beach.jpg'));
+      fixture.local.albumNames = {'a1': 'Holiday in Wales'};
+      fixture.local.albumAssets = {'a1': const {}};
+      final server = FakeSearchServer([]);
+      await pumpSearchPage(tester, server);
+      await submit(tester, 'beach');
+
+      tester.container
+          .read(skylabSearchExtrasProvider.notifier)
+          .setCriteria(
+            const AdvancedCriteria(
+              organisation: OrganisationCriteria(
+                albumsAny: [
+                  NamedRef(id: 'a1', name: 'Holiday 2024'),
+                  NamedRef(id: 'gone-1', name: 'Summer camp'),
+                ],
+              ),
+            ),
+          );
+      await tester.pumpAndSettle();
+
+      final asked = fixture.local.callsOf(LocalCallKind.page).single.request!;
+      expect(asked.query.advanced.organisation.albumIds, {'a1', 'gone-1'});
+      expect(find.byKey(const Key('skylab_search_album_gone')), findsNothing, reason: 'one album is left to search');
+      expect(nothingInScope, findsOneWidget);
+      expect(tester.textOf('skylab_search_note_total'), tester.t.skylab_search_total(count: 0));
+      expect(
+        tester.textOf('skylab_search_note_album_unavailable'),
+        tester.t.skylab_search_note_album_unavailable(count: 1, albums: 'Summer camp'),
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('skylab_adv_chip_albumsAny')),
+          matching: find.text('In: Summer camp (not available), Holiday in Wales'),
+        ),
+        findsOneWidget,
+        reason: 'the album that is left goes by its name of today',
+      );
+
+      await leaveSearchPage(tester, server);
+    });
+
+    testWidgets('a smart search in albums counts what belongs to members who are not partners', (tester) async {
+      // Evan is a member of the albums but nobody's partner: smart search does not cover his items.
+      final evans = storedFor(evanId, 3);
+      fixture.local.assets.addAll([remoteAsset(fixture.me, id: 'mine-1'), ...evans]);
+      fixture.local.albumNames = {'a1': 'Holiday in Wales', 'a2': 'Family'};
+      fixture.local.albumAssets = {
+        'a1': {'mine-1', evans[0].id, evans[1].id},
+        'a2': {evans[2].id},
+      };
+      // What the server ranks best is in neither album.
+      final server = FakeSearchServer([ownedBy(fixture.me, 2)]);
+      await pumpSearchPage(tester, server, smartSearch: true);
+      tester.container
+          .read(skylabSearchExtrasProvider.notifier)
+          .setCriteria(
+            const AdvancedCriteria(
+              organisation: OrganisationCriteria(
+                albumsAny: [
+                  NamedRef(id: 'a1', name: 'Holiday 2024'),
+                  NamedRef(id: 'a2', name: 'Family'),
+                ],
+              ),
+            ),
+          );
+      await tester.pumpAndSettle();
+
+      await submit(tester, 'beach');
+
+      expect(server.requests.last.filter.context, 'beach');
+      expect(tester.container.read(paginatedSearchProvider).assets, isEmpty);
+      expect(
+        tester.textOf('skylab_search_note_album_members'),
+        tester.t.skylab_search_note_album_members_many(count: 3),
+      );
+      expect(
+        tester.textOf('skylab_search_note_album_members'),
+        '3 items in these albums were not searched. Smart search only covers your library and the partners shown in your timeline.',
+      );
 
       await leaveSearchPage(tester, server);
     });

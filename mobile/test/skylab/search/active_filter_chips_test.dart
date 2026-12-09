@@ -112,6 +112,53 @@ void main() {
     );
   });
 
+  testWidgets('album chips use the names of today and mark an album that is not available', (tester) async {
+    const withAlbums = AdvancedCriteria(
+      organisation: OrganisationCriteria(
+        albumsAny: [
+          NamedRef(id: 'a1', name: 'Holiday 2024'),
+          NamedRef(id: 'gone', name: 'Summer camp'),
+        ],
+        albumsNone: [NamedRef(id: 'a2', name: 'Relatives')],
+      ),
+    );
+    final reported = <AdvancedCriteria>[];
+    await pumpChips(
+      tester,
+      ActiveFilterChips(
+        criteria: withAlbums,
+        onChanged: reported.add,
+        albums: const {'a1': 'Holiday in Wales', 'a2': 'Family'},
+      ),
+    );
+
+    expect(
+      [for (final chip in chips(tester)) labelOf(tester, chip)],
+      ['In: Summer camp (not available), Holiday in Wales', 'Not in: Family'],
+    );
+
+    // The chip still removes the whole condition, gone album and all.
+    await remove(tester, 'Remove filter: In: Summer camp (not available), Holiday in Wales');
+    expect(reported.single.organisation.albumsAny, isEmpty);
+    expect(reported.single.organisation.albumsNone, withAlbums.organisation.albumsNone);
+  });
+
+  testWidgets('without the app\'s albums the chips show the saved names and mark nothing', (tester) async {
+    await pumpChips(
+      tester,
+      ActiveFilterChips(
+        criteria: const AdvancedCriteria(
+          organisation: OrganisationCriteria(
+            albumsAny: [NamedRef(id: 'gone', name: 'Summer camp')],
+          ),
+        ),
+        onChanged: (_) {},
+      ),
+    );
+
+    expect(labelOf(tester, chips(tester).single), 'In: Summer camp');
+  });
+
   testWidgets('removing a chip reports the criteria without that filter', (tester) async {
     final reported = <AdvancedCriteria>[];
     await pumpChips(tester, ActiveFilterChips(criteria: criteria, onChanged: reported.add));

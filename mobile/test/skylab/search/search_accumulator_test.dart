@@ -50,14 +50,42 @@ void main() {
   );
 
   group('an order the device can apply to results it holds', () {
-    test('exists for every order except the automatic one and those that need EXIF data', () {
+    test('exists for every order the results carry the values of, and for the others once the database gave them', () {
       for (final sort in SearchSort.values) {
-        final needsDataTheResultsLack = const {
-          SearchSort.automatic,
-          SearchSort.fileSizeLargest,
-          SearchSort.ratingHighest,
-        }.contains(sort);
-        expect(deviceComparator(sort) == null, needsDataTheResultsLack, reason: sort.name);
+        final fromDatabase = const {SortField.fileSize, SortField.rating, SortField.modified}.contains(sort.field);
+        expect(sortNeedsDatabase(sort.field), fromDatabase, reason: sort.name);
+        expect(
+          deviceComparator(sort) == null,
+          sort == SearchSort.automatic || fromDatabase,
+          reason: '${sort.name} without values from the database',
+        );
+        expect(
+          deviceComparator(sort, values: const {}) == null,
+          sort == SearchSort.automatic,
+          reason: '${sort.name} with values from the database',
+        );
+      }
+    });
+
+    test('file size, rating and modification time are ordered by what the database says', () {
+      final assets = [
+        remoteAsset(alexId, id: 'small', createdAt: day(5)),
+        remoteAsset(alexId, id: 'unknown-older', createdAt: day(1)),
+        remoteAsset(alexId, id: 'large', createdAt: day(2)),
+        remoteAsset(alexId, id: 'unknown-newer', createdAt: day(9)),
+        remoteAsset(alexId, id: 'medium', createdAt: day(3)),
+      ];
+      const values = {'small': 10, 'large': 3000, 'medium': 200};
+      List<String> by(SearchSort sort) =>
+          ([...assets]..sort(deviceComparator(sort, values: values))).map((asset) => asset.id).toList();
+
+      for (final (largest, smallest) in [
+        (SearchSort.fileSizeLargest, SearchSort.fileSizeSmallest),
+        (SearchSort.ratingHighest, SearchSort.ratingLowest),
+        (SearchSort.modifiedNewest, SearchSort.modifiedOldest),
+      ]) {
+        expect(by(largest), ['large', 'medium', 'small', 'unknown-newer', 'unknown-older'], reason: largest.name);
+        expect(by(smallest), ['small', 'medium', 'large', 'unknown-newer', 'unknown-older'], reason: smallest.name);
       }
     });
 
@@ -128,15 +156,28 @@ void main() {
       expect(sorted(SearchSort.resolutionHighest, assets), ['large', 'wide', 'small', 'no-width', 'no-height', 'none']);
     });
 
-    test('duration, longest first; no duration goes last, and zero is a duration', () {
+    test('duration, both ways; what has no duration goes last either way, and zero is no duration', () {
       final assets = [
         remoteAsset(alexId, id: 'photo', createdAt: day(3)),
         remoteAsset(alexId, id: 'short', durationMs: 1500, type: AssetType.video),
-        remoteAsset(alexId, id: 'zero', durationMs: 0, type: AssetType.video),
+        remoteAsset(alexId, id: 'zero', durationMs: 0, createdAt: day(5)),
         remoteAsset(alexId, id: 'long', durationMs: 600000, type: AssetType.video),
         remoteAsset(alexId, id: 'photo-newer', createdAt: day(8)),
       ];
-      expect(sorted(SearchSort.durationLongest, assets), ['long', 'short', 'zero', 'photo-newer', 'photo']);
+      // The sync stores a photo's duration as 0 or as nothing, depending on the server's message.
+      expect(sorted(SearchSort.durationLongest, assets), ['long', 'short', 'photo-newer', 'zero', 'photo']);
+      expect(sorted(SearchSort.durationShortest, assets), ['short', 'long', 'photo-newer', 'zero', 'photo']);
+    });
+
+    test('the other fields the results carry, the other way round', () {
+      final assets = [
+        remoteAsset(alexId, id: 'b', name: 'Beta.jpg', width: 100, height: 100, createdAt: day(2)),
+        remoteAsset(alexId, id: 'a', name: 'alpha.jpg', width: 4000, height: 3000, createdAt: day(1)),
+        remoteAsset(alexId, id: 'c', name: 'gamma.jpg', width: null, height: null, createdAt: day(3)),
+      ];
+      expect(sorted(SearchSort.fileNameDescending, assets), ['c', 'b', 'a']);
+      expect(sorted(SearchSort.resolutionLowest, assets), ['b', 'a', 'c'], reason: 'unknown dimensions last');
+      expect(sorted(SearchSort.takenOldest, assets), ['a', 'b', 'c']);
     });
 
     test('every order is total: the same set always ends in the same sequence', () {

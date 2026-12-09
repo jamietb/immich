@@ -12,10 +12,8 @@ import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:immich_mobile/skylab/collections/pages/smart_collection.page.dart';
 import 'package:immich_mobile/skylab/collections/pages/smart_collections.page.dart';
 import 'package:immich_mobile/skylab/collections/smart_collection.model.dart';
-import 'package:immich_mobile/skylab/collections/widgets/save_search_dialog.dart';
 import 'package:immich_mobile/skylab/partner_search/library_scope.model.dart';
 import 'package:immich_mobile/skylab/partner_search/widgets/library_scope_picker.dart';
-import 'package:immich_mobile/skylab/search/skylab_query.dart';
 import 'package:immich_mobile/skylab/search/widgets/search_page_extras.dart';
 
 /// Opens the search screen to change the search of a smart collection, with the
@@ -26,8 +24,8 @@ final skylabEditCollectionProvider = Provider<void Function(BuildContext context
 );
 
 /// Starts a new smart collection: on the search screen, where a search is built
-/// and then kept with "Save search". [createEmptySmartCollection] is the
-/// alternative that needs no search screen. Tests override it.
+/// and then kept with "Save search". (A search that asks for nothing cannot be
+/// saved, so there is no way to start one without the search screen.) Tests override it.
 final skylabNewCollectionProvider = Provider<void Function(BuildContext context)>((ref) => newCollectionOnSearchScreen);
 
 /// Lets the user choose the libraries of one smart collection: particular
@@ -59,16 +57,3 @@ Future<void> openSmartCollection(BuildContext context, String collectionId) => N
 /// Shows the list of all smart collections.
 Future<void> openSmartCollections(BuildContext context) =>
     Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const SmartCollectionsPage()));
-
-/// Asks for a name, saves a smart collection without conditions and opens it.
-Future<void> createEmptySmartCollection(BuildContext context) async {
-  final created = await showSaveSearchDialog(
-    context,
-    query: SkylabQuery.empty(),
-    searchScope: const LibraryScope.all(),
-    searchScopeIsOwnChoice: false,
-  );
-  if (created != null && context.mounted) {
-    await openSmartCollection(context, created.id);
-  }
-}

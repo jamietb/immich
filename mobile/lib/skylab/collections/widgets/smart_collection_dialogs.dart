@@ -29,12 +29,23 @@ class CollectionNameField extends StatelessWidget {
   final ValueChanged<String>? onChanged;
   final VoidCallback? onSubmitted;
 
-  const CollectionNameField({super.key, required this.controller, this.errorText, this.onChanged, this.onSubmitted});
+  /// Whether the keyboard comes up with the dialog. Not when there is more in the dialog to
+  /// look at than the name: the keyboard would cover it.
+  final bool autofocus;
+
+  const CollectionNameField({
+    super.key,
+    required this.controller,
+    this.errorText,
+    this.onChanged,
+    this.onSubmitted,
+    this.autofocus = true,
+  });
 
   @override
   Widget build(BuildContext context) => TextField(
     controller: controller,
-    autofocus: true,
+    autofocus: autofocus,
     maxLength: smartCollectionNameMaxLength,
     textCapitalization: TextCapitalization.sentences,
     textInputAction: TextInputAction.done,
