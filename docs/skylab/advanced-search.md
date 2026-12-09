@@ -49,7 +49,7 @@ One place, `SkylabSearchExecutor`, plans every search (search screen and smart c
 |---|---|---|
 | **Server, as upstream** | No fork feature in use: all libraries, no advanced filter, default order | The request upstream sends, one page at a time. Nothing is filtered on the device. |
 | **Device** | The search has no part that needs the server, and a fork feature is in use | One SQL query on the app's database with every condition and the allowed owners. Exact count. Pages of 500. Works offline. |
-| **Server candidates, checked on the device** | Smart text, "similar photos", text recognition or tags are part of the search | The server is asked page by page, in its own order. Each page is filtered by owner and, when there are advanced filters, checked against the database in one query. Scanning continues until a screenful is found, the server runs out, or the budget is spent (4 smart pages of 500, or 5 other pages of 1,000). The screen then says how many results were checked and offers *Keep searching*. |
+| **Server candidates, checked on the device** | Smart text, "similar photos", text recognition or tags are part of the search | The server is asked page by page, in its own order; when the search is limited to one album, about that album only. Each page is filtered by owner and, when there are advanced filters, checked against the database in one query. Scanning continues until a screenful is found, the server runs out, or the budget is spent (4 smart pages of 500, or 5 other pages of 1,000). The screen then says how many results were checked and offers *Keep searching*. |
 
 Rules the code enforces:
 
@@ -161,7 +161,7 @@ Bounds are calendar dates, so a day on which the clocks change is still one day.
 |---|---|---|---|
 | Favourites / not favourites | Limited | Server or device | Favourites are personal: a partner's asset is never a favourite of this account, so "not favourites" includes every partner asset. |
 | In any album / in no album | Full | Server (upstream "not in any album") or device | Albums this account can see: its own and those shared with it. A partner's private albums are unknown, so their assets count as "in no album". |
-| In any of these albums / in none of them | Full | Device | |
+| In any of these albums / in none of them | Full | Device; for a smart search limited to one album, the server | See "Albums" below. |
 | Archived | Limited | Server or device | The upstream display option. Own library only; partners' archived assets are not shared. |
 | Stacked / not stacked | Full | Device | |
 | Has a description / has none | Full | Device | |
@@ -169,14 +169,64 @@ Bounds are calendar dates, so a day on which the clocks change is still one day.
 
 Searching never changes an album, a tag, a rating or any other data.
 
+#### Albums
+
+- **An album is its ID.** A search (and a saved search) stores the album's ID and the name it had
+  then. The name shown is the album's name of today, so a renamed album is still the same album.
+- **An album and a choice of libraries are two restrictions, and both hold.** An album can hold
+  assets of several people.
+  - With chosen libraries the search returns what is in the album *and* belongs to those
+    libraries.
+  - With *All libraries* it returns everything in the album, whoever put it there, also assets of
+    members who are not partners: being able to open an album is what gives access to them, on the
+    album's own page and in the server's own album search alike. Such a person's assets appear
+    with the album only, never in any other search.
+- **Several albums** under "in any of these" mean: in at least one of them.
+- **An album that is gone** (deleted, or no longer shared with the account) is never replaced by
+  anything wider. If it was the only album of the search, the search returns nothing, sends no
+  request, and says which album is missing. If others remain, they are searched and the missing
+  one is named. The album stays in the search until the user takes it out.
+- **Smart search inside an album.** With one album, the server is asked about that album, so the
+  best matches are those *of the album* (not a few album members among the best matches of
+  everything). The server's smart search covers the user's library and the partners shown in the
+  timeline, also inside an album: what other members put into the album is counted and the
+  screen says "N items … smart search does not cover them". With several albums the server would
+  want assets that are in *all* of them, so it is asked about everything and the albums are
+  checked on the device, within the usual scan budget.
+
 ### Order and relevance
 
-| Feature | Support | Notes |
+An order is a field and a direction:
+
+| Field | Directions | Notes |
 |---|---|---|
-| Best match first (smart search) | Full | The default for smart search. |
-| Newest / oldest first, upload date, file name, file size, resolution, duration, rating | Full for device searches | The database returns results in that order. |
-| The same orders for smart, OCR and tag searches | Limited | Date, upload date, file name, resolution and duration can only order the results found so far; the screen says so until everything was checked. File size and rating are not part of what the server returns for a search, so those two fall back to best match first, with a note. |
+| Default | – | Best match first for a smart search, newest first otherwise. |
+| Date taken | newest / oldest first | By the day the timeline shows, then by the moment. |
+| Date uploaded | newest / oldest first | |
+| Date modified | newest / oldest first | The file's own modification time (see "Date and time"). |
+| File name | A to Z / Z to A | Ignoring upper and lower case. |
+| File size | largest / smallest first | |
+| Resolution | highest / lowest first | Pixels (width × height). Megapixels is the same order. |
+| Duration | longest / shortest first | |
+| Rating | highest / lowest first | |
+
+Rules that hold for every field:
+
+- An asset that has **no value** for the field (no rating, unknown size, a photo when ordering by
+  duration) comes **after all assets that have one, in both directions**.
+- Equal assets go newest first, then by ID. The order is therefore total: paging never repeats or
+  drops an asset.
+
+| Search | Support | What the order covers |
+|---|---|---|
+| Answered by the device (no smart text, text in pictures or tags) | Full | **Everything that matches.** The database returns the results in that order, page by page, so the longest video is first even when it is the oldest asset of the library. |
+| Smart search, text in pictures, tags | Limited | **The matches looked at so far.** The server returns its own order (best match first) a page at a time; the app reorders what it has, says so ("Sorted among the best matches looked at so far"), and reorders again when more are loaded. File size, rating and modification time, which a search result does not carry, are read from the device's database. |
 | Minimum relevance | No | Immich v3.4.2 never returns a relevance score: the distance is used for ordering inside the server only. The app does not invent one. |
+
+Why smart search cannot do better: it ranks *every* asset and has no cut-off. "The longest of the
+cat videos" therefore has no exact meaning; what the app can give is "the longest among the N
+best matches", with N growing as more are loaded. Limiting the search to one album makes those N
+the best matches of the album.
 
 ## Screens
 

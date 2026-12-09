@@ -151,6 +151,36 @@ primary key. No index was added. A new index would be a change to upstream's dat
 a migration to carry through every upstream release, and no query here is slow enough to justify
 that. The slowest one a user waits for is the filter sheet's lists, once per opening.
 
+## Release 003 (saved searches with albums and an order)
+
+Measured on 9 December 2026 with the database benchmark (150,000 assets; a small album of 500
+assets of three owners and a large one of 20,000). The simulator probe was not repeated: release
+003 changes how a search is ordered and what an album search asks, not how the app starts,
+scrolls or pages.
+
+| Search limited to an album | Found | First 500 | Exact count |
+|---|---|---|---|
+| Small album, videos, longest first | 39 | 0.7 ms | 0.3 ms |
+| Small album, everything, largest file first | 497 | 4.8 ms | 0.3 ms |
+| Large album, videos, shortest first | 1,633 | 12.7 ms | 7.6 ms |
+| Not in the large album, newest first | 127,360 | 104 ms | 35 ms |
+
+- **An album search starts from the album.** As first written, the statement went through every
+  asset of the libraries and asked "is this one in the album?": 68 ms to find 39 videos among
+  150,000 assets. It now lists the album's assets and looks those up (the owner condition is
+  written so that SQLite does not start from its index on owners): 0.7 ms. The index used is
+  upstream's `idx_remote_album_asset_album_asset`; none was added.
+- Excluding an album still goes through the libraries, as it must.
+- Album names, and the owners of what an album holds, are read once per album search: 0.1 ms and
+  0.2 ms.
+- Ordering a smart search by file size, rating or modification time reads those values for the
+  results at hand from the database: 8.5 ms for 500 results.
+- Every other number of the tables above is unchanged within the spread of a run (for example
+  the fork's timeline of one partner: 17 ms for the buckets, 9 ms for 1,024 assets; "camera make
+  one of two, ISO from 1600": 128 ms; the filter sheet's lists: 369 ms).
+- Ordering by another field costs what the field costs to read: orders on the asset itself
+  (date, name, resolution, duration) need no extra table; file size and rating read the EXIF row.
+
 ## Limits of this check
 
 1. No measurement on a real iPhone. That belongs to acceptance testing on the device.

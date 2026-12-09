@@ -1,0 +1,29 @@
+SkyLab Photos 3.4.2 (30402003) - Saved searches, complete
+
+NEW: Save the whole search
+- Build any search, tap "Save search". The dialog shows what is saved and lets you leave out three parts, each with its own tick box: the libraries, the advanced filters, the order.
+- A saved search needs no text. "All videos of an album, longest first" is filters and an order only.
+- Open it under Albums > Smart collections: everything is restored and the search runs again.
+
+NEW: Albums in a search
+- Search > Advanced > Albums and organisation: limit a search to one or more albums, or exclude albums.
+- With "All libraries" you get everything in the album, whoever added it. With chosen libraries you get what is in the album and belongs to them.
+- A renamed album keeps working. If an album is deleted or no longer shared, the saved search says so and shows nothing instead of searching elsewhere; edit it to choose another album.
+
+NEW: Order in both directions
+- Search > Advanced > Order: date taken, uploaded or modified, file name, file size, resolution, duration, rating, each either way (longest or shortest first, and so on).
+- For searches your iPhone answers itself the order covers everything that matches, not just the first page.
+- Smart search has no cut-off, so there an order is applied to the best matches looked at so far. The app says so.
+
+NEW: Details, Update, Save as new
+- Smart collection > menu > Details: the whole saved search at a glance.
+- Edit search, then choose: "Update" changes the saved search, "Save as new" keeps the old one and adds another.
+
+PLEASE TEST ON THE IPHONE
+1. Search tab, no text. Advanced: choose an album, Media type Videos, Order Duration (longest first). Apply.
+2. Save search (filters and order ticked). Close the app completely.
+3. Reopen, Albums > Smart collections > open it: same videos, longest first.
+4. Add a longer video to that album (in the Immich web app is fine), pull down to refresh: it should now be first.
+- Your saved searches from the last build should all still be there and work as before.
+
+Nothing was changed on the Immich server.

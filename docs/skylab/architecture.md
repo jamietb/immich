@@ -53,7 +53,7 @@ Keep the fork's changes small, separate and easy to find, so that upstream relea
 | `mobile/ios/fastlane/Fastfile` | One `import` of `SkylabFastfile` |
 | `mobile/lib/main.dart` | Deep-link handler accepts the fork's URL scheme |
 | `mobile/ios/Runner/AppDelegate.swift` | One line registering the file picker |
-| `mobile/lib/infrastructure/repositories/search_api.repository.dart` | Optional page size for scoped smart search |
+| `mobile/lib/infrastructure/repositories/search_api.repository.dart` | Two optional values on the search request: a page size for scoped smart search, and an album to limit the search to |
 | `mobile/lib/presentation/pages/search/paginated_search.provider.dart` | Searches run through the fork's executor; stale results dropped; errors reported |
 | `mobile/lib/presentation/pages/search/search.page.dart` | Library chip, Advanced chip, active filters and Save, scope banner, status messages, re-search on changes, loading a saved search |
 | `mobile/lib/providers/infrastructure/timeline.provider.dart` | The main timeline follows the app-wide choice of libraries |

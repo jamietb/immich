@@ -10,6 +10,12 @@ Every change the fork makes on top of upstream Immich is listed here.
 | SL-003 | Saved Searches and Smart Collections | Done, tested | `skylab-v3.4.2-002` | [smart-collections.md](smart-collections.md) |
 | SL-004 | Advanced Search Filters | Done, tested | `skylab-v3.4.2-002` | [advanced-search.md](advanced-search.md) |
 
+## Enhancements to existing features
+
+| Feature | Enhancement | Release | Details |
+|---|---|---|---|
+| SL-003, SL-004 | **Enhanced saved searches.** Save dialog with separate choices for libraries, advanced filters and order, with summaries and the full configuration; details view of a saved search; editing with *Update* and *Save as new*. Order as field and direction for every field (shortest, smallest, oldest, lowest; date modified). Albums: current names, unavailable albums reported and never replaced by a wider search, everything in the album under *All libraries*, smart search limited to the album on the server. Every order also for smart searches (file size, rating and modified date read from the device). Album searches start from the album (68 ms → 0.7 ms on 150,000 assets). | `skylab-v3.4.2-003` (pending) | [smart-collections.md](smart-collections.md), [advanced-search.md](advanced-search.md) |
+
 A release tag in "First release" means that build is on TestFlight. "(pending)" after it means the
 code is merged but not uploaded yet; see [project-status.md](project-status.md).
 

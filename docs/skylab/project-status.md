@@ -1,12 +1,14 @@
 # SkyLab Photos – project status
 
-Last updated: 4 December 2026.
+Last updated: 9 December 2026.
 
 ## Summary
 
-SkyLab Photos is on TestFlight for the internal testers. **Feature Release 002** adds three
+SkyLab Photos is on TestFlight for the internal testers. **Feature Release 002** added three
 features on top of SL-001, all tested against a real Immich v3.4.2 server: the choice of libraries
 for the whole app (SL-002), smart collections (SL-003) and advanced search filters (SL-004).
+**Release 003** completes saved searches: what is saved is chosen and shown, albums and an order
+in either direction are part of it, and every existing saved search keeps working.
 Releases from GitHub still need one credential from the account owner (see "Waiting for the
 account owner").
 
@@ -20,17 +22,58 @@ account owner").
 | SL-003 smart collections | Done and tested. [smart-collections.md](smart-collections.md) |
 | SL-004 advanced search filters | Done and tested. [advanced-search.md](advanced-search.md) |
 | Analysis and format | Clean (`dart analyze --fatal-infos`, `dart format`) |
-| Unit and widget tests | 3,070 passed (1,434 of them the fork's own; release 001 had 1,720 and 84) |
-| Real-server tests (v3.4.2 test server) | 30 passed |
-| Simulator tests of the real app | 6 passed in 4 files (the regression pass five times in a row): the new features (330 filter results compared with the server by asset ID, then the UI), a choice of libraries across sign-out and sign-in, SL-001, and the regression pass over the screens the fork did not change |
+| Unit and widget tests | 3,265 passed (1,629 of them the fork's own; release 002 had 3,070 and 1,434) |
+| Real-server tests (v3.4.2 test server) | 35 passed (5 new: what the server does with an album in a search) |
+| Simulator tests of the real app | 8 passed in 5 files (the regression pass three times in a row): the features of release 002 (330 filter results by asset ID, then the UI), saved searches with albums and an order (50 ordered results, then the whole way through the UI with the album changing on the server), a choice of libraries across sign-out and sign-in (the timeline refills), SL-001, and the screens the fork did not change |
 | Performance against release 001 | No measurable regression; searches within chosen libraries need no server request any more. [performance.md](performance.md) |
 | CI (`SkyLab CI`) | Passes on GitHub: Linux (analysis, format, tests) and macOS (unsigned Release build) |
 | TestFlight, release 001 | 3.4.2 (30402001), tag `skylab-v3.4.2-001`, in internal testing since 4 December 2026 |
+| TestFlight, release 003 | 3.4.2 (30402003), tag `skylab-v3.4.2-003`: all checks passed, being released |
 | TestFlight, release 002 | 3.4.2 (30402002), tag `skylab-v3.4.2-002` on commit `083be681d`: uploaded, processed (VALID), "What to Test" set, available to the internal group "Internal Testies" since 4 December 2026. GitHub release published. |
 | Release from the Mac | Release 002 was one uninterrupted `skylab/release/release.sh` run: checks, 3,070 tests, signed archive, export, validation, upload, processing, notes, tag. 18 minutes. |
 | Release on GitHub | Workflow written; **cannot run yet**: it needs an App Manager API key and the signing identity as secrets |
 | Upstream watch | Workflow written; **not yet exercised** by a real new upstream release |
 | Production server | Never contacted. No change of any kind. |
+
+## Release 003 in short: enhanced saved searches
+
+An enhancement of SL-003 and SL-004, not a new feature. What a tester sees is in
+`skylab/release/notes/skylab-v3.4.2-003.txt`.
+
+| Area | What changed |
+|---|---|
+| Saving | The save dialog shows what is saved and has a tick box each for libraries, advanced filters and order. A search needs no text. *Details* shows a saved search in full. Editing ends in *Update* or *Save as new*. |
+| Order | A field and a direction for every field (also shortest, smallest, oldest, lowest; date modified). Complete for searches the device answers; for smart searches it covers the best matches looked at, and says so. File size, rating and modified date now also order smart searches. |
+| Albums | Stored by ID, shown under today's name. An album and the libraries are two restrictions. An album that is gone is reported and nothing wider is searched. Smart search is limited to the album on the server. |
+| Stored format | Unchanged (version 1). Files as release 002 wrote them are fixtures of a test. |
+
+Decisions:
+
+- **With *All libraries*, an album search returns everything in the album**, also what members
+  who are not partners added. The album gives access, the album page shows them, and the
+  server's own album search returns them. With chosen libraries it is the intersection. Those
+  members' assets appear with the album only.
+- **Smart search has no cut-off**, so "the longest of the cat videos" has no exact meaning. The
+  app orders the best matches it has looked at and says so; it does not pretend otherwise.
+- **No format change for the new orders**: new names in the existing field. A build that does
+  not know an order leaves that saved search alone.
+
+Found on the way:
+
+- A value read from the database as a type the driver cannot give (`num`): caught by the first
+  database test of the new code, before any screen existed.
+- Album searches went through the whole library (68 ms on 150,000 assets); they now start from
+  the album (0.7 ms).
+- The disk filled up: `mobile/.dart_tool/flutter_build` had grown to 9 GB (one build per set of
+  test defines). Cleared; noted in `CLAUDE.md`.
+- The simulator harness could sync only once per run, because it did not set up the background
+  isolates as `main()` does. Fixed in the harness. This also settled release 002's open
+  question about signing in again: the app refills its timeline, and a test now proves it.
+- Upstream's `main.dart` had lost its CRLF line endings in the fork's first commit, making a
+  three-line hook a 650-line diff. Restored.
+- A debug-only Flutter assertion about duplicate hero tags comes from upstream's own tagging
+  scheme when one asset is on screen in two tabs. Release builds are not affected; noted in
+  `CLAUDE.md`.
 
 ## Feature Release 002 in short
 
@@ -202,12 +245,10 @@ background tasks and notifications. Those need a real iPhone.
   collections, which no simulator test can drive; scrolling a real library with the owner badge
   on; and, still open from release 001, camera-roll backup, the share extension, the widget,
   background tasks and notifications.
-- **Signing in again without restarting the app** (acceptance, iPhone): in the simulator test
-  harness upstream's sync does not run again after a second sign-in in the same app session (its
-  background isolate finds no server address), with or without a choice of libraries, so the
-  timeline stays empty there until the app is restarted. Whether the real app does the same
-  could not be checked on a simulator. Check on the iPhone: sign out, sign in, and see that the
-  timeline fills. If it does not, it is upstream's behaviour in v3.4.2 and a restart fixes it.
+- ~~Signing in again without restarting the app~~ Settled on 9 December 2026: it was the test
+  harness, not the app. The harness did not set up the background isolates the way `main()`
+  does, so only the first sync of a test run worked. With that fixed, `signout_ui_test.dart`
+  signs out and in again and the timeline refills with exactly the chosen library.
 - Not built in release 002, by decision or by limit; each is in the capability matrix: picking a
   radius on a map (a place is looked up by name or typed as coordinates instead); frame rate,
   codec, HDR, flash, exposure compensation, "has tags" and a relevance threshold (Immich v3.4.2

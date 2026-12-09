@@ -55,7 +55,7 @@ Against the real test server (see `docs/skylab/partner-search.md`):
 
 ```sh
 cd skylab/test-env && ./up.sh           # Colima profile immich-test
-python3 seed.py && python3 seed_extras.py    # on a fresh server only
+python3 seed.py && python3 seed_extras.py && python3 seed_saved.py   # on a fresh server only, in this order
 python3 expectations.py                 # what each filter must find; again on a new day and after regression_ui_test
 SKYLAB_E2E_MANIFEST=$PWD/.state/manifest.json flutter test test/skylab/e2e   # from mobile/
 python3 e2e-defines.py > .state/e2e-defines.json                             # for the simulator tests
@@ -64,9 +64,11 @@ flutter test integration_test/skylab/features_ui_test.dart -d <simulator> \
 ./down.sh --vm                          # frees 5 GB RAM when done
 ```
 
-Run all four simulator tests before a release, one at a time: `features_ui_test.dart` (SL-002 to
-SL-004, 330 filter results compared with the server by asset ID), `signout_ui_test.dart` (a choice
-of libraries across sign-out and sign-in), `partner_search_ui_test.dart` (SL-001) and
+Run all five simulator tests before a release, one at a time: `features_ui_test.dart` (SL-002 to
+SL-004, 330 filter results compared with the server by asset ID), `saved_search_ui_test.dart`
+(saved searches with albums and an order: 50 ordered results, then the whole way through the UI,
+with the album changing on the server), `signout_ui_test.dart` (a choice of libraries across
+sign-out and sign-in), `partner_search_ui_test.dart` (SL-001) and
 `regression_ui_test.dart` (the screens the fork did not change: timeline, viewer, albums, sharing,
 backup screens, sign-out; run it three times, its sign-out step is where races show). Speed against the released version:
 `docs/skylab/performance.md`.
@@ -90,8 +92,21 @@ hand-written TestFlight notes). See `docs/skylab/release-process.md`.
 - **One search path.** The search screen and smart collections both run through
   `SkylabSearchExecutor`. A new filter goes into `AdvancedCriteria` (strict JSON: unknown keys are
   refused, so old builds never run a saved search with a condition missing), the SQL builder, the
-  sheet, the labels, the capability matrix in `docs/skylab/advanced-search.md` and
-  `skylab/test-env/expectations.py`.
+  sheet, the labels, the capability matrix in `docs/skylab/advanced-search.md`,
+  `skylab/test-env/expectations.py` and the stored example in
+  `mobile/test/skylab/collections/golden_fixture.dart` (a test fails until it is there). A saved
+  search stores the search definition itself: there is no separate list of what can be saved.
+- **Stored names never change meaning.** `SearchSort` values, filter keys and the two JSON files
+  are read by every later build. Add names; never rename or reuse one. The fixtures under
+  `mobile/test/skylab/collections/fixtures/` are files as release 002 wrote them and must keep
+  loading unchanged.
+- **An album and a choice of libraries are two restrictions.** With chosen libraries a search
+  returns what is in the album and belongs to them. With all libraries it returns everything in
+  the album (the album gives access), and those other members' assets appear with the album
+  only. An album that is gone is reported and never replaced by a wider search.
+- **An order is total and says what it covers.** Missing values last in both directions, then
+  newest first, then ID. A device search orders everything that matches; a server-ranked search
+  orders what was looked at so far and the screen says so.
 - **No change to upstream's database schema.** The fork stores its own data in two versioned JSON
   files (`library_scope.json`, `smart_collections.json`) per server and account.
 - **Do not claim what Immich cannot do.** Unsupported filters are disabled rows with the reason.
@@ -124,10 +139,24 @@ hand-written TestFlight notes). See `docs/skylab/release-process.md`.
   for positions it does not have (`RangeError` in `TimelineService`).
 - A provider used by an upstream widget must not need a signed-in session to be read: upstream's
   widget tests build those widgets without one (see `OwnerBadge`, `skylabOwnLibraryShownProvider`).
-- A simulator test may start the app once (`loadApp`) and sign in once if it needs the sync: a
-  second start in the same process opens a second database connection, and after a second
-  sign-in upstream's sync isolate finds no server address. `xcrun simctl uninstall <simulator>
+- Simulator tests start the app through `loadApp` (`integration_test/skylab/skylab_app.dart`),
+  which sets up the background isolates as `main()` does (`workerManagerPatch.init(dynamicSpawning:
+  true, …)`). Without that the isolates are reused, upstream's `Store` in them goes stale, and
+  every sync after the first fails with "unsupported URL". A test that changes something on the
+  server calls `backgroundSyncProvider.syncRemote()` and waits for the database, not for a fixed
+  time. Start the app once per test file. `xcrun simctl uninstall <simulator>
   app.futo.immich.debug` gives a run a clean state after one that died half-way.
+- Upstream tags a thumbnail's hero animation with the index of the active tab. An asset that is
+  on screen in two tabs (top of the timeline and search results) gets the same tag twice, and a
+  debug build asserts on the next page push ("multiple heroes that share the same tag"). Release
+  builds do not. `saved_search_ui_test.dart` takes exactly that assertion away where it can occur.
+- Upstream's `mobile/lib/main.dart` has CRLF line endings. Keep them (an editor or a script that
+  rewrites the file with LF turns a three-line hook into a 650-line diff against upstream).
+- `mobile/.dart_tool/flutter_build` gains about 130 MB for every new set of `--dart-define`
+  values, so simulator test runs fill it. On 9 December 2026 it held 9 GB and the disk was full
+  (tests then hang or fail with "No space left on device"). Delete the folder when space is
+  short; it is rebuilt. Scripts kept in a scratch folder do not survive a few days: the commands
+  in this file are the source.
 - The simulator's debug build is `app.futo.immich.debug`. `flutter test integration_test/…` waits
   for the flutter tool's lock: never run two at once, or one next to `flutter test`.
 - Docker: the active context on the build Mac belongs to another project. The test-env scripts
