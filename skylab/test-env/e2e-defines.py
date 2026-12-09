@@ -40,4 +40,7 @@ print(json.dumps({
     "SKYLAB_E2E_OUTGOING_NAMES": ",".join(users[key]["name"] for key in outgoing),
     # Ground truth for the filter and saved-search tests: absolute path of .state/expectations.json.
     "SKYLAB_E2E_EXPECTATIONS": str(common.STATE_DIR / "expectations.json"),
+    # A second account of the test server (a partner of the user), for tests in which somebody
+    # else changes what is shared: an API key of the disposable server, never of a real one.
+    "SKYLAB_E2E_ALEX_API_KEY": users["alex"]["apiKey"],
 }, indent=2))

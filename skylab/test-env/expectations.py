@@ -5,8 +5,9 @@ named filter case must find. Writes .state/expectations.json.
 
 Usage:  python3 expectations.py [--today YYYY-MM-DD] [--quiet]
 
-Run after seed.py and seed_extras.py, and again whenever the server's data may
-have changed or the day has changed (three cases depend on today's date).
+Run after seed.py, seed_extras.py and seed_saved.py, and again whenever the
+server's data may have changed or the day has changed (three cases depend on
+today's date).
 Standard library only. Nothing here looks at the app: the facts come from the
 server's API and the expected results are computed below in plain Python.
 
@@ -28,6 +29,10 @@ who shares with owner: alex and blake (shown in owner's timeline) and casey
     albums shared with owner) and their contents. An album owner cannot see
     does not exist for owner: its assets have no `albumIds` from it.
   * Partners: GET /partners?direction=shared-with as owner.
+  * An album that is shared with owner can hold assets of somebody whose
+    library owner's app does not sync (evan's video in `sav album videos`).
+    Those are read as owner, through the album. They are not in `assets`;
+    their facts are in `saved.assets`.
 
 expectations.json
 -----------------
@@ -50,8 +55,8 @@ expectations.json
                     visibility, isTrashed, stackId, stackPrimaryAssetId,
                     livePhotoVideoId, isEdited, localDateTime, fileCreatedAt,
                     createdAt (upload), albumIds, exifImageWidth,
-                    exifImageHeight, exifOrientation, timeZone, set ("extras" or
-                    seed.py's set name), edge (set on the deliberately awkward
+                    exifImageHeight, exifOrientation, timeZone, set ("extras",
+                    "saved" or seed.py's set name), edge (set on the deliberately awkward
                     assets), and `derived`: values computed here from the above
                     (extension, megapixels, aspectRatio, orientation,
                     exposureSeconds, takenLocalDate, hasGps, hasCamera,
@@ -62,6 +67,8 @@ expectations.json
   warnings          things a reader should know (also printed)
   problems          why the script exited with status 1; empty when all is well.
                     Do not test against a file that lists problems.
+  saved             saved searches restricted to albums, with sorting (the data
+                    of seed_saved.py); see "Saved searches" below.
 
 Filter format
 -------------
@@ -87,6 +94,9 @@ A filter is a JSON object; every key is a condition and all must hold.
     {"isFavorite": true | false}              as owner sees it
     {"inAnyAlbum": true | false}              albums visible to owner
     {"inAlbum": {"id": "..", "name": ".."}}
+    {"albumsAny": ["albumId", ..]}            in at least one of these albums (used by `saved.cases` only)
+    {"albumsNone": ["albumId", ..]}           in none of these albums; an asset in no album at all matches
+                                              (used by `saved.cases` only)
     {"isStacked": true | false}               member of a stack (primary or not)
     {"hasDescription": true | false}          non-empty description
     {"descriptionContains": "text"}, {"fileNameContains": "text"}   case-insensitive substring
@@ -118,6 +128,74 @@ The script exits with status 1 when a case finds nothing for every owner set
 (the data would not exercise that filter), or when its own results disagree
 with the server: the timeline counts per library, and the server's search for
 the filters the server also offers.
+
+Saved searches (`saved`)
+------------------------
+Everything here is found on the server: the three albums by their names, the
+member who is no partner by comparing the album's users with owner's partner
+lists, circles and squares by the file names the server stores.
+  albums            {videos | mixed | shared: {id, name, ownerId, ownerKey,
+                    users [{userId, name, role}], assetIds (sorted)}}
+  nonPartnerMember  {userId, name, key, assetIds}: the user of `sav album videos`
+                    who is neither owner nor a partner of owner in either
+                    direction, and that user's assets in the three albums
+  assets            {assetId: facts} for every asset that is in one of the three
+                    albums or whose file name starts with `sav_`, the non-partner
+                    member's included: ownerId, ownerKey, originalFileName, type,
+                    albumKeys, timelineVisible, and the values the sort orders use:
+                    fileCreatedAt, localDateTime, takenLocalDate, createdAt,
+                    fileModifiedAt, fileSizeInByte, width, height, pixels,
+                    durationMs, rating
+  sorts             the sixteen values `sort` can have
+  cases             [{name, what, ownerSet, ownerIds, filter, sort,
+                      expectedCount, expectedIds}]
+                    `name` is "<what is searched>/<ownerSet>/<sort>".
+                    expectedIds is the COMPLETE result IN ORDER. `filter` is in
+                    the filter format above. `ownerSet` is one of `ownerSets`, or
+                    "album-members": no owner restriction at all, every asset in
+                    the chosen album(s) whoever owns it (always together with
+                    `albumsAny`); `ownerIds` is null then.
+                    As everywhere else, only assets visible in a normal timeline
+                    are candidates (not archived, not hidden, not in the trash),
+                    and stacks are not collapsed.
+  smart             {query, albumKey, albumId, circleIds, squareIds, otherAlbums}:
+                    no ranking is expected. A smart search for `query` as owner,
+                    restricted to that album, must return every id of circleIds
+                    before every id of squareIds (checked here on each run).
+                    otherAlbums holds the same for the other two albums.
+  serverBehaviour   what the server answered on this run to searches with
+                    `albumIds` (flat fields, as owner): whose assets come back
+                    from /search/metadata and from /search/smart, and whether two
+                    ids mean "in both albums" or "in either"
+
+Sorting (`sort` in saved.cases)
+-------------------------------
+  takenNewest         calendar day of localDateTime (the day the timeline shows),
+                      newest day first; then capture instant (fileCreatedAt, UTC)
+                      newest first; then asset id ascending
+  takenOldest         that day, oldest first; then capture instant oldest first;
+                      then asset id ascending
+  uploadedNewest | uploadedOldest        createdAt (the upload)
+  modifiedNewest | modifiedOldest        fileModifiedAt
+  fileName | fileNameDescending          originalFileName, upper-case ASCII letters
+                                         folded to lower case, compared character
+                                         by character (code points); A to Z first
+                                         for fileName
+  fileSizeLargest | fileSizeSmallest     exifInfo.fileSizeInByte
+  resolutionHighest | resolutionLowest   width x height of the asset as shown (the
+                                         `width` and `height` of `assets`)
+  durationLongest | durationShortest     duration in milliseconds
+  ratingHighest | ratingLowest           exifInfo.rating
+For every order but the two "taken" ones:
+  * Assets are ordered by that value in the direction the name says.
+  * An asset WITHOUT the value comes after all assets that have one, in BOTH
+    directions. Without the value means: no file size, no rating (null), no
+    width or height, no upload or modified time, and for the duration null or
+    0. A picture therefore has no duration and follows every video, in
+    durationLongest as well as in durationShortest.
+  * Assets with equal values, and the assets without the value among
+    themselves, are ordered by capture instant (fileCreatedAt, UTC) newest
+    first, then by asset id ascending (plain string comparison).
 """
 
 from __future__ import annotations
@@ -136,6 +214,32 @@ EARTH_RADIUS_KM = 6371.0088
 # "1 MB" / "100 kB" mean different things in decimal and binary units; an asset inside these bands would
 # make the two file-size cases depend on that choice.
 AMBIGUOUS_SIZE_BANDS = [(100_000, 102_400), (1_000_000, 1_048_576)]
+
+# The data of seed_saved.py, as it is found on the server: the albums by name, the files by the start of their name.
+SAVED_ALBUM_NAMES = {"videos": "sav album videos", "mixed": "sav album mixed", "shared": "sav album shared"}
+SAVED_PREFIX = "sav_"
+SMART_QUERY = "red circle"
+SMART_ALBUM_KEY = "mixed"  # owner's own album; its pictures are all owner's
+SMART_SHAPES = {"circleIds": "red_circle", "squareIds": "blue_square"}  # part of the file name
+ALBUM_MEMBERS = "album-members"  # the owner set without any owner restriction
+# sort name -> (value it orders by, largest first?). The two "taken" orders have rules of their own.
+SORT_FIELDS = {
+    "uploadedNewest": ("uploaded", True),
+    "uploadedOldest": ("uploaded", False),
+    "modifiedNewest": ("modified", True),
+    "modifiedOldest": ("modified", False),
+    "fileName": ("fileName", False),
+    "fileNameDescending": ("fileName", True),
+    "fileSizeLargest": ("fileSize", True),
+    "fileSizeSmallest": ("fileSize", False),
+    "resolutionHighest": ("resolution", True),
+    "resolutionLowest": ("resolution", False),
+    "durationLongest": ("duration", True),
+    "durationShortest": ("duration", False),
+    "ratingHighest": ("rating", True),
+    "ratingLowest": ("rating", False),
+}
+SORTS = ["takenNewest", "takenOldest", *SORT_FIELDS]
 
 
 # --------------------------------------------------------------------------- #
@@ -229,9 +333,13 @@ def collect(manifest: dict, base: str) -> dict:
 
     albums = []
     albums_of: dict[str, list[str]] = {}
+    album_users: dict[str, list[dict]] = {}
+    # Assets in an album owner can read that belong to nobody whose library is synced, as owner reads them.
+    raw_album_only: dict[str, dict] = {}
     for album in owner_api.get("/albums"):
         album_owner = next((u["user"]["id"] for u in album["albumUsers"] if u["role"] == "owner"), None)
-        members = sorted(i["id"] for i in search_all(owner_api, {"albumIds": [album["id"]], "withDeleted": True}))
+        inside = search_all(owner_api, {"albumIds": [album["id"]], "withDeleted": True, "withExif": True})
+        members = sorted(i["id"] for i in inside)
         albums.append(
             {
                 "id": album["id"],
@@ -243,14 +351,18 @@ def collect(manifest: dict, base: str) -> dict:
                 "assetIds": members,
             }
         )
+        album_users[album["id"]] = [{"userId": u["user"]["id"], "name": u["user"]["name"], "role": u["role"]} for u in album["albumUsers"]]
         for asset_id in members:
             albums_of.setdefault(asset_id, []).append(album["id"])
+        raw_album_only.update({i["id"]: i for i in inside if i["ownerId"] not in key_of})
 
     seeded = {a["id"]: a["set"] for a in manifest["assets"]}
     extras = {a["id"]: a for a in manifest.get("extras", {}).get("assets", [])}
+    saved_ids = set(manifest.get("saved", {}).get("assetIds", {}).values())
+    # Names for people outside the synced libraries (the manifest knows every test user).
+    any_key_of = {user["id"]: key for key, user in users.items()}
 
-    assets: dict[str, dict] = {}
-    for asset_id, item in sorted(raw.items()):
+    def record(asset_id: str, item: dict) -> dict:
         exif = item.get("exifInfo") or {}
         name = item["originalFileName"]
         width, height = item["width"], item["height"]
@@ -260,10 +372,10 @@ def collect(manifest: dict, base: str) -> dict:
         description = exif.get("description") or None
         own = item["ownerId"] == owners["owner"]
         stack = stack_of.get(asset_id)
-        assets[asset_id] = {
+        return {
             "id": asset_id,
             "ownerId": item["ownerId"],
-            "ownerKey": key_of[item["ownerId"]],
+            "ownerKey": any_key_of.get(item["ownerId"]),
             "originalFileName": name,
             "type": item["type"],
             "width": width,
@@ -300,7 +412,7 @@ def collect(manifest: dict, base: str) -> dict:
             "exifImageHeight": exif.get("exifImageHeight"),
             "exifOrientation": exif.get("orientation"),
             "timeZone": exif.get("timeZone"),
-            "set": "extras" if asset_id in extras else seeded.get(asset_id),
+            "set": "extras" if asset_id in extras else ("saved" if asset_id in saved_ids else seeded.get(asset_id)),
             "edge": extras[asset_id]["intended"]["edge"] if asset_id in extras else None,
             "derived": {
                 "extension": name.rsplit(".", 1)[1].lower() if "." in name else "",
@@ -317,6 +429,8 @@ def collect(manifest: dict, base: str) -> dict:
             },
         }
 
+    assets = {asset_id: record(asset_id, item) for asset_id, item in sorted(raw.items())}
+
     return {
         "owners": owners,
         "timelinePartners": timeline_partners,
@@ -324,6 +438,10 @@ def collect(manifest: dict, base: str) -> dict:
         "stacks": stacks,
         "stackChildIds": sorted(i for s in stacks for i in s["assetIds"] if i != s["primaryAssetId"]),
         "assets": assets,
+        # For the `saved` part only; main() does not write these three as they are.
+        "raw": {**raw_album_only, **raw},
+        "albumOnlyAssets": {asset_id: record(asset_id, item) for asset_id, item in sorted(raw_album_only.items())},
+        "albumUsers": album_users,
     }
 
 
@@ -403,6 +521,10 @@ def condition_holds(asset: dict, key: str, want, today: dt.date) -> bool:
         return bool(asset["albumIds"]) == want
     if key == "inAlbum":
         return want["id"] in asset["albumIds"]
+    if key == "albumsAny":
+        return any(album_id in asset["albumIds"] for album_id in want)
+    if key == "albumsNone":
+        return not any(album_id in asset["albumIds"] for album_id in want)
     if key == "isStacked":
         return (asset["stackId"] is not None) == want
     if key == "hasDescription":
@@ -646,6 +768,350 @@ def cross_check(owner_api: Api, records: list[dict], manifest: dict, data: dict)
     return problems
 
 
+# --------------------------------------------------------------------------- #
+# Saved searches: albums and sorting
+# --------------------------------------------------------------------------- #
+
+
+def instant(text: str | None) -> dt.datetime | None:
+    """A server timestamp ("2022-07-01T16:00:00.000Z") as a point in time."""
+    return dt.datetime.fromisoformat(text.replace("Z", "+00:00")) if text else None
+
+
+def ascii_lower(text: str) -> str:
+    """Folds A-Z to a-z and leaves every other character alone."""
+    return "".join(chr(ord(c) + 32) if "A" <= c <= "Z" else c for c in text)
+
+
+def sort_values(item: dict) -> dict:
+    """What the sort orders look at, straight from the asset as the server returns it. None = the asset has no such value."""
+    exif = item.get("exifInfo") or {}
+    width, height = item.get("width"), item.get("height")
+    return {
+        "id": item["id"],
+        "taken": instant(item["fileCreatedAt"]),
+        "localDay": item["localDateTime"][:10],
+        "uploaded": instant(item.get("createdAt")),
+        "modified": instant(item.get("fileModifiedAt")),
+        "fileName": ascii_lower(item["originalFileName"]),
+        "fileSize": exif.get("fileSizeInByte"),
+        "resolution": width * height if width and height else None,
+        "duration": item.get("duration") or None,  # null and 0 both mean "no duration"
+        "rating": exif.get("rating"),
+    }
+
+
+def sort_ids(values: list[dict], sort: str) -> list[str]:
+    """The ordering rules of "Sorting" at the top, one stable pass per rule, the last rule first."""
+    by_id = sorted(values, key=lambda v: v["id"])
+    if sort == "takenOldest":
+        oldest_first = sorted(by_id, key=lambda v: v["taken"])
+        return [v["id"] for v in sorted(oldest_first, key=lambda v: v["localDay"])]
+    # Python's sort keeps the order of equal elements with reverse=True too.
+    newest_first = sorted(by_id, key=lambda v: v["taken"], reverse=True)
+    if sort == "takenNewest":
+        return [v["id"] for v in sorted(newest_first, key=lambda v: v["localDay"], reverse=True)]
+    field, largest_first = SORT_FIELDS[sort]
+    with_value = sorted((v for v in newest_first if v[field] is not None), key=lambda v: v[field], reverse=largest_first)
+    without_value = [v for v in newest_first if v[field] is None]
+    return [v["id"] for v in with_value + without_value]
+
+
+def build_saved(manifest: dict, data: dict, owner_sets: dict, owner_api: Api, today: dt.date) -> tuple[dict, list[str], list[str]]:
+    """The `saved` part of the file. Returns (saved, problems, lines to print)."""
+    problems: list[str] = []
+    notes: list[str] = []
+    owners = data["owners"]
+    everything = {**data["albumOnlyAssets"], **data["assets"]}  # records in the format the filters read
+    values = {asset_id: sort_values(item) for asset_id, item in data["raw"].items()}
+
+    def name_of(asset_id: str) -> str:
+        return everything[asset_id]["originalFileName"]
+
+    # --- The three albums, found by name ---------------------------------------
+    albums: dict[str, dict] = {}
+    for key, name in SAVED_ALBUM_NAMES.items():
+        found = [a for a in data["albums"] if a["albumName"] == name]
+        if len(found) != 1:
+            raise SystemExit(f"owner should see exactly one album called {name!r}, found {len(found)}; run python3 seed_saved.py first")
+        albums[key] = {
+            "id": found[0]["id"],
+            "name": name,
+            "ownerId": found[0]["ownerId"],
+            "ownerKey": found[0]["ownerKey"],
+            "users": data["albumUsers"][found[0]["id"]],
+            "assetIds": found[0]["assetIds"],
+        }
+    videos_id, mixed_id, shared_id = (albums[key]["id"] for key in ("videos", "mixed", "shared"))
+
+    # --- The member who is no partner of owner in either direction ----------------
+    partner_ids = {p["id"] for direction in ("shared-with", "shared-by") for p in owner_api.get("/partners", direction=direction)}
+    outsiders = [u for u in albums["videos"]["users"] if u["userId"] != owners["owner"] and u["userId"] not in partner_ids]
+    if len(outsiders) != 1:
+        raise SystemExit(f"{SAVED_ALBUM_NAMES['videos']!r} should have exactly one user who is no partner of owner, found {len(outsiders)}; run python3 seed_saved.py")
+    member = outsiders[0]
+    member_key = next((key for key, user in manifest["users"].items() if user["id"] == member["userId"]), None)
+    in_albums = sorted({asset_id for album in albums.values() for asset_id in album["assetIds"]})
+    member_assets = [asset_id for asset_id in in_albums if everything[asset_id]["ownerId"] == member["userId"]]
+
+    def facts(asset_id: str) -> dict:
+        asset, value, item = everything[asset_id], values[asset_id], data["raw"][asset_id]
+        return {
+            "id": asset_id,
+            "ownerId": asset["ownerId"],
+            "ownerKey": asset["ownerKey"],
+            "originalFileName": asset["originalFileName"],
+            "type": asset["type"],
+            "albumKeys": [key for key, album in albums.items() if album["id"] in asset["albumIds"]],
+            "timelineVisible": asset["derived"]["timelineVisible"],
+            "fileCreatedAt": item["fileCreatedAt"],
+            "localDateTime": item["localDateTime"],
+            "takenLocalDate": value["localDay"],
+            "createdAt": item.get("createdAt"),
+            "fileModifiedAt": item.get("fileModifiedAt"),
+            "fileSizeInByte": value["fileSize"],
+            "width": asset["width"],
+            "height": asset["height"],
+            "pixels": value["resolution"],
+            "durationMs": item.get("duration"),
+            "rating": value["rating"],
+        }
+
+    named_sav = [asset_id for asset_id, asset in everything.items() if asset["originalFileName"].startswith(SAVED_PREFIX)]
+    saved_assets = {asset_id: facts(asset_id) for asset_id in sorted({*in_albums, *named_sav})}
+
+    # --- The cases ---------------------------------------------------------------
+    cases: list[dict] = []
+
+    def case(name: str, owner_set: str, sort: str, flt: dict, what: str) -> list[str]:
+        if sort not in SORTS:
+            raise ValueError(f"unknown sort {sort!r}")
+        keys = None if owner_set == ALBUM_MEMBERS else owner_sets[owner_set]
+        if keys is None and "albumsAny" not in flt:
+            raise ValueError(f"{name}: {ALBUM_MEMBERS} needs an albumsAny condition")
+        chosen = [a for a in everything.values() if (keys is None or a["ownerKey"] in keys) and in_scope(a, "timeline") and matches(a, flt, today)]
+        ids = sort_ids([values[a["id"]] for a in chosen], sort)
+        cases.append(
+            {
+                "name": f"{name}/{owner_set}/{sort}",
+                "what": what,
+                "ownerSet": owner_set,
+                "ownerIds": None if keys is None else [owners[k] for k in keys],
+                "filter": flt,
+                "sort": sort,
+                "expectedCount": len(ids),
+                "expectedIds": ids,
+            }
+        )
+        return ids
+
+    whose = {
+        ALBUM_MEMBERS: "whoever the owner is",
+        "owner": "owner's own only",
+        "alex": "alex's only",
+        "owner+alex": "owner's and alex's only",
+        "timeline": "of owner and the partners shown in the timeline only",
+    }
+    by_duration = {"durationLongest": "longest first", "durationShortest": "shortest first"}
+
+    # 1 and 2: the videos of the videos album, for everybody in it and for the usual libraries.
+    album_videos = {"albumsAny": [videos_id], "type": "VIDEO"}
+    for owner_set in (ALBUM_MEMBERS, "owner", "alex", "owner+alex", "timeline"):
+        for sort, order in by_duration.items():
+            case("videos-album-videos", owner_set, sort, album_videos, f"Videos in '{SAVED_ALBUM_NAMES['videos']}', {whose[owner_set]}, {order}.")
+
+    # 3: a shortest and a longest duration. Bounds are inclusive; one video sits exactly on each bound.
+    for sort, order in by_duration.items():
+        case("videos-album-min-6s", ALBUM_MEMBERS, sort, {**album_videos, "durationSeconds": {"min": 6}},
+             f"Videos in '{SAVED_ALBUM_NAMES['videos']}' of at least 6 s (the 6 s video is the non-partner member's and counts), {order}.")
+    for sort, order in by_duration.items():
+        case("videos-album-max-8s", ALBUM_MEMBERS, sort, {**album_videos, "durationSeconds": {"max": 8}},
+             f"Videos in '{SAVED_ALBUM_NAMES['videos']}' of at most 8 s (the 8 s video counts), {order}.")
+    for owner_set in (ALBUM_MEMBERS, "timeline"):
+        case("videos-album-6s-to-14s", owner_set, "durationShortest", {**album_videos, "durationSeconds": {"min": 6, "max": 14}},
+             f"Videos in '{SAVED_ALBUM_NAMES['videos']}' of 6 to 14 s, {whose[owner_set]}, shortest first.")
+
+    # 4: two albums, an asset in either counts (three videos are in both and must appear once).
+    either = {"albumsAny": [videos_id, mixed_id]}
+    two = f"Everything in '{SAVED_ALBUM_NAMES['videos']}' or '{SAVED_ALBUM_NAMES['mixed']}' (in at least one of them)"
+    orders = {
+        "fileSizeLargest": "largest file first",
+        "fileSizeSmallest": "smallest file first",
+        "resolutionHighest": "most pixels first (several videos have equal pixel counts: those are ordered by capture instant, newest first)",
+        "takenOldest": "oldest calendar day first",
+        "fileName": "by file name from A to Z ignoring case (blake's files are tagged BK in upper case)",
+    }
+    for owner_set in (ALBUM_MEMBERS, "owner"):
+        for sort, order in orders.items():
+            case("videos-or-mixed", owner_set, sort, either, f"{two}, {whose[owner_set]}, {order}.")
+
+    # 5: in one album and not in another. Pictures have no duration: they follow the videos in both directions.
+    only_videos = {"albumsAny": [videos_id], "albumsNone": [mixed_id]}
+    one = f"Everything in '{SAVED_ALBUM_NAMES['videos']}' that is not in '{SAVED_ALBUM_NAMES['mixed']}'"
+    case("videos-not-mixed", ALBUM_MEMBERS, "takenNewest", only_videos, f"{one}, whoever the owner is, newest calendar day first.")
+    case("videos-not-mixed", ALBUM_MEMBERS, "durationLongest", only_videos, f"{one}, whoever the owner is, longest first; the pictures come last, newest first.")
+    case("videos-not-mixed", ALBUM_MEMBERS, "durationShortest", only_videos, f"{one}, whoever the owner is, shortest first; the pictures still come last, newest first.")
+    case("videos-not-mixed", "owner", "takenNewest", only_videos, f"{one}, owner's own only, newest calendar day first.")
+
+    # 6: outside an album, and in no album at all. p1 is newer than p2 by calendar day and older by instant.
+    sav = {"fileNameContains": SAVED_PREFIX}
+    case("sav-not-in-videos", "owner", "takenNewest", {**sav, "albumsNone": [videos_id]},
+         f"Owner's assets named {SAVED_PREFIX} that are not in '{SAVED_ALBUM_NAMES['videos']}' (in another album or in none), newest calendar day first.")
+    case("sav-not-in-videos", "owner", "takenOldest", {**sav, "albumsNone": [videos_id]},
+         f"Owner's assets named {SAVED_PREFIX} that are not in '{SAVED_ALBUM_NAMES['videos']}', oldest calendar day first.")
+    no_album = case("sav-in-no-album", "owner", "takenNewest", {**sav, "inAnyAlbum": False},
+                    f"Owner's assets named {SAVED_PREFIX} that are in no album owner can see, newest calendar day first.")
+
+    # 7: an album of somebody else that is shared with owner.
+    in_shared = {"albumsAny": [shared_id]}
+    shared_results = {
+        owner_set: case("shared-album", owner_set, "takenNewest", in_shared,
+                        f"Everything in '{SAVED_ALBUM_NAMES['shared']}' (alex's album, shared with owner), {whose[owner_set]}, newest calendar day first.")
+        for owner_set in (ALBUM_MEMBERS, "alex", "timeline", "owner")
+    }
+    case("shared-album", ALBUM_MEMBERS, "fileName", in_shared,
+         f"Everything in '{SAVED_ALBUM_NAMES['shared']}', whoever the owner is, by file name ignoring case: alex's (sav_ax_) before blake's (sav_BK_).")
+
+    # 8: no album at all. The longest video is the oldest asset, so it is first here and last in a date order.
+    all_videos = case("all-videos", "timeline", "durationLongest", {"type": "VIDEO"},
+                      "Every video of owner and the partners shown in the timeline, longest first; equal durations are ordered by capture instant, newest first.")
+    all_owner = case("everything", "owner", "durationLongest", {},
+                     "Every asset of owner, longest first: the videos, then the pictures (no duration) newest first.")
+    all_owner_by_date = case("everything", "owner", "takenNewest", {}, "Every asset of owner, newest calendar day first: more than 1,000 assets, the longest video is the last one.")
+
+    # The orders not used above, on the two albums of 4, and the ratings on the extras (no sav_ asset is rated).
+    more = {
+        "uploadedNewest": "last uploaded first",
+        "uploadedOldest": "first uploaded first",
+        "modifiedNewest": "last modified first (fileModifiedAt; every sav_ file has a modified time of its own)",
+        "modifiedOldest": "first modified first (fileModifiedAt)",
+        "fileNameDescending": "by file name from Z to A ignoring case",
+        "resolutionLowest": "fewest pixels first (equal pixel counts are ordered by capture instant, newest first)",
+        "ratingHighest": "highest rating first; none of them is rated, so this is capture instant newest first, then id",
+    }
+    for sort, order in more.items():
+        case("videos-or-mixed", ALBUM_MEMBERS, sort, either, f"{two}, whoever the owner is, {order}.")
+    for sort, order in {"ratingHighest": "highest rating first", "ratingLowest": "lowest rating first"}.items():
+        case("adv-names", "timeline", sort, {"fileNameContains": "adv_"},
+             f"Assets named adv_ of owner and the partners shown in the timeline, {order}; the unrated ones come last, newest first.")
+
+    # --- What the brief promises about this data, checked on what was just computed -----------
+    by_name = {c["name"]: c for c in cases}
+    member_videos = by_name[f"videos-album-videos/{ALBUM_MEMBERS}/durationLongest"]["expectedIds"]
+    durations = sorted(values[i]["duration"] or 0 for i in member_videos)
+    video_owners = sorted({everything[i]["ownerKey"] or everything[i]["ownerId"] for i in member_videos})
+    if len(member_videos) < 9 or any(b - a < 1000 for a, b in zip(durations, durations[1:])) or not durations or durations[0] <= 0:
+        problems.append(f"'{SAVED_ALBUM_NAMES['videos']}' should hold at least 9 videos with durations at least 1 s apart; the server has {durations} ms")
+    if len(video_owners) < 4:
+        problems.append(f"'{SAVED_ALBUM_NAMES['videos']}' should hold videos of four owners, found {video_owners}")
+    if member_videos:
+        first = member_videos[0]
+        oldest = min(member_videos, key=lambda i: (values[i]["taken"], i))
+        if first != oldest or everything[first]["ownerKey"] != "owner":
+            problems.append(f"the longest video of '{SAVED_ALBUM_NAMES['videos']}' ({name_of(first)}) should be owner's and the oldest video there (that is {name_of(oldest)})")
+        else:
+            notes.append(f"longest video in '{SAVED_ALBUM_NAMES['videos']}': {name_of(first)} ({values[first]['duration']} ms), owner's, and the oldest of its "
+                         f"{len(member_videos)} videos (taken {data['raw'][first]['fileCreatedAt']}); shortest: {name_of(member_videos[-1])} ({values[member_videos[-1]]['duration']} ms)")
+        own_sav_videos = [i for i in all_owner if everything[i]["type"] == "VIDEO" and name_of(i).startswith(SAVED_PREFIX)]
+        newer = sum(values[i]["taken"] > values[first]["taken"] for i in all_owner)
+        if not all_owner or not own_sav_videos or all_owner[0] != own_sav_videos[0] or all_owner[0] != first:
+            problems.append(f"owner's assets sorted by duration should start with owner's longest {SAVED_PREFIX} video")
+        elif newer != len(all_owner) - 1 or all_owner_by_date[-1] != first:
+            problems.append(f"{name_of(first)} should be the oldest of owner's assets; {len(all_owner) - 1 - newer} are not newer than it")
+        elif newer <= 1000:
+            problems.append(f"only {newer} of owner's assets are newer than {name_of(first)}; more than 1,000 are wanted")
+        else:
+            notes.append(f"owner's assets, longest first: {name_of(first)} is first although it is owner's oldest asset; {newer} of owner's {len(all_owner)} assets are newer, "
+                         "so a newest-first listing has it last")
+        if all_videos and all_videos[0] != first:
+            problems.append(f"the videos of the timeline libraries sorted by duration should start with {name_of(first)}, not {name_of(all_videos[0])}")
+    owner_in_shared = [i for i in albums["shared"]["assetIds"] if everything[i]["ownerKey"] == "owner" and everything[i]["derived"]["timelineVisible"]]
+    if bool(shared_results["owner"]) != bool(owner_in_shared):
+        problems.append(f"'{SAVED_ALBUM_NAMES['shared']}' for owner alone: {len(shared_results['owner'])} expected, but owner has {len(owner_in_shared)} assets in it")
+    notes.append(f"'{SAVED_ALBUM_NAMES['shared']}': {len(shared_results[ALBUM_MEMBERS])} assets for everybody in it, {len(shared_results['alex'])} of alex, "
+                 f"{len(shared_results['timeline'])} in the timeline libraries, {len(shared_results['owner'])} of owner")
+    mixed_assets = [everything[i] for i in albums["mixed"]["assetIds"]]
+    mixed_videos = [a for a in mixed_assets if a["type"] == "VIDEO"]
+    mixed_pictures = [a for a in mixed_assets if a["type"] == "IMAGE"]
+    if len(mixed_videos) != 3 or any(a["ownerKey"] != "owner" or videos_id not in a["albumIds"] for a in mixed_videos):
+        problems.append(f"'{SAVED_ALBUM_NAMES['mixed']}' should hold three of owner's videos that are also in '{SAVED_ALBUM_NAMES['videos']}'")
+    if len(mixed_pictures) != 3 or any(a["albumIds"] != [mixed_id] for a in mixed_pictures):
+        problems.append(f"'{SAVED_ALBUM_NAMES['mixed']}' should hold three pictures that are in no other album")
+    if len(no_album) < 2:
+        problems.append(f"at least two of owner's {SAVED_PREFIX} assets should be in no album, found {len(no_album)}")
+    empty = [c["name"] for c in cases if not c["expectedIds"] and c["name"] != "shared-album/owner/takenNewest"]
+    if empty:
+        problems.append(f"cases without any result: {empty}")
+
+    # --- The server's own answers to searches with albumIds (flat fields, as owner) ----------------
+    def owner_keys(ids) -> list[str]:
+        return sorted({everything[i]["ownerKey"] or everything[i]["ownerId"] if i in everything else "?" for i in ids})
+
+    def kind_of_match(got: set[str], both: set[str], either_one: set[str]) -> str:
+        return "both" if got == both else ("either" if got == either_one else "other")
+
+    visible = {asset_id for asset_id, asset in everything.items() if asset["derived"]["timelineVisible"]}
+    in_album = {key: set(album["assetIds"]) & visible for key, album in albums.items()}
+    searchable = {asset_id for asset_id in visible if everything[asset_id]["ownerKey"] in owner_sets["timeline"]}
+    behaviour: dict = {}
+    for key, album in albums.items():
+        got = {i["id"] for i in search_all(owner_api, {"albumIds": [album["id"]], "visibility": "timeline"})}
+        if got != in_album[key]:
+            problems.append(f"server disagrees: /search/metadata with albumIds of '{album['name']}' finds {len(got)} assets, expected {len(in_album[key])}")
+    request = {"albumIds": [videos_id], "type": "VIDEO", "size": 100}
+    got = [i["id"] for i in owner_api.post("/search/metadata", request)["assets"]["items"]]
+    behaviour["metadataOneAlbum"] = {"request": request, "count": len(got), "ownersReturned": owner_keys(got),
+                                     "returnsEveryMembersAssets": set(got) == set(member_videos)}
+    request = {"albumIds": [videos_id, mixed_id], "size": 100}
+    got = {i["id"] for i in owner_api.post("/search/metadata", request)["assets"]["items"]}
+    behaviour["metadataTwoAlbums"] = {"request": request, "count": len(got), "assetsIn": kind_of_match(got, in_album["videos"] & in_album["mixed"], in_album["videos"] | in_album["mixed"])}
+
+    smart: dict = {"query": SMART_QUERY}
+    try:
+        request = {"query": SMART_QUERY, "albumIds": [videos_id], "size": 100}
+        got = [i["id"] for i in owner_api.post("/search/smart", request)["assets"]["items"]]
+        behaviour["smartOneAlbum"] = {"request": request, "count": len(got), "ownersReturned": owner_keys(got),
+                                      "ownersLeftOut": owner_keys(in_album["videos"] - set(got)),
+                                      "returnsOnlyOwnerAndTimelinePartners": set(got) == in_album["videos"] & searchable}
+        request = {"query": SMART_QUERY, "albumIds": [videos_id, mixed_id], "size": 100}
+        got = {i["id"] for i in owner_api.post("/search/smart", request)["assets"]["items"]}
+        behaviour["smartTwoAlbums"] = {"request": request, "count": len(got),
+                                       "assetsIn": kind_of_match(got, in_album["videos"] & in_album["mixed"] & searchable, (in_album["videos"] | in_album["mixed"]) & searchable)}
+
+        # Circles before squares, inside each album. Which picture shows what is read from the file names on the server.
+        others = []
+        for key, album in albums.items():
+            shapes = {field: sorted(i for i in in_album[key] & searchable if word in ascii_lower(name_of(i))) for field, word in SMART_SHAPES.items()}
+            order = [i["id"] for i in owner_api.post("/search/smart", {"query": SMART_QUERY, "albumIds": [album["id"]], "size": 100})["assets"]["items"]]
+            lost = [name_of(i) for i in shapes["circleIds"] + shapes["squareIds"] if i not in order]
+            if not shapes["circleIds"] or not shapes["squareIds"]:
+                problems.append(f"'{album['name']}' should hold pictures named red_circle and blue_square")
+            elif lost:
+                problems.append(f"smart search '{SMART_QUERY}' in '{album['name']}' does not return {lost}")
+            elif max(order.index(i) for i in shapes["circleIds"]) > min(order.index(i) for i in shapes["squareIds"]):
+                problems.append(f"smart search '{SMART_QUERY}' in '{album['name']}' does not rank every circle before every square: {[name_of(i) for i in order]}")
+            notes.append(f"smart '{SMART_QUERY}' in '{album['name']}' as owner: " + ", ".join(name_of(i) if i in everything else i for i in order))
+            entry = {"albumKey": key, "albumId": album["id"], **shapes}
+            if key == SMART_ALBUM_KEY:
+                smart.update(entry)
+            else:
+                others.append(entry)
+        smart["otherAlbums"] = others
+    except ApiError as e:
+        problems.append(f"smart search with albumIds failed (is the machine-learning container running?): {e}")
+
+    saved = {
+        "albums": albums,
+        "nonPartnerMember": {"userId": member["userId"], "name": member["name"], "key": member_key, "assetIds": member_assets},
+        "sorts": SORTS,
+        "smart": smart,
+        "serverBehaviour": behaviour,
+        "assets": saved_assets,
+        "cases": cases,
+    }
+    return saved, problems, notes
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--today", type=dt.date.fromisoformat, default=dt.date.today(), help="day for the 'last N days' and 'on this day' cases (default: today on this host)")
@@ -712,8 +1178,14 @@ def main() -> None:
             f"the extras' relative dates were set for {manifest['extras'].get('referenceDay')}, the cases are computed for {today}: "
             "run seed_extras.py again to move them"
         )
-    cross = cross_check(Api(base, api_key=manifest["users"]["owner"]["apiKey"]), records, manifest, data)
+    owner_api = Api(base, api_key=manifest["users"]["owner"]["apiKey"])
+    cross = cross_check(owner_api, records, manifest, data)
     problems = [f"no asset in any owner set for case {name}" for name in empty] + [f"server disagrees: {line}" for line in cross]
+    try:
+        saved, saved_problems, saved_notes = build_saved(manifest, data, owner_sets, owner_api, today)
+    except ApiError as e:
+        raise SystemExit(f"could not read the server: {e}") from None
+    problems += [f"saved: {line}" for line in saved_problems]
 
     out = {
         "generatedAt": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -737,6 +1209,7 @@ def main() -> None:
         "problems": problems,
         "assets": assets,
         "cases": records,
+        "saved": saved,
     }
     EXPECTATIONS_PATH.write_text(json.dumps(out, indent=1))
 
@@ -770,6 +1243,31 @@ def main() -> None:
             print(f"  - {line}")
     else:
         print(f"cross-check: the server's timeline counts (each library, stacks collapsed, archive, trash) and its own search ({len(SERVER_CROSS_CHECKS) + 2} filters) agree")
+
+    # --- saved searches: albums and sorting ---
+    print()
+    if not args.quiet:
+        names = {asset_id: fact["originalFileName"] for asset_id, fact in saved["assets"].items()}
+        names.update({asset_id: asset["originalFileName"] for asset_id, asset in assets.items()})
+        width = max(len(c["name"]) for c in saved["cases"])
+        print(f"{'saved case':{width}s}  count  first .. last")
+        for c in saved["cases"]:
+            ids = c["expectedIds"]
+            ends = "" if not ids else (names[ids[0]] if len(ids) == 1 else f"{names[ids[0]]} .. {names[ids[-1]]}")
+            print(f"{c['name']:{width}s}  {c['expectedCount']:>5d}  {ends}")
+        print()
+    member = saved["nonPartnerMember"]
+    print(f"saved: {len(saved['cases'])} cases; albums " + ", ".join(f"{key} = '{a['name']}' ({len(a['assetIds'])} assets)" for key, a in saved["albums"].items()))
+    print(f"saved: the member who is no partner of owner is {member['name']} ({member['key']}), with {len(member['assetIds'])} asset(s) in the albums")
+    for line in saved_notes:
+        print(f"saved: {line}")
+    for name, seen in saved["serverBehaviour"].items():
+        print(f"saved: server, {name}: " + ", ".join(f"{k}={v}" for k, v in seen.items() if k != "request"))
+    if saved_problems:
+        failed = True
+        print("FAILED: the saved-search data or the server's answers are not what they should be:")
+        for line in saved_problems:
+            print(f"  - {line}")
     sys.exit(1 if failed else 0)
 
 

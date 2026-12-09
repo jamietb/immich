@@ -5,7 +5,11 @@ and assets. It exists to test the mobile feature "filter search results by
 library owner" (own library vs. specific shared partner libraries). An optional
 second data set, the [extras](#extras-library-choice-saved-searches-advanced-filters),
 adds what the app-wide library choice, saved searches and advanced filters need,
-together with a ground-truth file that says what each filter must find.
+together with a ground-truth file that says what each filter must find. A third
+one, the [saved set](#saved-searches-in-albums-with-sorting), adds videos of
+different lengths, pictures of different sizes and three albums for saved
+searches that are restricted to albums and sorted, with the expected results in
+order.
 
 Everything here is dummy data. Never point these scripts at a real server:
 `common.py` refuses any URL that is not loopback, and `seed.py` refuses a server
@@ -47,7 +51,8 @@ context is what it was at start (restoring it with a warning if not).
 python3 seed.py      # create users, partner shares, assets; wait for jobs; write .state/manifest.json
 python3 verify.py    # what does `owner` see? prints results grouped by owner key, exit 1 on failure
 python3 seed_extras.py   # after seed.py: add the `adv_` assets, albums, stack, ratings ...; adds `extras` to the manifest
-python3 expectations.py  # after seed_extras.py: read the server, write .state/expectations.json, print the case table
+python3 seed_saved.py    # after seed_extras.py: add the `sav_` videos, pictures and albums; adds `saved` to the manifest
+python3 expectations.py  # after seed_saved.py: read the server, write .state/expectations.json, print the case tables
 python3 e2e-defines.py > .state/e2e-defines.json   # values for the simulator tests (--dart-define-from-file)
 python3 count-proxy.py   # optional: 127.0.0.1:2290 -> 2283, counts the app's requests (GET /__count); see docs/skylab/performance.md
 ./down.sh            # stop + remove containers (data kept)
@@ -56,18 +61,26 @@ python3 count-proxy.py   # optional: 127.0.0.1:2290 -> 2283, counts the app's re
 ./reset.sh --all     # same, and wipe the ML model cache too
 ```
 
+`e2e-defines.py` also writes `SKYLAB_E2E_ALEX_API_KEY`: an API key of the test server's partner
+account, for the simulator test in which somebody else stops sharing an album
+(`mobile/integration_test/skylab/saved_search_ui_test.dart`). That test changes albums on the
+server (adds and removes a video, renames an album, creates and deletes two throwaway albums) and
+puts everything back; run `python3 expectations.py` again after a run that was interrupted.
+
 After `./reset.sh` run `python3 seed.py` again. User ids, asset ids and API keys
 change on every reset, so always read them from the manifest.
 
-The full order is `seed.py`, `seed_extras.py`, `expectations.py`, `e2e-defines.py`.
-`seed.py` rewrites the manifest without the `extras` key, so run `seed_extras.py`
-after it every time (about 15 seconds when nothing is new). Run `expectations.py`
-again whenever the server's data may have changed (a test that creates an album,
-for example) and on every new day: three of its cases depend on today's date.
+The full order is `seed.py`, `seed_extras.py`, `seed_saved.py`, `expectations.py`,
+`e2e-defines.py`. `seed.py` rewrites the manifest without the `extras` and `saved`
+keys, so run `seed_extras.py` and `seed_saved.py` after it every time (about 15
+seconds each when nothing is new). Run `expectations.py` again whenever the
+server's data may have changed (a test that creates an album, for example) and on
+every new day: three of its cases depend on today's date. On a new day run
+`seed_extras.py` first: it moves the extras' relative dates.
 
-`seed.py` and `seed_extras.py` need Pillow and piexif; they create `.venv/` and
-re-execute themselves there when they are missing. `verify.py`, `expectations.py`
-and `e2e-defines.py` are standard library only.
+`seed.py`, `seed_extras.py` and `seed_saved.py` need Pillow and piexif; they create
+`.venv/` and re-execute themselves there when they are missing. `verify.py`,
+`expectations.py` and `e2e-defines.py` are standard library only.
 
 A full `seed.py` run on a fresh server takes about 4-5 minutes on this Mac:
 uploads and metadata are done within the first minute, the rest is the server
@@ -77,8 +90,8 @@ assets (the very first run also downloads the ML models into `model-cache`). Run
 
 Files: `docker-compose.yml` + `.env` (stack), `env.sh` (shared by the shell
 scripts), `common.py` (API client + constants shared by the Python scripts),
-`seed_extras.py` + `expectations.py` (the extras, see below), `e2e-defines.py`,
-`requirements.txt`. Generated output lives in `.state/` (manifest,
+`seed_extras.py` + `expectations.py` (the extras, see below), `seed_saved.py`
+(the saved set, see below), `e2e-defines.py`, `requirements.txt`. Generated output lives in `.state/` (manifest,
 `expectations.json`, `e2e-defines.json` and the generated image and video
 files), which is gitignored.
 
@@ -97,7 +110,7 @@ Password for every account: `skylab-test-password`
 | blake | blake@skylab.test | Blake Partner | shares with owner, owner set `inTimeline=true` (Partner B) |
 | casey | casey@skylab.test | Casey Hidden | shares with owner, `inTimeline=false`: shared but not searchable |
 | frankie | frankie@skylab.test | Frankie Outgoing | owner shares WITH frankie; frankie does not share back |
-| evan | evan@skylab.test | Evan Stranger | no sharing at all |
+| evan | evan@skylab.test | Evan Stranger | no partner sharing at all; after `seed_saved.py` a member of owner's `sav album videos` |
 | dana | dana@skylab.test | Dana Solo | no partners in either direction; log in as dana for the "no partners" case |
 
 Search as `owner` must return assets of **owner, alex, blake** only.
@@ -118,6 +131,11 @@ Search as `owner` must return assets of **owner, alex, blake** only.
   `server{}` (what the server stored) and `serverDiffersFromIntended[]`; plus `albums[]`, `stacks[]`,
   `livePhotos[]`, `relativeDates{}`, `referenceDay`, `cameras`, `lenses`, `descriptionWord`, `radius`, `guards`.
   The extras are deliberately **not** in `assets[]` or `counts`: older tests compare search results with those.
+- `saved` (written by `seed_saved.py`, absent until it has run): `albumIds{videos, mixed, shared}`,
+  `assetIds{<file name>: id}`, `nonPartnerMember{user, userId, name}`, `albums{<key>: id, name, owner, sharedWith[],
+  assetIds[], assetNames[]}`, `assets[]` (like the extras': `intended{}`, `server{}`, `serverDiffersFromIntended[]`),
+  `uploadOrder[]`, `guards`, `checkedOnServer{}` (what the script asked the server at the end). Not in `assets[]`
+  or `counts` either.
 
 ## Assets
 
@@ -258,6 +276,100 @@ description, file name, Live Photo).
 
 `e2e-defines.py` passes the file's absolute path to the simulator tests as `SKYLAB_E2E_EXPECTATIONS`.
 
+## Saved searches in albums, with sorting
+
+`seed_saved.py` adds 19 assets whose file names start with `sav_` (tags `ow`, `ax`, `BK`, `ev`) and three
+albums. It is idempotent like `seed_extras.py`; `python3 seed_saved.py --dry-run` prints the catalogue with
+sizes, dates and albums. The catalogue is the `catalogue()` function.
+
+| file | who | what | taken (UTC) | albums |
+|---|---|---|---|---|
+| `sav_ow_v2_22s.mp4` | owner | 22 s, 320x180 | 2012-03-04 | videos, mixed |
+| `sav_ax_v2_17s.mp4` | alex | 17 s, 320x240 | 2022-08-19 | videos, shared |
+| `sav_ow_v4_14s.mp4` | owner | 14 s, 426x240 | 2025-02-11 | videos |
+| `sav_BK_v1_11s.mp4` | blake | 11 s, 240x426 | 2017-10-23 | videos, shared |
+| `sav_ow_v1_8s.mp4` | owner | 8 s, 480x270 | 2020-04-27 | videos, mixed |
+| `sav_ev_v1_6s.mp4` | evan | 6 s, 640x360 | 2023-06-18 | videos |
+| `sav_ax_v1_4s.mp4` | alex | 4 s, 256x144 | 2018-01-16 | videos, shared |
+| `sav_ow_v5_3s.mp4` | owner | 3 s, 320x180 | 2024-03-09 | videos, mixed |
+| `sav_ow_v3_2s.mp4` | owner | 2 s, 480x270 | 2026-05-21 | videos |
+| `sav_ow_p1_red_circle.jpg` | owner | 1600x1200, 60 kB | 2022-07-01 16:00 (2 July at UTC+9) | mixed |
+| `sav_ow_p2_blue_square.jpg` | owner | 1280x960, 25 kB | 2022-07-01 20:00 | mixed |
+| `sav_ow_p3_red_circle.webp` | owner | 900x900, 9 kB | 2022-07-01 09:00 | mixed |
+| `sav_ow_p4_blue_square.tif` | owner | 600x450, 810 kB | 2019-05-05 | videos |
+| `sav_ow_p5_red_circle.jpeg` | owner | 2048x1536, 115 kB | 2016-09-12 | none |
+| `sav_ow_p6_blue_square.webp` | owner | 1000x750, 2 kB | 2025-08-30 | none |
+| `sav_ax_p1_red_circle.jpg` | alex | 1200x900, 31 kB | 2021-03-17 | shared, videos |
+| `sav_ax_p2_blue_square.tif` | alex | 1100x1100, 3.6 MB | 2023-11-02 | shared |
+| `sav_BK_p1_blue_square.jpg` | blake | 1920x1080, 45 kB | 2018-10-07 | shared |
+| `sav_BK_p2_red_circle.webp` | blake | 720x720, 7 kB | 2024-06-21 | shared |
+
+- **Videos**: nine durations, each at least a second from the next. The longest is owner's and is the oldest
+  asset on the server, so it is first in "longest first" and last in a newest-first listing of owner's
+  1,260 assets; the shortest is owner's and the newest of the nine. The dates in between do not follow the
+  durations. Some videos share a pixel count (a landscape and a portrait one among them).
+- **Pictures**: ten pixel counts and ten clearly different file sizes that do not follow the pixel counts.
+  A red circle or a blue square on plain white and nothing else, for smart search inside an album.
+- **Albums**: `sav album videos` (owner's; alex is a viewer, evan an editor) holds all nine videos, of four
+  owners, and two pictures. `sav album mixed` (owner's, not shared) holds three of owner's videos that are
+  also in the videos album and three pictures that are in no other album. `sav album shared` (alex's; owner
+  is a viewer, blake an editor) holds every `sav_` asset of alex and blake. Two of owner's pictures are in
+  no album.
+- **evan** is the member who is no partner of owner: no partner share in either direction (frankie receives
+  owner's library; dana's assets are counted by `verify.py`). His video can only be added by himself, which
+  is why he is an editor; the same goes for blake's assets in alex's album.
+- **Made awkward on purpose**: blake's tag is upper case (`sav_BK_`), so a name order that looks at case
+  differs from the case-insensitive one. `sav_ow_p1` is newer than `sav_ow_p2` by calendar day (UTC+9) and
+  older by instant. Every file has a `fileModifiedAt` of its own (the upload's modified time), and the files
+  are uploaded one at a time in an order that follows neither date, duration nor name, so "uploaded" and
+  "modified" are orders of their own.
+
+**What the saved set stays away from.** No `sav_` asset has a description, a rating, a favourite flag, a
+position or camera data; none is a PNG; no file name contains a word the older checks search for (`GUARDS`
+in `seed_saved.py`, which takes over those of `seed_extras.py` and adds `adv`, `lantern`, `quartz` and
+`harbour`); alex gets nothing taken in 2019; no video is 1 or 5 seconds long and no file is close to 100 kB
+or 1 MB. The script checks all of this against what the server stored, and also that the first 200 smart
+results for `red circle` still hold fewer of alex's assets than `assets[]` lists for alex (an older test
+needs that). What does change: the 67 older cases of `expectations.py` are computed from the server, so the
+generic ones (`all`, `type-video`, `in-any-album`, `no-camera` ...) gain the `sav_` assets that match them;
+`uploaded-recently` is about the day of the newest upload and therefore about the `sav_` assets alone once
+they are the newest; the timeline counts in `e2e-defines.json` grow (regenerate it); and `verify.py` still
+passes every check, but the smart-search ranks it prints are different, because the new red circles are
+the best matches for `red circle`.
+
+`seed_saved.py` waits for every job queue except `notifications`: sharing an album queues e-mail jobs that
+the server holds back for several minutes and that change no asset. A `seed_extras.py` or `seed.py` run
+started within those minutes waits for them.
+
+### `saved` in expectations.json
+
+`expectations.py` finds the three albums by name, the non-partner member by comparing the album's users
+with owner's partner lists, and writes under the top-level key `saved`:
+
+- `albums.{videos,mixed,shared}`: `id`, `name`, `ownerId`, `ownerKey`, `users[]`, `assetIds[]`;
+- `nonPartnerMember`: `userId`, `name`, `key`, `assetIds[]`;
+- `assets`: the facts of the 19 `sav_` assets by id, evan's video included (it is not in the top-level
+  `assets`, which holds the libraries owner's app syncs), with the values the sort orders use;
+- `sorts`: the sixteen sort names;
+- `cases`: 50 cases `{name, what, ownerSet, ownerIds, filter, sort, expectedCount, expectedIds}`, where
+  `expectedIds` is the complete result in order. `filter` is the filter format of the older cases plus
+  `albumsAny` and `albumsNone` (lists of album ids). `ownerSet` is one of the older owner sets or
+  `album-members`: every asset in the chosen albums whoever owns it (`ownerIds` is `null`);
+- `smart`: `query` (`red circle`), `albumKey` (`mixed`), `albumId`, `circleIds`, `squareIds`, and the same for
+  the other two albums in `otherAlbums`. No ranking is expected: a smart search inside the album must return
+  every circle before every square, which the script checks on the server on every run;
+- `serverBehaviour`: what the server answered to searches with `albumIds` on this run.
+
+The sort orders and their rules (an asset without the value comes last in both directions, a picture has
+no duration, ties go by capture instant newest first and then by id, "taken" goes by the calendar day of
+`localDateTime`) are in the header of `expectations.py`. The cases cover: the videos of the videos album
+by duration for everybody in it and for `owner`, `alex`, `owner+alex` and `timeline`; a shortest and a
+longest duration; two albums at once (an asset in either counts) by file size, pixels, date and name; in
+one album and not in another; outside an album and in no album; alex's shared album (empty for `owner`
+alone); every video and every asset of owner by duration without any album; and the remaining orders.
+The script exits with 1, and lists the reason in `problems`, when the data is not what `seed_saved.py`
+makes, when the server's own search with `albumIds` disagrees, or when a circle does not rank before a square.
+
 ## Verified state (2026-12-01, after `./reset.sh` + `seed.py` + `verify.py`)
 
 All default server settings; nothing in the system config was changed. No failed jobs.
@@ -285,6 +397,24 @@ All default server settings; nothing in the system config was changed. No failed
 - `expectations.py`: 67 cases for 5 library sets, none empty everywhere; its results agree with the server's
   timeline counts for all four libraries and with the server's own search for the 14 filters the server also has.
 - Moving the relative dates was tried with `seed_extras.py --today 2026-12-10` and back.
+
+### Saved set (2026-12-09, on the same server, after `seed_extras.py` + `seed_saved.py` + `expectations.py`)
+
+- All 19 files were stored as the catalogue asks (`saved.serverDiffersFromIntended` is empty), no failed
+  jobs; the server let evan add his video to owner's album and blake add his assets to alex's. A second
+  `seed_saved.py` run uploads nothing and changes nothing, and so does `seed_extras.py` after it.
+- `expectations.py`: 67 older cases and 50 saved cases, `problems` empty. The older cases changed only by
+  the `sav_` assets that match them, except `uploaded-recently` (see above) and the cases that follow the
+  day (`on-this-day`, `taken-december` through a relative date).
+- Smart search for `red circle` as owner inside an album: `mixed` returns circle, circle, square, then the
+  three videos; `shared` circle, circle, square, square, then the videos; `videos` alex's circle, a video,
+  owner's square, then the other videos, without evan's.
+- `verify.py`: all checks pass and everything but the smart-search part prints as before. For `red circle`
+  the five `sav_` red circles are now results 1 to 5 (blake, alex, owner, owner, owner), the six older
+  `*red-circle*` files moved from ranks 1, 2, 11, 14, 36, 70 to 6, 7, 16, 19, 41, 75, and page 1 holds
+  owner 88 / alex 6 / blake 6. The first 200 results hold 8 assets of alex (the older e2e test needs fewer than 22)
+  and no blue square.
+- `e2e-defines.json`: timeline 1329, owner 1258, alex 38, blake 33.
 
 ## API notes for v3.4.2 (things that differ from older Immich)
 
@@ -326,6 +456,20 @@ Found while building the extras (2026-12-04):
 - A partner's favourite flag is never shown to another user: `isFavorite` is `false` on the asset as read by
   anyone else, and the mobile sync sends `false` for partner assets (`server/src/repositories/sync.repository.ts`).
   A rating set by the partner is visible.
+Found while building the saved set (2026-12-09), all with the flat fields and as the album's owner or a member:
+
+- `POST /search/metadata` with `albumIds` returns the assets of **every** owner in the album, also of a user
+  who is no partner (the server skips its usual "own and timeline partners" restriction when `albumIds` is
+  set and checks album access instead). `POST /search/smart` with `albumIds` keeps that restriction: it
+  returns the album's assets of the user and of the partners shown in the timeline only.
+- Two ids in `albumIds` mean "in both albums", for both endpoints. "In either" needs one request per album.
+- Album roles: `PUT /albums/{id}/users` accepts a user who is no partner. An `editor` can add own assets with
+  `PUT /albums/{id}/assets`; the album's owner cannot add an asset of somebody who does not share with them
+  (`success: false, error: "no_permission"`).
+- `fileModifiedAt` stays what the upload sent, also after metadata extraction; `duration` is `null` for a picture.
+- Sharing an album and adding assets to a shared album queue `notifications` jobs that stay `delayed` for
+  several minutes.
+
 - `POST /sync/stream` (what the app syncs from) wants a session token, not an API key, according to the server
   source. Tried once with owner's session token: it sent the partner rows and then nothing for two minutes, so
   `expectations.py` reads the REST API instead. Not investigated further.

@@ -2,7 +2,7 @@
 # Wipe the test server's data and bring up a fresh, empty instance.
 #   ./reset.sh         wipe uploads + database (keeps the ML model cache), start again
 #   ./reset.sh --all   also wipe the ML model cache (models are re-downloaded)
-# Afterwards run: python3 seed.py, then python3 seed_extras.py and python3 expectations.py
+# Afterwards run: python3 seed.py, then python3 seed_extras.py, python3 seed_saved.py and python3 expectations.py
 set -euo pipefail
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/env.sh"
 
@@ -29,4 +29,4 @@ rm -f "${TEST_ENV_DIR}/.state/manifest.json" "${TEST_ENV_DIR}/.state/expectation
 dc up -d --remove-orphans
 wait_for_server
 echo
-echo "Fresh server. Seed it with: python3 ${TEST_ENV_DIR}/seed.py   (then seed_extras.py and expectations.py)"
+echo "Fresh server. Seed it with: python3 ${TEST_ENV_DIR}/seed.py   (then seed_extras.py, seed_saved.py and expectations.py)"
