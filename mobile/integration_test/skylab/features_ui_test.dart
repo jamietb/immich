@@ -22,7 +22,6 @@ import 'package:immich_mobile/domain/models/asset/base_asset.model.dart';
 import 'package:immich_mobile/domain/models/store.model.dart';
 // ignore: library_prefixes
 import 'package:immich_mobile/entities/store.entity.dart' as dbStore;
-import 'package:immich_mobile/models/search/search_filter.model.dart';
 import 'package:immich_mobile/presentation/pages/dev/main_timeline.page.dart';
 import 'package:immich_mobile/presentation/pages/search/paginated_search.provider.dart';
 import 'package:immich_mobile/presentation/widgets/asset_viewer/asset_viewer.page.dart';
@@ -38,7 +37,6 @@ import 'package:immich_mobile/skylab/partner_search/library_scope.model.dart';
 import 'package:immich_mobile/skylab/partner_search/library_scope.provider.dart';
 import 'package:immich_mobile/skylab/partner_search/library_scope_store.dart';
 import 'package:immich_mobile/skylab/search/advanced_criteria.dart';
-import 'package:immich_mobile/skylab/search/date_criterion.dart';
 import 'package:immich_mobile/skylab/search/local_search.dart';
 import 'package:immich_mobile/skylab/search/search.providers.dart';
 import 'package:immich_mobile/skylab/search/search_session.provider.dart';
@@ -48,203 +46,13 @@ import 'package:immich_mobile/widgets/common/search_field.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../test_utils/general_helper.dart';
+import 'expectation_queries.dart';
 import 'skylab_app.dart';
 
 const _expectationsPath = String.fromEnvironment('SKYLAB_E2E_EXPECTATIONS');
 const _timelineCount = int.fromEnvironment('SKYLAB_E2E_TIMELINE_COUNT');
 
 const _keptCollection = 'Kept across a restart';
-
-NumRange _range(Object? json) {
-  final range = json! as Map;
-  if (range.containsKey('equals')) {
-    final value = (range['equals'] as num).toDouble();
-    return NumRange(min: value, max: value);
-  }
-  return NumRange(min: (range['min'] as num?)?.toDouble(), max: (range['max'] as num?)?.toDouble());
-}
-
-DateTime _day(String text) => DateTime.parse('${text}T00:00:00Z');
-
-/// Turns one filter of `expectations.json` into the app's own query, or returns
-/// null for a condition the app does not offer in that form.
-SkylabQuery? _translate(Map<String, dynamic> filter, {required String scope, required DateTime today}) {
-  if (scope == 'trash') {
-    return null;
-  }
-  var base = emptySearchFilter();
-  var advanced = AdvancedCriteria.none;
-  if (scope == 'archive') {
-    base = base.copyWith(display: const SearchDisplayFilters(isNotInAlbum: false, isArchive: true, isFavorite: false));
-  }
-
-  AdvancedCriteria media(MediaCriteria Function(MediaCriteria media) change) =>
-      advanced.copyWith(media: change(advanced.media));
-  AdvancedCriteria camera(CameraCriteria Function(CameraCriteria camera) change) =>
-      advanced.copyWith(camera: change(advanced.camera));
-  AdvancedCriteria location(LocationCriteria Function(LocationCriteria location) change) =>
-      advanced.copyWith(location: change(advanced.location));
-  AdvancedCriteria organisation(OrganisationCriteria Function(OrganisationCriteria organisation) change) =>
-      advanced.copyWith(organisation: change(advanced.organisation));
-  AdvancedCriteria taken(DateCriterion criterion) => advanced.copyWith(
-    dates: [
-      ...advanced.dates,
-      DateFilter(criterion: criterion),
-    ],
-  );
-  String text(Object? json) => (json! as Map)['equals'] as String;
-
-  for (final MapEntry(:key, :value) in filter.entries) {
-    switch (key) {
-      case 'type':
-        advanced = media((m) => m.copyWith(kinds: {value == 'VIDEO' ? MediaKind.video : MediaKind.photo}));
-      case 'extensionIn':
-        advanced = media((m) => m.copyWith(extensions: (value as List).cast<String>().toSet()));
-      case 'megapixels':
-        advanced = media((m) => m.copyWith(megapixels: _range(value)));
-      case 'width':
-        advanced = media((m) => m.copyWith(width: _range(value)));
-      case 'height':
-        advanced = media((m) => m.copyWith(height: _range(value)));
-      case 'orientation':
-        advanced = media((m) => m.copyWith(orientations: {PictureOrientation.values.byName(value as String)}));
-      case 'aspectRatio':
-        final ratio = (value['value'] as num).toDouble();
-        final tolerance = (value['tolerance'] as num).toDouble();
-        advanced = media(
-          (m) => m.copyWith(
-            aspectRatio: NumRange(min: ratio - tolerance, max: ratio + tolerance),
-          ),
-        );
-      case 'fileSizeBytes':
-        advanced = media((m) => m.copyWith(fileSize: _range(value)));
-      case 'durationSeconds':
-        advanced = media((m) => m.copyWith(duration: _range(value)));
-      case 'make':
-        advanced = camera((c) => c.copyWith(makes: {text(value)}));
-      case 'model':
-        advanced = camera((c) => c.copyWith(models: {text(value)}));
-      case 'lensModel':
-        advanced = camera((c) => c.copyWith(lenses: {text(value)}));
-      case 'iso':
-        advanced = camera((c) => c.copyWith(iso: _range(value)));
-      case 'fNumber':
-        advanced = camera((c) => c.copyWith(aperture: _range(value)));
-      case 'focalLength':
-        advanced = camera((c) => c.copyWith(focalLength: _range(value)));
-      case 'exposureSeconds':
-        advanced = camera((c) => c.copyWith(exposure: _range(value)));
-      case 'hasCamera':
-        advanced = camera((c) => c.copyWith(hasCameraInfo: () => value as bool));
-      case 'city':
-        advanced = location((l) => l.copyWith(cities: {text(value)}));
-      case 'state':
-        advanced = location((l) => l.copyWith(states: {text(value)}));
-      case 'country':
-        advanced = location((l) => l.copyWith(countries: {text(value)}));
-      case 'hasGps':
-        advanced = location((l) => l.copyWith(hasGps: () => value as bool));
-      case 'withinKm':
-        advanced = location(
-          (l) => l.copyWith(
-            near: () => GeoRadius(
-              latitude: (value['latitude'] as num).toDouble(),
-              longitude: (value['longitude'] as num).toDouble(),
-              kilometres: (value['radiusKm'] as num).toDouble(),
-            ),
-          ),
-        );
-      case 'takenYear':
-        advanced = taken(CalendarDates(years: [value as int]));
-      case 'takenMonth':
-        advanced = taken(CalendarDates(months: [value as int]));
-      case 'takenBeforeYear':
-        advanced = taken(FixedDates(end: DateTime.utc((value as int) - 1, 12, 31)));
-      case 'takenWithinDays':
-        // "today - N days <= taken date <= today": N + 1 calendar days, both ends included.
-        advanced = taken(
-          FixedDates(
-            start: today.subtract(Duration(days: value as int)),
-            end: today,
-          ),
-        );
-      case 'onThisDay':
-        advanced = taken(const OnThisDay());
-      case 'uploadedOnOrAfter':
-        advanced = advanced.copyWith(
-          dates: [
-            ...advanced.dates,
-            DateFilter(
-              field: DateField.uploaded,
-              criterion: FixedDates(start: _day(value as String)),
-            ),
-          ],
-        );
-      case 'isFavorite':
-        advanced = organisation((o) => o.copyWith(favourite: () => value as bool));
-      case 'inAnyAlbum':
-        advanced = organisation((o) => o.copyWith(inAnyAlbum: () => value as bool));
-      case 'inAlbum':
-        advanced = organisation(
-          (o) => o.copyWith(
-            albumsAny: [NamedRef(id: value['id'] as String, name: value['name'] as String)],
-          ),
-        );
-      case 'isStacked':
-        advanced = organisation((o) => o.copyWith(stacked: () => value as bool));
-      case 'hasDescription':
-        advanced = organisation((o) => o.copyWith(hasDescription: () => value as bool));
-      case 'rating':
-        advanced = organisation((o) => o.copyWith(rating: _range(value)));
-      case 'descriptionContains':
-        base = base.copyWith(description: value as String);
-      case 'fileNameContains':
-        base = base.copyWith(filename: value as String);
-      case 'likelyScreenshot':
-        advanced = media((m) => m.copyWith(screenshot: () => value as bool));
-      case 'isLivePhoto':
-        advanced = media((m) => m.copyWith(livePhoto: () => value as bool));
-      case 'isEdited':
-        advanced = media((m) => m.copyWith(edited: () => value as bool));
-      case 'not':
-        final inner = (value as Map).cast<String, dynamic>();
-        if (inner.length != 1) {
-          return null;
-        }
-        final innerValue = inner.values.single;
-        switch (inner.keys.single) {
-          case 'likelyScreenshot':
-            advanced = media((m) => m.copyWith(screenshot: () => !(innerValue as bool)));
-          case 'inAlbum':
-            advanced = organisation(
-              (o) => o.copyWith(
-                albumsNone: [NamedRef(id: innerValue['id'] as String, name: innerValue['name'] as String)],
-              ),
-            );
-          case 'fileNameContains':
-            // The app's exclusion looks at the file name and the description; the test data
-            // has no description with this word, so the two mean the same here.
-            advanced = advanced.copyWith(keywords: KeywordCriteria(exclude: [innerValue as String]));
-          default:
-            return null;
-        }
-      default:
-        return null;
-    }
-  }
-  return SkylabQuery(base: base, advanced: advanced);
-}
-
-Future<Set<String>> _allIds(LocalAssetSearch search, LocalSearchRequest request) async {
-  final ids = <String>{};
-  for (var offset = 0; ; offset += 500) {
-    final page = await search.page(request, offset: offset, limit: 500);
-    ids.addAll(page.map((asset) => asset.id));
-    if (page.length < 500) {
-      return ids;
-    }
-  }
-}
 
 Finder _tab(IconData icon) => find.descendant(of: find.byType(NavigationBar), matching: find.byIcon(icon));
 
@@ -269,7 +77,7 @@ void main() async {
       final owners = (expectations['owners'] as Map).cast<String, String>();
       final facts = (expectations['assets'] as Map).cast<String, dynamic>();
       final cases = (expectations['cases'] as List).cast<Map<String, dynamic>>();
-      final today = _day(expectations['today'] as String);
+      final today = expectationDay(expectations['today'] as String);
       final ownerId = owners['owner']!;
       final alexId = owners['alex']!;
       final blakeId = owners['blake']!;
@@ -309,7 +117,7 @@ void main() async {
       // EXIF, albums and stacks arrive after the assets. Wait for a case that needs each of them.
       for (final gate in ['make-apple/timeline', 'in-any-album/owner+alex', 'stacked/owner', 'make-canon/casey']) {
         final gateCase = caseNamed(gate);
-        final query = _translate(
+        final query = translateExpectation(
           (gateCase['filter'] as Map).cast<String, dynamic>(),
           scope: gateCase['scope'] as String,
           today: today,
@@ -333,7 +141,7 @@ void main() async {
       var checked = 0;
       for (final testCase in cases) {
         final name = testCase['name'] as String;
-        final query = _translate(
+        final query = translateExpectation(
           (testCase['filter'] as Map).cast<String, dynamic>(),
           scope: testCase['scope'] as String,
           today: today,
@@ -344,7 +152,7 @@ void main() async {
         }
         final ownerIds = (testCase['ownerIds'] as List).cast<String>();
         final expected = (testCase['expectedIds'] as List).cast<String>().toSet();
-        final found = await _allIds(search, request(query, ownerIds));
+        final found = await allMatchingIds(search, request(query, ownerIds));
         final count = await search.count(request(query, ownerIds));
         checked++;
 
@@ -557,7 +365,14 @@ void main() async {
       await waitForFinder(tester, find.byKey(const Key('skylab_collection_save_dialog')));
       await tester.enterText(find.byKey(const Key('skylab_collection_name_field')), 'Long partner videos');
       await tester.pump(const Duration(milliseconds: 300));
-      await tapWhenReady(tester, find.byKey(const Key('skylab_collection_save_follow')));
+      // The search had libraries of its own, so "Libraries" starts ticked; unticked, the saved
+      // search follows the libraries shown in the app.
+      final keepLibraries = find.byKey(const Key('skylab_save_keep_libraries'));
+      if (tester.widget<CheckboxListTile>(keepLibraries).value ?? false) {
+        await tapWhenReady(tester, keepLibraries);
+      }
+      expect(tester.widget<CheckboxListTile>(keepLibraries).value, isFalse);
+      expect(tester.widget<CheckboxListTile>(find.byKey(const Key('skylab_save_keep_filters'))).value, isTrue);
       await checkpoint(tester, '46-save-search');
       await tapWhenReady(tester, find.byKey(const Key('skylab_collection_save')));
       await waitFor(

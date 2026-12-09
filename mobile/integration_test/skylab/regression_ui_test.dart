@@ -297,7 +297,16 @@ void main() async {
 
         await tester.pump(const Duration(milliseconds: 600));
         await _leave(tester, RemoteAlbumPage);
-        await waitForFinder(tester, _within(AlbumsPage, find.text(albumName)));
+        // The list builds its rows as they come on screen, and the test server has more albums
+        // than fit: scroll until the new one is there.
+        await waitForFinder(tester, find.byType(AlbumsPage));
+        final inList = _within(AlbumsPage, find.text(albumName));
+        final albumsScroll = _within(AlbumsPage, find.byType(Scrollable)).first;
+        for (var i = 0; i < 30 && !tester.any(inList); i++) {
+          await tester.drag(albumsScroll, const Offset(0, -300));
+          await tester.pump(const Duration(milliseconds: 250));
+        }
+        await waitForFinder(tester, inList, seconds: 30);
         await checkpoint(tester, '27-album-list');
 
         // --- Library: shared links and partners -------------------------------------------------------

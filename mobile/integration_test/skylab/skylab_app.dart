@@ -5,6 +5,7 @@
 
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 import 'dart:ui' as ui;
 
 import 'package:easy_localization/easy_localization.dart';
@@ -22,6 +23,7 @@ import 'package:immich_mobile/main.dart' as app;
 import 'package:immich_mobile/providers/background_sync.provider.dart';
 import 'package:immich_mobile/providers/gallery_permission.provider.dart';
 import 'package:immich_mobile/utils/bootstrap.dart';
+import 'package:immich_mobile/wm_executor.dart';
 import 'package:immich_ui/immich_ui.dart';
 
 const e2eServer = String.fromEnvironment('SKYLAB_E2E_SERVER');
@@ -169,6 +171,10 @@ class _ServerOnlySync extends BackgroundSyncManager {
 /// Starts the real app, signed out, like `ImmichTestHelper.loadApp`.
 Future<void> loadApp(WidgetTester tester) async {
   await EasyLocalization.ensureInitialized();
+  // As `main()` does. Without it the background isolates are kept and reused, and upstream's
+  // `Store` (a value that is read once per isolate) then points at a store that the previous
+  // task closed: every sync after the first one fails for want of a server address.
+  await workerManagerPatch.init(dynamicSpawning: true, isolatesCount: max(Platform.numberOfProcessors - 1, 5));
   final (dataController, apiService) = await Bootstrap.initDomain();
   await dbStore.Store.clear();
   await tester.pumpWidget(

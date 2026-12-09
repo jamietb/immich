@@ -8,9 +8,7 @@
 // "nobody shares any more": the stored choice has to be the same afterwards, and after signing
 // in again the timeline must hold the chosen library and at no moment anything else.
 //
-// The app is started once and stays the same app throughout, as on a phone. (Starting it a
-// second time inside one test process opens a second database connection, and the sync then
-// does not reach the screens.)
+// The app is started once and stays the same app throughout, as on a phone.
 
 import 'dart:convert';
 import 'dart:io';
@@ -28,9 +26,6 @@ import 'package:immich_mobile/providers/infrastructure/timeline.provider.dart';
 import 'package:immich_mobile/skylab/partner_search/library_scope.model.dart';
 import 'package:immich_mobile/skylab/partner_search/library_scope.provider.dart';
 import 'package:immich_mobile/skylab/partner_search/library_scope_store.dart';
-import 'package:immich_mobile/skylab/search/local_search.dart';
-import 'package:immich_mobile/skylab/search/search.providers.dart';
-import 'package:immich_mobile/skylab/search/skylab_query.dart';
 import 'package:immich_mobile/widgets/common/user_circle_avatar.dart';
 import 'package:immich_ui/immich_ui.dart';
 import 'package:path_provider/path_provider.dart';
@@ -113,38 +108,34 @@ void main() async {
     await waitFor(tester, () => root.read(skylabLibraryPrefsProvider).loaded, 'the stored choices');
     expect(root.read(skylabLibraryPrefsProvider).prefs.global, onlyAlex);
 
-    // From here on the timeline may only ever hold assets of the chosen library. How many of
-    // them are back depends on the sync, which in this test harness does not run again after a
-    // second sign-in (upstream's sync isolate finds no server address; the same happens with
-    // all libraries shown, so it is not the choice of libraries). The count is therefore
-    // "the chosen library's assets that are in the database", which may be none.
+    // The server confirms that the partner still shares, the sync brings the library back, and
+    // at no moment does the timeline hold anything but the chosen library.
     final scope = root.read(skylabGlobalScopeProvider);
-    expect(scope.problem, ScopeProblem.none, reason: 'the server confirmed that the partner still shares');
+    expect(scope.problem, ScopeProblem.none);
     expect(scope.ownerIds, {alexId});
     expect(root.read(skylabLibraryPrefsProvider).removedLibraryNames, isEmpty);
 
     var most = 0;
-    for (var i = 0; i < 60; i++) {
-      await tester.pump(const Duration(milliseconds: 250));
+    await waitFor(
+      tester,
+      () {
+        final total = timelineTotal();
+        most = total > most ? total : most;
+        return total == alexTimeline.length;
+      },
+      () => 'the partner\'s ${alexTimeline.length} assets after signing in again (it holds ${timelineTotal()})',
+      seconds: 300,
+    );
+    // Let the sync finish, still watching.
+    for (var i = 0; i < 25; i++) {
+      await tester.pump(const Duration(milliseconds: 200));
       final total = timelineTotal();
       most = total > most ? total : most;
     }
-    expect(most, lessThanOrEqualTo(alexTimeline.length), reason: 'never more than the chosen library');
-    final request = LocalSearchRequest(
-      query: SkylabQuery.empty(),
-      ownerIds: {alexId},
-      currentUserId: owners['owner']!,
-      now: DateTime.now(),
-    );
-    final inDatabase = await root.read(skylabLocalSearchProvider).count(request);
-    expect(timelineTotal(), inDatabase, reason: 'the timeline shows the chosen library and nothing else');
-    if (timelineTotal() > 0) {
-      final shown = await root.read(timelineServiceProvider).loadAssets(0, timelineTotal());
-      expect(shown.map((asset) => (asset as RemoteAsset).ownerId).toSet(), {alexId});
-      expect(alexTimeline.containsAll(shown.map((asset) => (asset as RemoteAsset).id)), isTrue);
-    }
-    // ignore: avoid_print
-    print('SKYLAB_SIGNOUT after signing in again the timeline holds ${timelineTotal()} of ${alexTimeline.length}');
+    expect(most, alexTimeline.length, reason: 'the timeline never held more than the chosen library');
+    final shown = await root.read(timelineServiceProvider).loadAssets(0, alexTimeline.length);
+    expect(shown.map((asset) => (asset as RemoteAsset).ownerId).toSet(), {alexId});
+    expect(shown.map((asset) => (asset as RemoteAsset).id).toSet(), alexTimeline);
     expect(find.byKey(const Key('skylab_app_scope_notice')), findsOneWidget);
     expect((await file.read(accountKey))?.global, onlyAlex);
     await checkpoint(tester, '61-signed-in-again-still-limited');
