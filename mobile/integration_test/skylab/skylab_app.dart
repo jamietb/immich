@@ -168,8 +168,9 @@ class _ServerOnlySync extends BackgroundSyncManager {
   Future<void> syncCloudIds() async {}
 }
 
-/// Starts the real app, signed out, like `ImmichTestHelper.loadApp`.
-Future<void> loadApp(WidgetTester tester) async {
+/// Starts the real app, signed out, like `ImmichTestHelper.loadApp`. [overrides] are for
+/// numbers a small test library could not reach otherwise, never for the code under test.
+Future<void> loadApp(WidgetTester tester, {List<Override> overrides = const []}) async {
   await EasyLocalization.ensureInitialized();
   // As `main()` does. Without it the background isolates are kept and reused, and upstream's
   // `Store` (a value that is read once per isolate) then points at a store that the previous
@@ -189,6 +190,7 @@ Future<void> loadApp(WidgetTester tester) async {
           ref.onDispose(manager.cancel);
           return manager;
         }),
+        ...overrides,
       ],
       child: const app.MainWidget(),
     ),

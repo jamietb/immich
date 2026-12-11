@@ -412,7 +412,7 @@ void main() {
       );
       expect(
         sentences[SearchLimit.rankedOrder],
-        'The order is applied to the 500 best matches, not to everything. They are all fetched before anything is '
+        'The order is applied to the 1,500 best matches, not to everything. They are all fetched before anything is '
         'shown; more can be included from the results.',
       );
       expect(

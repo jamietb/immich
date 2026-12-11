@@ -46,14 +46,16 @@ below and **among the results already shown**.
 |---|---|
 | Cause | A search the server answers (smart text, text in pictures, tags) comes in the server's order, a page at a time. Release 003 ordered the first screenful and sorted every further page in as the list was scrolled. It said "sorted among the best matches looked at so far", which was true and useless. |
 | Not affected | Searches the device answers (no text, or file name / description text): the database returns those in order, complete. |
-| Fix | Server results in an order of their own are fetched as a whole before anything is shown and ordered once: to the end for text in pictures and tags (20,000 per fetch, then *Keep searching*), the 500 best matches for a smart search, which has no end. The end of the list fetches nothing. *Include more matches* fetches the next 500 and orders the whole again. |
+| Fix | Server results in an order of their own are fetched as a whole before anything is shown and ordered once: to the end for text in pictures and tags (20,000 per fetch, then *Keep searching*), the 1,500 best matches for a smart search, which has no end. The end of the list fetches nothing. *Include more matches* fetches the next 1,500 and orders the whole again. |
 | Stored format | Unchanged. Saved searches need nothing. |
-| Tests | 36 new unit and widget tests (`ordered_server_search_test.dart` and others). On the real server, in `saved_search_ui_test.dart`: the 500 best matches arrive at once, the list is identical after scrolling to its end, 1,000 after asking, and the whole ranking comes out in exactly the database's order. |
+| Tests | 37 new unit and widget tests (`ordered_server_search_test.dart` and others). On the real server, in `saved_search_ui_test.dart` (with the number set to 500, since the test library holds 1,331 assets): the 500 best matches arrive at once, the list is identical after scrolling to its end, 1,000 after asking, and the whole ranking comes out in exactly the database's order. |
 
-Decision: **500 best matches** is where an ordered smart search stops by itself. The number is
-the only cut-off there is (the server gives no score); a larger one puts long videos that hardly
-match the text at the top, a smaller one misses matches. It is one request, and one constant
-(`ScopedSearchLimits.wholeSmartMatches`).
+Decision of the owner (11 December 2026): **1,500 best matches** is where an ordered smart
+search stops by itself (the first version of the fix had 500). The number is the only cut-off
+there is, because the server gives no score: a larger one lets long videos that hardly match the
+text come first, a smaller one misses matches. It is three requests of 500, and one constant
+(`ScopedSearchLimits.wholeSmartMatches`); with chosen libraries or filters up to 10,000 results
+are looked at for those 1,500.
 
 ## Release 003 in short: enhanced saved searches
 

@@ -2593,7 +2593,7 @@
   "skylab_limit_ranked": "Smart search ranks everything and has no cut-off. The results are the best matches, not a complete list.",
   "skylab_limit_ranked_albums": "With more than one album, the server is asked about everything and the albums are checked on this device, within a limit. Matches can be missed until Keep searching is used.",
   "skylab_limit_ranked_one_album": "Within an album, smart search covers your own library and the partners shown in your timeline. What other members added is not searched, and the screen says how much that is.",
-  "skylab_limit_ranked_order": "The order is applied to the {count} best matches, not to everything. They are all fetched before anything is shown; more can be included from the results.",
+  "skylab_limit_ranked_order": "{count, plural, one {The order is applied to the best match only.} other {The order is applied to the # best matches, not to everything. They are all fetched before anything is shown; more can be included from the results.}}",
   "skylab_limit_server_paged": "Text in pictures and tags are searched by the server, page by page, within a limit. Keep searching goes on from there.",
   "skylab_limit_server_paged_order": "With an order, the results are fetched completely before they are shown. A very large result stops at a limit and says so.",
   "skylab_limit_server_plain": "With all libraries and no advanced filter or order, the server answers this search page by page, as in the official app. It needs a connection.",

@@ -65,6 +65,7 @@ class ScopedSearchLimits {
   /// how many of the best matches of a smart search make up that whole. The
   /// server ranks everything it has for a text and gives no score, so "all
   /// matches" does not exist; this many is what an order is applied to.
+  /// 1,500 is the owner's choice (11 December 2026).
   final int wholeSmartMatches;
 
   /// Most smart search pages to scan in one fetch of a whole search.
@@ -78,8 +79,8 @@ class ScopedSearchLimits {
     this.maxMetadataPages = 5,
     this.maxSmartPages = 4,
     this.smartPageSize = 500,
-    this.wholeSmartMatches = 500,
-    this.wholeSmartPages = 10,
+    this.wholeSmartMatches = 1500,
+    this.wholeSmartPages = 20,
     this.wholeMetadataPages = 20,
   });
 }

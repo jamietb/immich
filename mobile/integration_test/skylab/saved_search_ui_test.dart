@@ -56,6 +56,9 @@ import 'expectation_queries.dart';
 import 'skylab_app.dart';
 
 const _timelineCount = int.fromEnvironment('SKYLAB_E2E_TIMELINE_COUNT');
+
+/// Where an ordered smart search stops by itself in this test (see `loadApp` below).
+const _wholeSmartMatches = 500;
 const _expectationsPath = String.fromEnvironment('SKYLAB_E2E_EXPECTATIONS');
 const _alexApiKey = String.fromEnvironment('SKYLAB_E2E_ALEX_API_KEY');
 
@@ -101,7 +104,16 @@ void main() async {
     int durationOf(String id) => ((facts[id] ?? olderFacts[id]) as Map)['durationMs'] as int? ?? 0;
 
     await _forgetStoredChoices();
-    await loadApp(tester);
+    // An ordered smart search stops by itself at its 1,500 best matches. The test library is
+    // smaller than that, so here it stops at 500, to have a ranking that goes on.
+    await loadApp(
+      tester,
+      overrides: [
+        skylabSearchLimitsProvider.overrideWithValue(
+          const ScopedSearchLimits(wholeSmartMatches: _wholeSmartMatches, wholeSmartPages: 10),
+        ),
+      ],
+    );
     await signIn(tester);
 
     final root = ProviderScope.containerOf(tester.element(find.byType(MainTimelinePage)));
@@ -264,7 +276,9 @@ void main() async {
     // --- 2b. A smart search in an order of its own is fetched as a whole ------------------------------
     // Reported from release 003: the first page was shown in order and every page that scrolling
     // brought was sorted in among it. Now the best matches are all there before anything is shown.
-    final wholeSize = const ScopedSearchLimits().wholeSmartMatches;
+    expect(const ScopedSearchLimits().wholeSmartMatches, 1500, reason: 'what the app ships with');
+    expect(root.read(skylabSearchLimitsProvider).wholeSmartMatches, _wholeSmartMatches);
+    const wholeSize = _wholeSmartMatches;
     final smartLongestFirst = SkylabQuery(
       base: emptySearchFilter().copyWith(context: smart['query'] as String),
       sort: SearchSort.durationLongest,

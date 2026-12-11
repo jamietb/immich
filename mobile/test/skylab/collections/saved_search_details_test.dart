@@ -117,7 +117,7 @@ void main() {
           'Smart search ranks everything and has no cut-off. The results are the best matches, not a complete list.',
           // One sentence, written over two lines.
           // ignore: no_adjacent_strings_in_list
-          'The order is applied to the 500 best matches, not to everything. They are all fetched before anything is '
+          'The order is applied to the 1,500 best matches, not to everything. They are all fetched before anything is '
               'shown; more can be included from the results.',
           // One sentence, written over two lines.
           // ignore: no_adjacent_strings_in_list

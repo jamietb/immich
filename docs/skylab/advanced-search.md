@@ -15,7 +15,7 @@ other, and the whole search can be saved as a smart collection
   Things Immich v3.4.2 cannot do are listed as disabled rows with the reason, never as controls.
 - **Active filter chips** under the filter row, each removable on its own.
 - **Result count** when it is exact, and plain notes when it is not: "not everything was checked
-  yet", "sorted among the 500 best matches", "not included: ‹library›".
+  yet", "sorted among the 1,500 best matches", "not included: ‹library›".
 - **Save search** next to the count.
 
 A simple search needs none of this: with no advanced filter and all libraries the app sends
@@ -221,12 +221,12 @@ Rules that hold for every field:
 |---|---|---|
 | Answered by the device (no smart text, text in pictures or tags) | Full | **Everything that matches.** The database returns the results in that order, page by page, so the longest video is first even when it is the oldest asset of the library. |
 | Text in pictures, tags | Full, up to a limit | **Everything that matches.** The server returns these in its own order (newest first), so the app fetches all of them first (pages of 1,000), puts them in order once and only then shows them. A result of more than 20,000 stops there; the screen says so and *Keep searching* goes on. File size, rating and modification time, which a search result does not carry, are read from the device's database. |
-| Smart search, "similar photos" | Limited | **The 500 best matches.** The server ranks every asset for a text and returns no score, so "all matches" does not exist. The app fetches the 500 best matches (counted after the libraries and the advanced filters), puts them in order once and shows them, with the note "Sorted among the 500 best matches, not among everything". Scrolling never fetches more. At the end of the list *Include more matches* fetches the next 500 and orders the whole again, because it was asked for. |
+| Smart search, "similar photos" | Limited | **The 1,500 best matches.** The server ranks every asset for a text and returns no score, so "all matches" does not exist. The app fetches the 1,500 best matches (counted after the libraries and the advanced filters; three requests of 500), puts them in order once and shows them, with the note "Sorted among the 1,500 best matches, not among everything". Scrolling never fetches more. At the end of the list *Include more matches* fetches the next 1,500 and orders the whole again, because it was asked for. |
 | Minimum relevance | No | Immich v3.4.2 never returns a relevance score: the distance is used for ordering inside the server only. The app does not invent one. |
 
 Why smart search cannot do better: it ranks *every* asset and has no cut-off. "The longest of the
 cat videos" therefore has no exact meaning; what the app can give is "the longest among the N
-best matches". N is 500 until the user asks for more. Limiting the search to one album makes
+best matches". N is 1,500 until the user asks for more (the owner's choice, 11 December 2026). Limiting the search to one album makes
 those the best matches of the album.
 
 **Never piece by piece.** An order is only right over everything it is applied to. Release 003
@@ -236,10 +236,11 @@ owner on 11 December 2026). Since release 004 server results in an order of thei
 fetched as a whole before anything is shown (`ScopedSearchService.fetch(whole: true)`,
 `SearchBatch.whole`), the end of the list fetches nothing (`SearchAccumulator.continuesOnScroll`),
 and more is fetched only by *Include more matches*, *Keep searching* or *Retry*. The limits are
-in `ScopedSearchLimits` (`wholeSmartMatches` 500, `wholeSmartPages` 10 pages of 500,
+in `ScopedSearchLimits` (`wholeSmartMatches` 1,500, `wholeSmartPages` 20 pages of 500,
 `wholeMetadataPages` 20 pages of 1,000). Tests: `ordered_server_search_test.dart`, and on the
-real server `saved_search_ui_test.dart` (the 500 best matches at once, the same list after
-scrolling to the end, 1,000 after asking, and the whole ranking in exactly the database's order).
+real server `saved_search_ui_test.dart` (which sets the number to 500, because the test library
+holds 1,331 assets: the 500 best matches at once, the same list after scrolling to the end,
+1,000 after asking, and the whole ranking in exactly the database's order).
 
 ## Screens
 

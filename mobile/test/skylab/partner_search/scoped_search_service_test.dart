@@ -509,6 +509,14 @@ void main() {
     );
     ScopedSearchService wholeService(FakeSearchServer server) => ScopedSearchService(server.fetch, limits: wholeLimits);
 
+    test('the numbers the app ships with: 1,500 best matches, the owner\'s choice, in three requests', () {
+      const shipped = ScopedSearchLimits();
+      expect(shipped.wholeSmartMatches, 1500);
+      expect(shipped.smartPageSize, 500, reason: 'so that an unfiltered whole is exactly 1,500');
+      expect(shipped.wholeSmartPages, 20, reason: 'up to 10,000 results looked at when libraries or filters thin them');
+      expect(shipped.wholeMetadataPages, 20, reason: 'up to 20,000 results before the screen asks whether to go on');
+    });
+
     test('a search that is not ranked is read to its end, not to a screenful', () async {
       final server = FakeSearchServer([ownedBy(ownerId, 3), ownedBy(alexId, 3), ownedBy(blakeId, 2)]);
 

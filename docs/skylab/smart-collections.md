@@ -80,7 +80,7 @@ Any field in either direction (the table is in
 [advanced-search.md](advanced-search.md#order-and-relevance)). For a search the device answers,
 the order covers everything that matches, across all pages: "videos of this album, longest
 first" starts with the longest video even when it is the oldest asset of the library. For a
-smart search the order covers its 500 best matches, which are all fetched before anything is
+smart search the order covers its 1,500 best matches, which are all fetched before anything is
 shown; more are included when the user asks at the end of the list, never by scrolling. The
 screen says so.
 
@@ -112,7 +112,7 @@ Shown under *Details* and in the save dialog's full list, from the search itself
 | Filters and an order only, or file name / description text, within chosen libraries or with any advanced filter or order | Answered from this device: complete, with an exact count, and also offline. |
 | The same with all libraries and no advanced filter or order | The server answers it page by page, as in the official app; it needs a connection. |
 | Smart search | It ranks everything and has no cut-off: the results are the best matches, not a complete list. |
-| Smart search with an order | The order is applied to the 500 best matches, not to everything. They are all fetched before anything is shown; more can be included from the results. |
+| Smart search with an order | The order is applied to the 1,500 best matches, not to everything. They are all fetched before anything is shown; more can be included from the results. |
 | Smart search in one album | It covers the user's library and the partners shown in the timeline; what other members added is not searched, and the screen says how much that is. |
 | Smart search in several albums | The server is asked about everything and the albums are checked on the device, within a limit. |
 | Text in pictures, tags | Searched by the server page by page, within a limit. With an order, the results are fetched completely before they are shown; a very large result stops at a limit and says so. |

@@ -108,7 +108,7 @@ hand-written TestFlight notes). See `docs/skylab/release-process.md`.
   newest first, then ID. A device search orders everything that matches.
 - **An ordered result is never shown piece by piece.** Server results in an order of their own
   are fetched as a whole before anything is shown (to the end; for a smart search, which has
-  none, its 500 best matches) and ordered once. The end of the list fetches nothing for them:
+  none, its 1,500 best matches) and ordered once. The end of the list fetches nothing for them:
   a page sorted in later moves what is already on screen (the fault of release 003). More
   comes only when the user asks (*Include more matches*, *Keep searching*, *Retry*).
 - **No change to upstream's database schema.** The fork stores its own data in two versioned JSON

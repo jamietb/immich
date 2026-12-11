@@ -6,8 +6,8 @@ FIXED: results appearing above ones you had already seen
 
 HOW AN ORDER WORKS NOW
 - No search text (filters and an order only), or file name / description text: everything that matches, in order. As before.
-- Smart search with an order: the 500 best matches for your text, in your order. The screen says so. Smart search ranks your whole library for any text and has no cut-off, so "all matches" does not exist there.
-- At the end of that list, "Include more matches" fetches the next 500 and orders the list again. Only when you tap it.
+- Smart search with an order: the 1,500 best matches for your text, in your order. The screen says so. Smart search ranks your whole library for any text and has no cut-off, so "all matches" does not exist there.
+- At the end of that list, "Include more matches" fetches the next 1,500 and orders the list again. Only when you tap it.
 - Text in pictures and tags with an order: all results are fetched first, then ordered.
 - Saved searches behave the same way. Nothing about them was changed or needs saving again.
 

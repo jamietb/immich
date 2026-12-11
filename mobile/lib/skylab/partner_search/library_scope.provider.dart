@@ -424,6 +424,11 @@ final skylabSearchScopeResolverProvider = Provider<SearchScopeResolver>(
   (ref) => skylabScopeResolver(ref, (prefs) => searchScopeOf(prefs, ref.read(skylabEditedSearchScopeProvider))),
 );
 
+/// How far a server search goes by itself. A provider so that a test against a small
+/// library can make the numbers small enough to meet.
+final skylabSearchLimitsProvider = Provider<ScopedSearchLimits>((ref) => const ScopedSearchLimits());
+
 final skylabScopedSearchServiceProvider = Provider<ScopedSearchService>(
-  (ref) => ScopedSearchService(ref.watch(searchApiRepositoryProvider).search),
+  (ref) =>
+      ScopedSearchService(ref.watch(searchApiRepositoryProvider).search, limits: ref.watch(skylabSearchLimitsProvider)),
 );
