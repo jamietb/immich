@@ -14,8 +14,16 @@
 //     order, within a budget, and the result says honestly whether everything
 //     was checked.
 //
+// A search with an order of its own is never shown piece by piece. The device's
+// database returns it in that order. Server results come in the server's order,
+// so they are fetched as a whole first and ordered once ([SearchBatch.whole]):
+// a later page sorted in among results that are already on screen would move
+// them. For a smart search, which has no end, the whole is a stated number of
+// best matches.
+//
 // See docs/skylab/advanced-search.md.
 
+import 'package:collection/collection.dart';
 import 'package:flutter/foundation.dart';
 import 'package:immich_mobile/domain/models/asset/base_asset.model.dart';
 import 'package:immich_mobile/models/search/search_filter.model.dart';
@@ -87,6 +95,13 @@ class SearchBatch {
   /// For server results in an order the results themselves cannot be put in:
   /// the value to order by, per asset ID, read from the database.
   final Map<String, num>? sortValues;
+
+  /// Server results that were fetched as a whole, to be put in the order of the
+  /// search on the device. What [next] leads to is more of the same search
+  /// (further down a smart ranking, or past a budget) and belongs in among
+  /// these results, not after them: it is fetched when the user asks for it,
+  /// never because they scrolled.
+  final bool whole;
   final Object? error;
 
   const SearchBatch({
@@ -101,6 +116,7 @@ class SearchBatch {
     this.unavailableAlbumIds = const {},
     this.albumAssetsNotCovered = 0,
     this.sortValues,
+    this.whole = false,
     this.error,
   });
 }
@@ -156,6 +172,9 @@ Comparator<RemoteAsset>? deviceComparator(SearchSort sort, {Map<String, num>? va
 class SkylabSearchExecutor {
   /// Rows read from the device's database per batch.
   static const localPageSize = 500;
+
+  /// Asset IDs per database request when values to order by are read.
+  static const _sortValueChunk = 2000;
 
   final ScopedSearchService _server;
   final LocalAssetSearch _local;
@@ -257,6 +276,8 @@ class SkylabSearchExecutor {
     int page,
     bool Function()? isCancelled,
   ) async {
+    // The server's order is not the order asked for: everything first, then the order.
+    final whole = query.sort != SearchSort.automatic;
     // The server leaves partners that are hidden from the timeline out of its search.
     final uncovered = scope.isRestricted ? scope.notServerSearchable : const <String>{};
     final restricted = scope.isRestricted || !query.advanced.isEmpty;
@@ -304,6 +325,7 @@ class SkylabSearchExecutor {
         next: SearchCursor(SearchPlanKind.server, page),
         kind: SearchPlanKind.server,
         stop: ScopedSearchStop.error,
+        whole: whole,
         error: error,
       );
     }
@@ -345,15 +367,18 @@ class SkylabSearchExecutor {
       check: check,
       isCancelled: isCancelled,
       via: via,
+      whole: whole,
     );
 
     Map<String, num>? sortValues;
     if (sortNeedsDatabase(query.sort.field)) {
       try {
         // Nothing to read for an empty batch, which is not the same as not having been able to.
-        sortValues = result.assets.isEmpty
-            ? const {}
-            : await _local.sortValues(checkOwners, result.assets.map((asset) => asset.id), query.sort.field);
+        final values = <String, num>{};
+        for (final ids in result.assets.map((asset) => asset.id).slices(_sortValueChunk)) {
+          values.addAll(await _local.sortValues(checkOwners, ids, query.sort.field));
+        }
+        sortValues = values;
       } catch (error, stack) {
         // The results are still right; only their order falls back to the server's.
         _log.warning('Reading the values to sort by failed', error, stack);
@@ -371,6 +396,7 @@ class SkylabSearchExecutor {
       unavailableAlbumIds: albums.unavailable,
       albumAssetsNotCovered: notCovered,
       sortValues: sortValues,
+      whole: whole,
       error: result.error,
     );
   }
@@ -457,6 +483,12 @@ class SearchAccumulator {
   /// Whether another fetch could bring more results.
   bool get hasMore => !_started || _cursor != null;
 
+  /// Whether more results may be fetched because the user reached the end of
+  /// the list. Not for results that were fetched as a whole and put in order:
+  /// more of those would be sorted in among what is already on screen, so they
+  /// come when asked for only.
+  bool get continuesOnScroll => hasMore && !_status.whole;
+
   void reset() {
     _results = const [];
     _seenIds.clear();
@@ -507,6 +539,7 @@ class SearchAccumulator {
     _status = ScopedSearchStatus(
       lastStop: batch.stop,
       scanned: _status.scanned + batch.scanned,
+      found: results.length,
       restricted: batch.restricted,
       smart: query.base.isRanked,
       local: batch.kind == SearchPlanKind.local,
@@ -514,6 +547,7 @@ class SearchAccumulator {
       uncoveredOwnerIds: batch.uncoveredOwnerIds,
       sortedOnDevice: sortedOnDevice,
       sortUnavailable: sortUnavailable,
+      whole: batch.whole,
       unavailableAlbumIds: batch.unavailableAlbumIds,
       // Counted with the first batch of a search and kept for the following ones.
       albumAssetsNotCovered: batch.albumAssetsNotCovered > 0

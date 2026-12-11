@@ -106,6 +106,11 @@ class SearchPage extends HookConsumerWidget {
       unawaited(ref.read(paginatedSearchProvider.notifier).search(filter.value));
     }
 
+    // SKYLAB(SL-004): a tap on "keep searching", "retry" or "more matches", not the end of the list
+    void continueSearch() {
+      unawaited(ref.read(paginatedSearchProvider.notifier).search(filter.value, asked: true));
+    }
+
     // SKYLAB(SL-001): a changed library scope re-runs the current search; the query and filters are kept
     ref.listen(skylabResolvedScopeProvider, (previous, next) {
       if (previous == null || !next.invalidatesResultsOf(previous)) {
@@ -768,7 +773,7 @@ class SearchPage extends HookConsumerWidget {
           if (filter.value.isEmpty && ref.watch(skylabSearchExtrasProvider.select((extras) => extras.criteria.isEmpty)))
             const _SearchSuggestions()
           else
-            _SearchResultGrid(onScrollEnd: () => loadMoreSearchResults()),
+            _SearchResultGrid(onScrollEnd: () => loadMoreSearchResults(), onContinue: continueSearch),
         ],
       ),
     );
@@ -778,7 +783,10 @@ class SearchPage extends HookConsumerWidget {
 class _SearchResultGrid extends ConsumerWidget {
   final VoidCallback onScrollEnd;
 
-  const _SearchResultGrid({required this.onScrollEnd});
+  // SKYLAB(SL-004)
+  final VoidCallback onContinue;
+
+  const _SearchResultGrid({required this.onScrollEnd, required this.onContinue});
 
   bool _onScrollUpdateNotification(ScrollNotification notification) {
     final metrics = notification.metrics;
@@ -835,7 +843,7 @@ class _SearchResultGrid extends ConsumerWidget {
     final skylabStatus = ref.watch(paginatedSearchProvider.select((s) => s.skylab));
 
     if (!hasAssets && !isLoading) {
-      return ScopedSearchEmptyState(fallback: const _SearchNoResults(), onContinue: onScrollEnd);
+      return ScopedSearchEmptyState(fallback: const _SearchNoResults(), onContinue: onContinue);
     }
 
     return NotificationListener<ScrollUpdateNotification>(
@@ -863,7 +871,7 @@ class _SearchResultGrid extends ConsumerWidget {
             snapToMonth: false,
             loadingWidget: const SizedBox.shrink(),
             bottomSliverWidget:
-                (isLoading ? null : scopedSearchFooter(context, skylabStatus, onContinue: onScrollEnd)) ??
+                (isLoading ? null : scopedSearchFooter(context, skylabStatus, onContinue: onContinue)) ??
                 _bottomWidget(context, isLoading: isLoading, hasMore: hasMore),
           ),
         ),

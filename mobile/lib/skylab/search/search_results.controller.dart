@@ -83,8 +83,15 @@ class SearchResultsController extends StateNotifier<SearchResultsState> {
   }
 
   /// Fetches the next batch of the current query, if there is one.
-  Future<void> loadMore() async {
+  ///
+  /// Without [asked] this is the list reaching its end, which does nothing for
+  /// results that were fetched as a whole and put in order: more of them would
+  /// be sorted in among those on screen. With [asked] the user wants more.
+  Future<void> loadMore({bool asked = false}) async {
     if (_query == null || state.isLoading || !_accumulator.hasMore) {
+      return;
+    }
+    if (!asked && !_accumulator.continuesOnScroll) {
       return;
     }
     await _fetch(first: false);

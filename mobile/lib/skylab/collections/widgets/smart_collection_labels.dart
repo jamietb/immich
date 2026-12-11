@@ -13,6 +13,7 @@ import 'package:immich_mobile/generated/translations.g.dart';
 import 'package:immich_mobile/models/search/search_filter.model.dart';
 import 'package:immich_mobile/skylab/collections/smart_collection.model.dart';
 import 'package:immich_mobile/skylab/partner_search/library_scope.model.dart';
+import 'package:immich_mobile/skylab/partner_search/scoped_search.service.dart';
 import 'package:immich_mobile/skylab/partner_search/widgets/library_scope_picker.dart';
 import 'package:immich_mobile/skylab/search/advanced_criteria.dart';
 import 'package:immich_mobile/skylab/search/advanced_filter_labels.dart';
@@ -275,7 +276,7 @@ List<SearchLimit> searchLimitsOf(SkylabQuery query, {required bool allLibraries,
 
 String describeSearchLimit(BuildContext context, SearchLimit limit) => switch (limit) {
   SearchLimit.ranked => context.t.skylab_limit_ranked,
-  SearchLimit.rankedOrder => context.t.skylab_limit_ranked_order,
+  SearchLimit.rankedOrder => context.t.skylab_limit_ranked_order(count: const ScopedSearchLimits().wholeSmartMatches),
   SearchLimit.rankedOneAlbum => context.t.skylab_limit_ranked_one_album,
   SearchLimit.rankedSeveralAlbums => context.t.skylab_limit_ranked_albums,
   SearchLimit.serverPaged => context.t.skylab_limit_server_paged,

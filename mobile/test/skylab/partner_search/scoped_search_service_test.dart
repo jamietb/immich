@@ -497,6 +497,167 @@ void main() {
     });
   });
 
+  group('a whole search, for results that are put in another order on the device', () {
+    const wholeLimits = ScopedSearchLimits(
+      minMatches: 2,
+      maxMetadataPages: 1,
+      maxSmartPages: 1,
+      smartPageSize: 500,
+      wholeSmartMatches: 5,
+      wholeSmartPages: 4,
+      wholeMetadataPages: 3,
+    );
+    ScopedSearchService wholeService(FakeSearchServer server) => ScopedSearchService(server.fetch, limits: wholeLimits);
+
+    test('a search that is not ranked is read to its end, not to a screenful', () async {
+      final server = FakeSearchServer([ownedBy(ownerId, 3), ownedBy(alexId, 3), ownedBy(blakeId, 2)]);
+
+      final result = await wholeService(
+        server,
+      ).fetch(filter: metadata, owners: const UnrestrictedOwners(), startPage: 1, whole: true);
+
+      expect(server.requestedPages, [
+        1,
+        2,
+        3,
+      ], reason: 'one page would do for a screen, and the budget of a screen is 1');
+      expect(result.assets, hasLength(8));
+      expect(result.stop, ScopedSearchStop.exhausted);
+      expect(result.nextPage, isNull);
+      expect(result.scanned, 8);
+    });
+
+    test('with chosen libraries it is still everything of those libraries', () async {
+      final server = FakeSearchServer([
+        [...ownedBy(alexId, 3), ...ownedBy(ownerId, 2)],
+        [...ownedBy(ownerId, 4), ...ownedBy(alexId, 1)],
+      ]);
+
+      final result = await wholeService(
+        server,
+      ).fetch(filter: metadata, owners: OnlyOwners(const {alexId}), startPage: 1, whole: true);
+
+      expect(server.requestedPages, [1, 2], reason: 'three matches on page 1 are a screenful, not the whole');
+      expect(result.assets.owners, [alexId, alexId, alexId, alexId]);
+      expect(result.stop, ScopedSearchStop.exhausted);
+    });
+
+    test('a very large result stops at the budget and says so; asking again goes on from there', () async {
+      final server = FakeSearchServer([for (var page = 0; page < 5; page++) ownedBy(ownerId, 2)]);
+      final service = wholeService(server);
+
+      final first = await service.fetch(
+        filter: metadata,
+        owners: const UnrestrictedOwners(),
+        startPage: 1,
+        whole: true,
+      );
+      expect(server.requestedPages, [1, 2, 3]);
+      expect(first.stop, ScopedSearchStop.budget, reason: 'not the end, and not presented as one');
+      expect(first.nextPage, 4);
+      expect(first.assets, hasLength(6));
+
+      final rest = await service.fetch(
+        filter: metadata,
+        owners: const UnrestrictedOwners(),
+        startPage: first.nextPage!,
+        whole: true,
+      );
+      expect(server.requestedPages, [1, 2, 3, 4, 5]);
+      expect(rest.stop, ScopedSearchStop.exhausted);
+      expect(rest.assets, hasLength(4));
+    });
+
+    test('a smart search has no end: its whole is a number of best matches', () async {
+      final server = FakeSearchServer([for (var page = 0; page < 6; page++) ownedBy(ownerId, 3)]);
+
+      final result = await wholeService(
+        server,
+      ).fetch(filter: smart, owners: const UnrestrictedOwners(), startPage: 1, whole: true);
+
+      expect(server.requestedPages, [1, 2], reason: 'five best matches are wanted; two pages of three hold them');
+      expect(result.assets, hasLength(6), reason: 'the page is not cut: these are the 6 best matches, in rank order');
+      expect(result.stop, ScopedSearchStop.enough);
+      expect(result.nextPage, 3, reason: 'the ranking goes on');
+      expect(server.requests.map((request) => request.size), everyElement(500), reason: 'large pages: fewer requests');
+    });
+
+    test('a smart search that the server has less of than that number ends where the server ends', () async {
+      final server = FakeSearchServer([ownedBy(ownerId, 2), ownedBy(alexId, 1)]);
+
+      final result = await wholeService(
+        server,
+      ).fetch(filter: smart, owners: const UnrestrictedOwners(), startPage: 1, whole: true);
+
+      expect(result.assets, hasLength(3));
+      expect(result.stop, ScopedSearchStop.exhausted);
+      expect(result.nextPage, isNull);
+    });
+
+    test('best matches are counted after the libraries and the device\'s check, within a budget', () async {
+      // One match per page: five are wanted, the budget is four pages.
+      final server = FakeSearchServer([
+        for (var page = 0; page < 6; page++) [...ownedBy(ownerId, 4), assetDto(alexId, id: 'alex-$page')],
+      ]);
+
+      final result = await wholeService(server).fetch(
+        filter: smart,
+        owners: OnlyOwners(const {alexId}),
+        startPage: 1,
+        check: (ids) async => ids.toSet(),
+        whole: true,
+      );
+
+      expect(server.requestedPages, [1, 2, 3, 4]);
+      expect(result.assets.ids, ['alex-0', 'alex-1', 'alex-2', 'alex-3']);
+      expect(result.stop, ScopedSearchStop.budget);
+      expect(result.nextPage, 5);
+      expect(result.scanned, 20);
+    });
+
+    test('a request that fails part-way keeps what was found and can be retried from that page', () async {
+      final server = FakeSearchServer(
+        [ownedBy(ownerId, 2), ownedBy(ownerId, 2), ownedBy(ownerId, 2)],
+        failingPages: {2},
+      );
+
+      final result = await wholeService(
+        server,
+      ).fetch(filter: metadata, owners: const UnrestrictedOwners(), startPage: 1, whole: true);
+
+      expect(result.stop, ScopedSearchStop.error);
+      expect(result.assets, hasLength(2));
+      expect(result.nextPage, 2);
+    });
+
+    test('a superseded search stops between pages', () async {
+      final server = FakeSearchServer([ownedBy(ownerId, 2), ownedBy(ownerId, 2), ownedBy(ownerId, 2)]);
+      var cancelled = false;
+      server.beforeServe = (page) async => cancelled = page == 2;
+
+      final result = await wholeService(server).fetch(
+        filter: metadata,
+        owners: const UnrestrictedOwners(),
+        startPage: 1,
+        isCancelled: () => cancelled,
+        whole: true,
+      );
+
+      expect(result.stop, ScopedSearchStop.cancelled);
+      expect(server.requestedPages, [1, 2]);
+    });
+
+    test('without it nothing changes: one page as upstream, a screenful when filtering', () async {
+      final server = FakeSearchServer([ownedBy(ownerId, 3), ownedBy(ownerId, 3)]);
+      final service = wholeService(server);
+
+      final plain = await service.fetch(filter: smart, owners: const UnrestrictedOwners(), startPage: 1);
+      expect(server.requestedPages, [1]);
+      expect(server.requests.single.size, isNull);
+      expect(plain.stop, ScopedSearchStop.enough);
+    });
+  });
+
   group('ScopedSearchStatus', () {
     test('starts as "nothing known yet"', () {
       const status = ScopedSearchStatus();
@@ -507,6 +668,9 @@ void main() {
       expect(status.total, isNull);
       expect(status.uncoveredOwnerIds, isEmpty);
       expect(status.sortedOnDevice, isFalse);
+      expect(status.whole, isFalse);
+      expect(status.found, 0);
+      expect(status.isBestMatchesOnly, isFalse);
       expect(status.problem, ScopeProblem.none);
       expect(status.isComplete, isFalse);
       expect(status.isIncomplete, isFalse);
@@ -529,6 +693,28 @@ void main() {
       const failed = ScopedSearchStatus(lastStop: ScopedSearchStop.error);
       expect(failed.hasFailed, isTrue);
       expect(failed.isComplete, isFalse);
+    });
+
+    test('the best matches of a smart search in an order of its own are just that', () {
+      const best = ScopedSearchStatus(
+        lastStop: ScopedSearchStop.enough,
+        smart: true,
+        whole: true,
+        sortedOnDevice: true,
+      );
+      expect(best.isBestMatchesOnly, isTrue);
+      expect(best.isComplete, isFalse, reason: 'the ranking goes on');
+
+      // Read to the end, stopped at the budget, failed, or not fetched as a whole at all.
+      for (final other in const [
+        ScopedSearchStatus(lastStop: ScopedSearchStop.exhausted, smart: true, whole: true),
+        ScopedSearchStatus(lastStop: ScopedSearchStop.budget, smart: true, whole: true),
+        ScopedSearchStatus(lastStop: ScopedSearchStop.error, smart: true, whole: true),
+        ScopedSearchStatus(lastStop: ScopedSearchStop.enough, smart: true),
+        ScopedSearchStatus(lastStop: ScopedSearchStop.enough, whole: true),
+      ]) {
+        expect(other.isBestMatchesOnly, isFalse, reason: '${other.lastStop} smart=${other.smart} whole=${other.whole}');
+      }
     });
 
     test('a search the device answered is complete', () {
@@ -557,9 +743,13 @@ void main() {
         int? total = 7,
         Set<String> uncovered = const {caseyId},
         bool sortedOnDevice = true,
+        bool whole = true,
+        int found = 4,
       }) => ScopedSearchStatus(
         lastStop: lastStop,
         scanned: scanned,
+        found: found,
+        whole: whole,
         restricted: restricted,
         smart: smart,
         problem: problem,
@@ -584,6 +774,8 @@ void main() {
         status(uncovered: const {}),
         status(uncovered: const {caseyId, alexId}),
         status(sortedOnDevice: false),
+        status(whole: false),
+        status(found: 5),
       ];
       for (final other in different) {
         expect(other, isNot(status()));

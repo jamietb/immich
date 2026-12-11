@@ -89,9 +89,10 @@ void main() {
     Set<String> unavailable = const {},
     int notCovered = 0,
     Set<String> uncovered = const {},
+    bool whole = false,
   }) => SearchBatch(
     assets: assets,
-    next: stop == ScopedSearchStop.budget ? const SearchCursor(SearchPlanKind.server, 5) : null,
+    next: stop == ScopedSearchStop.exhausted ? null : const SearchCursor(SearchPlanKind.server, 5),
     kind: SearchPlanKind.server,
     stop: stop,
     scanned: 2000,
@@ -99,6 +100,7 @@ void main() {
     uncoveredOwnerIds: uncovered,
     unavailableAlbumIds: unavailable,
     albumAssetsNotCovered: notCovered,
+    whole: whole,
   );
 
   /// Lets a toast run its time, so that no timer is left behind.
@@ -132,22 +134,45 @@ void main() {
       expect(saveButton, findsOneWidget);
     });
 
-    testWidgets('a smart search in another order: sorted among what was looked at, until all of it was', (
-      tester,
-    ) async {
+    testWidgets('a smart search in another order that stopped at its limit: sorted among what was found, until all '
+        'of it was', (tester) async {
       app.executor.answer = (call) => call.cursor == null
-          ? serverBatch(remoteAssets(2), stop: ScopedSearchStop.budget)
-          : serverBatch(remoteAssets(1, prefix: 'more'));
+          ? serverBatch(remoteAssets(2), stop: ScopedSearchStop.budget, whole: true)
+          : serverBatch(remoteAssets(1, prefix: 'more'), whole: true);
       await pumpBar(tester, smart);
       await search(tester, smart, sort: SearchSort.takenOldest);
 
-      expect(noteText(tester, 'sorted'), 'Sorted among the best matches looked at so far, not among everything.');
+      expect(noteText(tester, 'sorted'), 'Sorted among what has been found so far, not among everything.');
       expect(note('total'), findsNothing, reason: 'the number of matches is not known');
 
+      // The list reaching its end does not go on with a search that was put in order.
       await tester.container.read(paginatedSearchProvider.notifier).search(smart);
       await tester.pumpAndSettle();
+      expect(app.executor.calls, hasLength(1));
+      expect(note('sorted'), findsOneWidget);
 
+      await tester.container.read(paginatedSearchProvider.notifier).search(smart, asked: true);
+      await tester.pumpAndSettle();
+
+      expect(app.executor.calls, hasLength(2));
       expect(note('sorted'), findsNothing, reason: 'everything was looked at: the order is that of everything');
+    });
+
+    testWidgets('a smart search in another order says how many best matches the order covers', (tester) async {
+      app.executor.answer = (call) => call.cursor == null
+          ? serverBatch(remoteAssets(3), stop: ScopedSearchStop.enough, whole: true)
+          : serverBatch(remoteAssets(2, prefix: 'more'), whole: true);
+      await pumpBar(tester, smart);
+      await search(tester, smart, sort: SearchSort.durationLongest);
+
+      expect(noteText(tester, 'sorted'), 'Sorted among the 3 best matches, not among everything.');
+      expect(tester.container.read(paginatedSearchProvider).skylab.isBestMatchesOnly, isTrue);
+
+      await tester.container.read(paginatedSearchProvider.notifier).search(smart, asked: true);
+      await tester.pumpAndSettle();
+
+      expect(note('sorted'), findsNothing, reason: 'the server had no more: these are all, in order');
+      expect(tester.container.read(paginatedSearchProvider).assets, hasLength(5));
     });
 
     testWidgets('an order whose values could not be read is said, but only when there are results to be out of order', (

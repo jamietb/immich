@@ -290,5 +290,30 @@ Widget? scopedSearchFooter(BuildContext context, ScopedSearchStatus status, {req
       ),
     );
   }
+  if (status.isBestMatchesOnly) {
+    // The end of what was put in order, not of the search: more comes when asked for, and is
+    // then sorted in among these.
+    return SliverToBoxAdapter(
+      child: _StatusMessage(
+        key: const Key('skylab_search_best_matches'),
+        icon: Icons.sort_rounded,
+        message: context.t.skylab_search_best_matches(count: status.found),
+        actionLabel: context.t.skylab_search_more_matches,
+        onAction: onContinue,
+        compact: true,
+      ),
+    );
+  }
   return null;
+}
+
+/// What to say above results that the device put in order when that order does
+/// not cover everything, or null when it does (or when there is no such order).
+String? sortedCoverageNote(BuildContext context, ScopedSearchStatus status) {
+  if (!status.sortedOnDevice || status.isComplete) {
+    return null;
+  }
+  return status.isBestMatchesOnly
+      ? context.t.skylab_search_sorted_best_matches(count: status.found)
+      : context.t.skylab_search_sorted_found_only;
 }

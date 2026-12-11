@@ -115,7 +115,10 @@ void main() {
         expect(tester.savedSearchHeading('limits'), 'Limits');
         expect(tester.savedSearchLines('limits'), [
           'Smart search ranks everything and has no cut-off. The results are the best matches, not a complete list.',
-          'The order is applied to the best matches looked at so far, not to everything.',
+          // One sentence, written over two lines.
+          // ignore: no_adjacent_strings_in_list
+          'The order is applied to the 500 best matches, not to everything. They are all fetched before anything is '
+              'shown; more can be included from the results.',
           // One sentence, written over two lines.
           // ignore: no_adjacent_strings_in_list
           'Within an album, smart search covers your own library and the partners shown in your timeline. '

@@ -484,7 +484,7 @@ void main() {
       }
     });
 
-    test('values of later pages are added, and the whole list found so far is ordered again', () async {
+    test('the values are read for every page of the result before anything is shown: one order, once', () async {
       server = FakeSearchServer([
         [assetDto(ownerId, id: 'mine'), assetDto(alexId, id: 'alex')],
         [assetDto(ownerId, id: 'mine-elsewhere')],
@@ -493,17 +493,13 @@ void main() {
       final query = SkylabQuery(base: smart, sort: SearchSort.fileSizeLargest);
       final accumulator = SearchAccumulator();
 
+      // See ordered_server_search_test.dart: a search in an order of its own is fetched as a whole.
       accumulator.apply(
         await executor.fetch(query: query, scope: allLibraries),
         query: query,
       );
-      expect(accumulator.results.map((asset) => asset.id), ['alex', 'mine']);
-      expect(accumulator.status.isComplete, isFalse, reason: 'ordered among what was looked at so far');
 
-      accumulator.apply(
-        await executor.fetch(query: query, scope: allLibraries, cursor: accumulator.cursor),
-        query: query,
-      );
+      expect(server.requestedPages, [1, 2]);
       expect(accumulator.results.map((asset) => asset.id), ['alex', 'mine-elsewhere', 'mine']);
       expect(accumulator.status.isComplete, isTrue);
     });

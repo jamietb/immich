@@ -37,6 +37,7 @@ void main() {
     int scanned = 0,
     bool restricted = true,
     Set<String> uncovered = const {},
+    bool whole = false,
     Object? error,
   }) => SearchBatch(
     assets: assets,
@@ -46,6 +47,7 @@ void main() {
     scanned: scanned,
     restricted: restricted,
     uncoveredOwnerIds: uncovered,
+    whole: whole,
     error: error,
   );
 
@@ -255,10 +257,17 @@ void main() {
       expect(accumulator.hasMore, isTrue);
       expect(
         accumulator.status,
-        const ScopedSearchStatus(lastStop: ScopedSearchStop.enough, restricted: true, local: true, total: 900),
+        const ScopedSearchStatus(
+          lastStop: ScopedSearchStop.enough,
+          found: 3,
+          restricted: true,
+          local: true,
+          total: 900,
+        ),
       );
       expect(accumulator.status.sortedOnDevice, isFalse);
       expect(accumulator.status.isComplete, isTrue);
+      expect(accumulator.continuesOnScroll, isTrue, reason: 'more rows of a list that is already in order');
     });
 
     test('later batches are appended and the total of the first batch is kept', () {
@@ -340,6 +349,93 @@ void main() {
         );
 
         expect(accumulator.results.ids, ['a-dup', 'b-dup', 'a-dup-2']);
+      });
+    });
+
+    group('server results in an order of their own, fetched as a whole', () {
+      final longestFirst = SkylabQuery(base: smart.base, sort: SearchSort.durationLongest);
+      RemoteAsset video(String id, int seconds) =>
+          remoteAsset(alexId, id: id, type: AssetType.video, durationMs: seconds * 1000);
+
+      test('before anything was fetched, the first fetch is not held back', () {
+        expect(accumulator.continuesOnScroll, isTrue);
+      });
+
+      test('are put in order once, and do not go on because the list was scrolled to its end', () {
+        accumulator.apply(
+          serverBatch(
+            [video('v-3', 3), video('v-22', 22), video('v-8', 8)],
+            next: const SearchCursor(SearchPlanKind.server, 2),
+            whole: true,
+          ),
+          query: longestFirst,
+        );
+
+        expect(accumulator.results.ids, ['v-22', 'v-8', 'v-3']);
+        expect(accumulator.hasMore, isTrue, reason: 'the ranking goes on');
+        expect(accumulator.continuesOnScroll, isFalse, reason: 'more would be sorted in among these');
+        expect(accumulator.status.whole, isTrue);
+        expect(accumulator.status.found, 3);
+        expect(accumulator.status.isBestMatchesOnly, isTrue);
+      });
+
+      test('more that was asked for is sorted in among them, and the count follows', () {
+        accumulator
+          ..apply(
+            serverBatch(
+              [video('v-3', 3), video('v-22', 22)],
+              next: const SearchCursor(SearchPlanKind.server, 2),
+              whole: true,
+            ),
+            query: longestFirst,
+          )
+          ..apply(serverBatch([video('v-17', 17), video('v-1', 1)], whole: true), query: longestFirst);
+
+        expect(accumulator.results.ids, ['v-22', 'v-17', 'v-3', 'v-1']);
+        expect(accumulator.status.found, 4);
+        expect(accumulator.status.isBestMatchesOnly, isFalse);
+        expect(accumulator.status.isComplete, isTrue);
+        expect(accumulator.continuesOnScroll, isFalse, reason: 'there is nothing more');
+      });
+
+      test('a whole that stopped at its budget or failed waits to be asked as well', () {
+        for (final stop in [ScopedSearchStop.budget, ScopedSearchStop.error]) {
+          accumulator
+            ..reset()
+            ..apply(
+              serverBatch(
+                [video('v-3', 3)],
+                next: const SearchCursor(SearchPlanKind.server, 2),
+                stop: stop,
+                whole: true,
+              ),
+              query: longestFirst,
+            );
+          expect(accumulator.hasMore, isTrue, reason: stop.name);
+          expect(accumulator.continuesOnScroll, isFalse, reason: stop.name);
+          expect(accumulator.status.isBestMatchesOnly, isFalse, reason: stop.name);
+        }
+      });
+
+      test('results in the server\'s own order go on by scrolling, as before', () {
+        accumulator.apply(
+          serverBatch(storedFor(alexId, 2), next: const SearchCursor(SearchPlanKind.server, 2)),
+          query: smart,
+        );
+        expect(accumulator.continuesOnScroll, isTrue);
+        expect(accumulator.status.whole, isFalse);
+      });
+
+      test('reset forgets that the last search was fetched as a whole', () {
+        accumulator
+          ..apply(
+            serverBatch([video('v-3', 3)], next: const SearchCursor(SearchPlanKind.server, 2), whole: true),
+            query: longestFirst,
+          )
+          ..reset();
+
+        expect(accumulator.continuesOnScroll, isTrue);
+        expect(accumulator.status, const ScopedSearchStatus());
       });
     });
 

@@ -22,6 +22,7 @@ import 'package:immich_mobile/skylab/collections/smart_collections.provider.dart
 import 'package:immich_mobile/skylab/collections/widgets/save_search_dialog.dart';
 import 'package:immich_mobile/skylab/partner_search/library_scope.provider.dart';
 import 'package:immich_mobile/skylab/partner_search/widgets/library_scope_picker.dart';
+import 'package:immich_mobile/skylab/partner_search/widgets/scoped_search_status.dart';
 import 'package:immich_mobile/skylab/search/advanced_filter_labels.dart';
 import 'package:immich_mobile/skylab/search/search.providers.dart';
 import 'package:immich_mobile/skylab/search/search_session.provider.dart';
@@ -267,7 +268,7 @@ class _SearchNotes extends ConsumerWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         if (!isLoading && status.total != null) note('total', t.skylab_search_total(count: status.total!)),
-        if (status.sortedOnDevice && !status.isComplete) note('sorted', t.skylab_search_sorted_found_only),
+        if (sortedCoverageNote(context, status) case final coverage?) note('sorted', coverage),
         // With nothing found there is nothing that could be in the wrong order.
         if (status.sortUnavailable && hasResults) note('sort_unavailable', t.skylab_search_sort_unavailable),
         if (status.uncoveredOwnerIds.isNotEmpty)

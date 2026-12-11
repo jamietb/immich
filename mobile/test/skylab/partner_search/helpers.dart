@@ -63,15 +63,16 @@ SearchFilter textFilter({String? filename, String? context, String? description,
 var _assetCounter = 0;
 
 /// A server search result owned by [owner]. Every call makes a distinct asset
-/// unless [id] is given. [checksum] may repeat across owners on purpose.
-api.AssetResponseDto assetDto(String owner, {String? id, String? checksum, String? name}) {
+/// unless [id] is given. [checksum] may repeat across owners on purpose. With
+/// [durationMs] it is a video of that length.
+api.AssetResponseDto assetDto(String owner, {String? id, String? checksum, String? name, int? durationMs}) {
   final n = _assetCounter++;
   final assetId = id ?? 'asset-${n.toString().padLeft(6, '0')}';
   final date = DateTime.utc(2025, 1, 1).subtract(Duration(minutes: n));
   return api.AssetResponseDto(
     checksum: checksum ?? 'checksum-$assetId',
     createdAt: date,
-    duration: null,
+    duration: durationMs,
     fileCreatedAt: date,
     fileModifiedAt: date,
     hasMetadata: true,
@@ -87,7 +88,7 @@ api.AssetResponseDto assetDto(String owner, {String? id, String? checksum, Strin
     originalPath: '/data/$assetId.jpg',
     ownerId: owner,
     thumbhash: null,
-    type: api.AssetTypeEnum.IMAGE,
+    type: durationMs == null ? api.AssetTypeEnum.IMAGE : api.AssetTypeEnum.VIDEO,
     updatedAt: date,
     visibility: api.AssetVisibility.timeline,
     width: 100,

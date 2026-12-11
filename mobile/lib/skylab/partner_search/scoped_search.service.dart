@@ -61,11 +61,26 @@ class ScopedSearchLimits {
   /// uses 100. A larger page finds sparse partner results in fewer requests.
   final int smartPageSize;
 
+  /// For a search that is fetched as a whole (see [ScopedSearchService.fetch]):
+  /// how many of the best matches of a smart search make up that whole. The
+  /// server ranks everything it has for a text and gives no score, so "all
+  /// matches" does not exist; this many is what an order is applied to.
+  final int wholeSmartMatches;
+
+  /// Most smart search pages to scan in one fetch of a whole search.
+  final int wholeSmartPages;
+
+  /// Most metadata pages (1000 results each) to scan in one fetch of a whole search.
+  final int wholeMetadataPages;
+
   const ScopedSearchLimits({
     this.minMatches = 40,
     this.maxMetadataPages = 5,
     this.maxSmartPages = 4,
     this.smartPageSize = 500,
+    this.wholeSmartMatches = 500,
+    this.wholeSmartPages = 10,
+    this.wholeMetadataPages = 20,
   });
 }
 
@@ -115,6 +130,13 @@ class ScopedSearchService {
   /// [ScopedSearchLimits.minMatches] results are kept, the server runs out, or
   /// the budget is spent. [isCancelled] is checked between requests so a
   /// superseded search stops early.
+  ///
+  /// With [whole] the fetch does not stop at a screenful. It is for results
+  /// that are put into another order on the device, which is only right once
+  /// they are all there. A search that is not ranked is read to its end. A
+  /// smart search has no end: its whole is its best
+  /// [ScopedSearchLimits.wholeSmartMatches] matches. Either stops at a budget
+  /// too ([ScopedSearchStop.budget]), which the caller has to say.
   Future<ScopedSearchResult> fetch({
     required SearchFilter filter,
     required OwnerFilter owners,
@@ -122,12 +144,25 @@ class ScopedSearchService {
     CandidateCheck? check,
     bool Function()? isCancelled,
     SearchPageFetcher? via,
+    bool whole = false,
   }) async {
     final fetchPage = via ?? _fetchPage;
     final smart = isSmartSearch(filter);
     final restricted = !owners.isUnrestricted || check != null;
-    final maxPages = !restricted ? 1 : (smart ? limits.maxSmartPages : limits.maxMetadataPages);
-    final size = restricted && smart ? limits.smartPageSize : null;
+    final int maxPages;
+    final int? size;
+    // How many kept results end the fetch while the server has more. Null: none do.
+    final int? enough;
+    if (whole) {
+      maxPages = smart ? limits.wholeSmartPages : limits.wholeMetadataPages;
+      // Smart search in large pages also when nothing is filtered: fewer requests for the same.
+      size = smart ? limits.smartPageSize : null;
+      enough = smart ? limits.wholeSmartMatches : null;
+    } else {
+      maxPages = !restricted ? 1 : (smart ? limits.maxSmartPages : limits.maxMetadataPages);
+      size = restricted && smart ? limits.smartPageSize : null;
+      enough = restricted ? limits.minMatches : 0;
+    }
 
     final assets = <RemoteAsset>[];
     var scanned = 0;
@@ -186,7 +221,7 @@ class ScopedSearchService {
         page = null;
         return result(ScopedSearchStop.exhausted);
       }
-      if (!restricted || assets.length >= limits.minMatches) {
+      if (enough != null && assets.length >= enough) {
         return result(ScopedSearchStop.enough);
       }
       if (pagesFetched >= maxPages) {
@@ -204,6 +239,9 @@ class ScopedSearchStatus {
 
   /// Server results examined so far in this search.
   final int scanned;
+
+  /// Results found so far in this search.
+  final int found;
 
   /// Whether results are being filtered on the device (by owner or by other conditions).
   final bool restricted;
@@ -225,13 +263,18 @@ class ScopedSearchStatus {
   /// that are hidden from the timeline out of smart search and text recognition.
   final Set<String> uncoveredOwnerIds;
 
-  /// Whether a sort order was applied on the device to server results. It then
-  /// only orders what has been found so far.
+  /// Whether a sort order was applied on the device to server results.
   final bool sortedOnDevice;
 
   /// Whether the chosen sort order could not be applied: a server search does
   /// not return file sizes or ratings to sort by.
   final bool sortUnavailable;
+
+  /// Whether the results are server results that were fetched as a whole before
+  /// they were shown, because the search has an order of its own. More of the
+  /// search is then fetched when the user asks for it, not by scrolling: it
+  /// would be sorted in among what is on screen.
+  final bool whole;
 
   /// Albums the search names that the app cannot find any more: deleted, or no
   /// longer shared with this account. Nothing is searched in their place.
@@ -245,6 +288,7 @@ class ScopedSearchStatus {
   const ScopedSearchStatus({
     this.lastStop,
     this.scanned = 0,
+    this.found = 0,
     this.restricted = false,
     this.smart = false,
     this.problem = ScopeProblem.none,
@@ -253,6 +297,7 @@ class ScopedSearchStatus {
     this.uncoveredOwnerIds = const {},
     this.sortedOnDevice = false,
     this.sortUnavailable = false,
+    this.whole = false,
     this.unavailableAlbumIds = const {},
     this.albumAssetsNotCovered = 0,
   });
@@ -265,11 +310,17 @@ class ScopedSearchStatus {
   /// Nothing that matches is missing from what the search has found or can still page to.
   bool get isComplete => !hasFailed && (local || lastStop == ScopedSearchStop.exhausted);
 
+  /// The results are the best matches of a smart search, in the order of the
+  /// search, and the ranking goes on: the order covers these and no more until
+  /// the user asks for more.
+  bool get isBestMatchesOnly => whole && smart && lastStop == ScopedSearchStop.enough;
+
   @override
   bool operator ==(Object other) =>
       other is ScopedSearchStatus &&
       other.lastStop == lastStop &&
       other.scanned == scanned &&
+      other.found == found &&
       other.restricted == restricted &&
       other.smart == smart &&
       other.problem == problem &&
@@ -277,6 +328,7 @@ class ScopedSearchStatus {
       other.total == total &&
       other.sortedOnDevice == sortedOnDevice &&
       other.sortUnavailable == sortUnavailable &&
+      other.whole == whole &&
       other.albumAssetsNotCovered == albumAssetsNotCovered &&
       const SetEquality<String>().equals(other.unavailableAlbumIds, unavailableAlbumIds) &&
       const SetEquality<String>().equals(other.uncoveredOwnerIds, uncoveredOwnerIds);
@@ -285,6 +337,7 @@ class ScopedSearchStatus {
   int get hashCode => Object.hash(
     lastStop,
     scanned,
+    found,
     restricted,
     smart,
     problem,
@@ -292,6 +345,7 @@ class ScopedSearchStatus {
     total,
     sortedOnDevice,
     sortUnavailable,
+    whole,
     albumAssetsNotCovered,
     const SetEquality<String>().hash(unavailableAlbumIds),
     const SetEquality<String>().hash(uncoveredOwnerIds),

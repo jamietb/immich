@@ -29,6 +29,7 @@ import 'package:immich_mobile/domain/services/log.service.dart';
 import 'package:immich_mobile/entities/store.entity.dart' as dbStore;
 import 'package:immich_mobile/presentation/pages/dev/main_timeline.page.dart';
 import 'package:immich_mobile/presentation/pages/search/paginated_search.provider.dart';
+import 'package:immich_mobile/presentation/widgets/timeline/timeline.widget.dart';
 import 'package:immich_mobile/providers/api.provider.dart';
 import 'package:immich_mobile/providers/background_sync.provider.dart';
 import 'package:immich_mobile/providers/infrastructure/timeline.provider.dart';
@@ -46,6 +47,7 @@ import 'package:immich_mobile/skylab/search/search.providers.dart';
 import 'package:immich_mobile/skylab/search/search_executor.dart';
 import 'package:immich_mobile/skylab/search/search_session.provider.dart';
 import 'package:immich_mobile/skylab/search/skylab_query.dart';
+import 'package:immich_mobile/widgets/common/search_field.dart';
 import 'package:openapi/api.dart' as api;
 import 'package:path_provider/path_provider.dart';
 
@@ -258,6 +260,60 @@ void main() async {
     expect(smartBySize.status.sortUnavailable, isFalse, reason: 'file sizes come from the device');
     final sizes = [for (final id in idsOf(smartBySize.assets)) (facts[id] as Map)['fileSizeInByte'] as int];
     expect(sizes, [...sizes]..sort(), reason: 'smallest first');
+
+    // --- 2b. A smart search in an order of its own is fetched as a whole ------------------------------
+    // Reported from release 003: the first page was shown in order and every page that scrolling
+    // brought was sorted in among it. Now the best matches are all there before anything is shown.
+    final wholeSize = const ScopedSearchLimits().wholeSmartMatches;
+    final smartLongestFirst = SkylabQuery(
+      base: emptySearchFilter().copyWith(context: smart['query'] as String),
+      sort: SearchSort.durationLongest,
+    );
+    int knownDuration(RemoteAsset asset) =>
+        ((facts[asset.id] ?? olderFacts[asset.id]) as Map?)?['durationMs'] as int? ?? asset.durationMs ?? 0;
+    void expectLongestFirst(List<RemoteAsset> assets, String what) {
+      final durations = [for (final asset in assets) knownDuration(asset)];
+      final videos = durations.where((duration) => duration > 0).toList();
+      expect(videos, [...videos]..sort((a, b) => b.compareTo(a)), reason: '$what: longest first');
+      expect(durations.skip(videos.length).every((duration) => duration == 0), isTrue, reason: '$what: pictures last');
+    }
+
+    final everywhere = scopeOf('album-members');
+    final firstWhole = await executor.fetch(query: smartLongestFirst, scope: everywhere);
+    final wholeSoFar = SearchAccumulator()..apply(firstWhole, query: smartLongestFirst);
+    expect(firstWhole.whole, isTrue);
+    expect(wholeSoFar.results, hasLength(wholeSize), reason: 'the best matches of $_timelineCount assets');
+    expect(wholeSoFar.status.isBestMatchesOnly, isTrue);
+    expect(wholeSoFar.status.found, wholeSize);
+    expect(wholeSoFar.continuesOnScroll, isFalse);
+    expectLongestFirst(wholeSoFar.results, 'the $wholeSize best matches');
+    final bestMatches = idsOf(wholeSoFar.results);
+    // The same search again gives the same list: nothing depends on how far somebody scrolled.
+    final again = SearchAccumulator()
+      ..apply(
+        await executor.fetch(query: smartLongestFirst, scope: everywhere),
+        query: smartLongestFirst,
+      );
+    expect(idsOf(again.results), bestMatches);
+    // Asked for more, to the end of the ranking: then it is everything the server's smart search
+    // covers, in exactly the order the device's database gives the same assets.
+    final wholeRanking = await run(smartLongestFirst, everywhere);
+    expect(wholeRanking.status.isComplete, isTrue);
+    expect(wholeRanking.assets.length, greaterThan(wholeSize));
+    expectLongestFirst(wholeRanking.assets, 'the whole ranking');
+    final ranked = idsOf(wholeRanking.assets).toSet();
+    final onDevice = await run(
+      SkylabQuery(base: emptySearchFilter(), sort: SearchSort.durationLongest),
+      scopeOf('timeline'),
+    );
+    expect(
+      idsOf(wholeRanking.assets),
+      idsOf(onDevice.assets).where(ranked.contains).toList(),
+      reason: 'one order, whoever answers: the server\'s results ordered on the device, and the database',
+    );
+    debugPrint(
+      'SKYLAB_WHOLE best=${bestMatches.length} ranking=${wholeRanking.assets.length} device=${onDevice.assets.length}',
+    );
 
     // --- 3. The way a person goes: build the search in the Advanced sheet ----------------------------
     await tapWhenReady(tester, _tab(Icons.search_rounded));
@@ -636,6 +692,62 @@ void main() async {
     );
 
     await collections.delete(doomed.id);
+    await tester.pump(const Duration(seconds: 1));
+
+    // --- The search screen: an ordered smart search does not grow, or move, by scrolling ------------
+    await tester.pageBack();
+    await tester.pump(const Duration(seconds: 1));
+    _allowUpstreamHeroCollision(tester);
+    await tapWhenReady(tester, _tab(Icons.search_rounded));
+    await waitForFinder(tester, find.byKey(const Key('search_text_field')));
+    root.read(skylabSearchExtrasProvider.notifier)
+      ..stopEditing()
+      ..set(criteria: AdvancedCriteria.none, sort: SearchSort.durationLongest);
+    await tester.pump(const Duration(milliseconds: 300));
+    final field = tester.widget<SearchField>(find.byKey(const Key('search_text_field')));
+    field.controller!.text = smart['query'] as String;
+    field.onSubmitted!(smart['query'] as String);
+    await tester.pump(const Duration(milliseconds: 300));
+    await waitFor(
+      tester,
+      () => !root.read(paginatedSearchProvider).isLoading && searchResults().length == wholeSize,
+      () => 'the $wholeSize best matches, all at once (${searchResults().length} shown)',
+      seconds: 60,
+    );
+    expect(searchResults(), bestMatches, reason: 'the screen and the search engine agree');
+    expect(find.byKey(const Key('skylab_search_note_sorted')), findsOneWidget);
+    await checkpoint(tester, '80-ordered-smart-search');
+
+    // To the end of the list, the way the grid reports it while a finger scrolls.
+    final resultList = find.descendant(of: find.byType(Timeline), matching: find.byType(Scrollable)).first;
+    final bestMatchesFooter = find.byKey(const Key('skylab_search_best_matches'));
+    for (var i = 0; i < 40 && !tester.any(bestMatchesFooter); i++) {
+      final position = tester.state<ScrollableState>(resultList).position;
+      position.jumpTo(position.maxScrollExtent);
+      await tester.pump(const Duration(milliseconds: 400));
+    }
+    await waitForFinder(tester, bestMatchesFooter);
+    await tester.pump(const Duration(seconds: 2));
+    expect(root.read(paginatedSearchProvider).isLoading, isFalse, reason: 'the end of the list fetches nothing');
+    expect(searchResults(), bestMatches, reason: 'nothing was added and nothing moved');
+    await checkpoint(tester, '81-ordered-smart-search-end');
+
+    // More, because it was asked for: the next best matches, in order among the others.
+    await tester.ensureVisible(find.byKey(const Key('skylab_search_status_action')));
+    await tapWhenReady(tester, find.byKey(const Key('skylab_search_status_action')));
+    await waitFor(
+      tester,
+      () => !root.read(paginatedSearchProvider).isLoading && searchResults().length == 2 * wholeSize,
+      () => '${2 * wholeSize} best matches after asking for more (${searchResults().length} shown)',
+      seconds: 60,
+    );
+    expectLongestFirst(
+      root.read(paginatedSearchProvider).assets.whereType<RemoteAsset>().toList(),
+      'the ${2 * wholeSize} best matches',
+    );
+    expect(searchResults().toSet(), containsAll(bestMatches));
+    await checkpoint(tester, '82-ordered-smart-search-more');
+    root.read(skylabSearchExtrasProvider.notifier).clear();
     await tester.pump(const Duration(seconds: 1));
   });
 

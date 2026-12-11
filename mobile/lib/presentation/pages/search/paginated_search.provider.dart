@@ -74,8 +74,14 @@ class PaginatedSearchNotifier extends StateNotifier<SearchState> {
 
   Stream<int> get assetCount => _assetCountController.stream.distinct();
 
-  Future<void> search(SearchFilter filter) async {
+  // SKYLAB(SL-004): [asked] tells a tap on "more" from the list reaching its end
+  Future<void> search(SearchFilter filter, {bool asked = false}) async {
     if (state.nextPage == null || state.isLoading) {
+      return;
+    }
+    // SKYLAB(SL-004): results that were fetched as a whole and put in order do not grow by
+    // scrolling. More of them would be sorted in among those on screen.
+    if (!asked && !_accumulator.continuesOnScroll) {
       return;
     }
 

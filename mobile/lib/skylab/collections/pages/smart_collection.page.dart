@@ -143,7 +143,7 @@ class SmartCollectionPage extends ConsumerWidget {
 
     // A run that never produced a first batch is started again as a whole, so
     // that it counts as a refresh. One that stopped part-way continues from there.
-    void onContinue() => unawaited(results.refreshedAt == null ? _refresh(ref) : controller.loadMore());
+    void onContinue() => unawaited(results.refreshedAt == null ? _refresh(ref) : controller.loadMore(asked: true));
 
     return Scaffold(
       appBar: AppBar(
@@ -232,6 +232,7 @@ class SmartCollectionPage extends ConsumerWidget {
                 results: results,
                 header: header,
                 onContinue: onContinue,
+                onScrollEnd: () => unawaited(controller.loadMore()),
               ),
       ),
     );
@@ -298,7 +299,7 @@ class _Header extends ConsumerWidget {
     final notCovered = status.albumAssetsNotCovered;
     // Not problems, but things to know about how the results came about.
     final remarks = [
-      if (status.sortedOnDevice && !status.isComplete) ('sorted', t.skylab_search_sorted_found_only),
+      if (sortedCoverageNote(context, status) case final coverage?) ('sorted', coverage),
       // With nothing found there is nothing that could be in the wrong order.
       if (status.sortUnavailable && results.assets.isNotEmpty) ('sort_unavailable', t.skylab_search_sort_unavailable),
       if (notCovered > 0)
@@ -510,7 +511,12 @@ class _ResultGrid extends StatelessWidget {
   final String collectionId;
   final SearchResultsState results;
   final Widget header;
+
+  /// The user asked to go on: retry, keep searching, more matches.
   final VoidCallback onContinue;
+
+  /// The list reached its end.
+  final VoidCallback onScrollEnd;
 
   const _ResultGrid({
     super.key,
@@ -518,6 +524,7 @@ class _ResultGrid extends StatelessWidget {
     required this.results,
     required this.header,
     required this.onContinue,
+    required this.onScrollEnd,
   });
 
   bool _onScroll(ScrollUpdateNotification notification) {
@@ -530,7 +537,7 @@ class _ResultGrid extends StatelessWidget {
       return false;
     }
     if (metrics.maxScrollExtent - metrics.pixels < metrics.viewportDimension) {
-      onContinue();
+      onScrollEnd();
     }
     return false;
   }

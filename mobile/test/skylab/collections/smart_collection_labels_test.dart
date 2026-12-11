@@ -412,7 +412,8 @@ void main() {
       );
       expect(
         sentences[SearchLimit.rankedOrder],
-        'The order is applied to the best matches looked at so far, not to everything.',
+        'The order is applied to the 500 best matches, not to everything. They are all fetched before anything is '
+        'shown; more can be included from the results.',
       );
       expect(
         sentences[SearchLimit.rankedOneAlbum],

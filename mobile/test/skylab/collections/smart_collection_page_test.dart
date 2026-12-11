@@ -360,9 +360,10 @@ void main() {
       SearchPlanKind kind = SearchPlanKind.local,
       ScopedSearchStop stop = ScopedSearchStop.exhausted,
       Map<String, num>? sortValues,
+      bool whole = false,
     }) => SearchBatch(
       assets: assets,
-      next: stop == ScopedSearchStop.budget ? const SearchCursor(SearchPlanKind.server, 5) : null,
+      next: stop == ScopedSearchStop.exhausted ? null : const SearchCursor(SearchPlanKind.server, 5),
       kind: kind,
       stop: stop,
       total: kind == SearchPlanKind.local ? assets.length : null,
@@ -371,6 +372,7 @@ void main() {
       unavailableAlbumIds: unavailable,
       albumAssetsNotCovered: notCovered,
       sortValues: sortValues,
+      whole: whole,
     );
 
     final albumNote = find.byKey(const Key('skylab_search_note_album_unavailable'));
@@ -543,7 +545,7 @@ void main() {
       );
     });
 
-    testWidgets('a smart search in another order says that only what was looked at is sorted', (tester) async {
+    testWidgets('a smart search in another order that stopped at its limit says what is sorted', (tester) async {
       await app.seed([inAlbums(const [], smartText: 'a dog on a beach', sort: SearchSort.fileSizeLargest)]);
       app.executor.answer = (call) => call.cursor == null
           ? albumBatch(
@@ -551,25 +553,78 @@ void main() {
               kind: SearchPlanKind.server,
               stop: ScopedSearchStop.budget,
               sortValues: const {'asset-1': 10, 'asset-2': 20},
+              whole: true,
             )
           : albumBatch(
               remoteAssets(1, prefix: 'more'),
               kind: SearchPlanKind.server,
               sortValues: const {'more-1': 5},
+              whole: true,
             );
 
       await pumpPage(tester);
 
-      expect(
-        tester.widget<Text>(sortedNote).data,
-        'Sorted among the best matches looked at so far, not among everything.',
-      );
+      expect(tester.widget<Text>(sortedNote).data, 'Sorted among what has been found so far, not among everything.');
       expect(textOf(tester, 'skylab_collection_criteria'), 'Smart search: “a dog on a beach”');
 
       // Once everything was looked at, the order is the order of everything.
       await tester.tap(find.byKey(const Key('skylab_search_status_action')));
       await settle(tester);
       expect(sortedNote, findsNothing);
+    });
+
+    testWidgets('a smart search in another order shows its best matches in that order, says how many they are, '
+        'and brings more only when asked', (tester) async {
+      await app.seed([inAlbums(const [], smartText: 'a dog on a beach', sort: SearchSort.fileSizeLargest)]);
+      app.executor.answer = (call) => call.cursor == null
+          ? albumBatch(
+              remoteAssets(60),
+              kind: SearchPlanKind.server,
+              stop: ScopedSearchStop.enough,
+              sortValues: {for (var i = 1; i <= 60; i++) 'asset-$i': i},
+              whole: true,
+            )
+          : albumBatch(
+              remoteAssets(10, prefix: 'more'),
+              kind: SearchPlanKind.server,
+              sortValues: {for (var i = 1; i <= 10; i++) 'more-$i': 100 + i},
+              whole: true,
+            );
+
+      await pumpPage(tester);
+
+      expect(tester.widget<Text>(sortedNote).data, 'Sorted among the 60 best matches, not among everything.');
+      expect(textOf(tester, 'skylab_collection_count'), startsWith('at least 60 items'));
+
+      // The end of the list is the end of what was put in order. Reaching it fetches nothing.
+      await tester.drag(grid, const Offset(0, -400));
+      await settle(tester);
+      await tester.drag(grid, const Offset(0, -4000));
+      await settle(tester);
+      expect(app.executor.calls, hasLength(1), reason: 'more would be sorted in among what is on screen');
+
+      final footer = find.byKey(const Key('skylab_search_best_matches'));
+      expect(footer, findsOneWidget);
+      expect(
+        find.descendant(
+          of: footer,
+          matching: find.textContaining('These are the 60 best matches, in the order you chose.'),
+        ),
+        findsOneWidget,
+      );
+      expect(find.descendant(of: footer, matching: find.text('Include more matches')), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('skylab_search_status_action')));
+      await settle(tester);
+
+      expect(app.executor.calls, hasLength(2));
+      expect(app.executor.calls.last.cursor, const SearchCursor(SearchPlanKind.server, 5));
+      expect(footer, findsNothing, reason: 'the server has no more');
+      // Back at the top, where the header is.
+      await tester.drag(grid, const Offset(0, 8000));
+      await settle(tester);
+      expect(sortedNote, findsNothing);
+      expect(textOf(tester, 'skylab_collection_count'), startsWith('70 items'));
     });
 
     testWidgets('an order that could not be applied is said, too', (tester) async {
