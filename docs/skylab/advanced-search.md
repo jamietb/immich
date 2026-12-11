@@ -15,7 +15,7 @@ other, and the whole search can be saved as a smart collection
   Things Immich v3.4.2 cannot do are listed as disabled rows with the reason, never as controls.
 - **Active filter chips** under the filter row, each removable on its own.
 - **Result count** when it is exact, and plain notes when it is not: "not everything was checked
-  yet", "sorted among the results found so far", "not included: ‹library›".
+  yet", "sorted among the 500 best matches", "not included: ‹library›".
 - **Save search** next to the count.
 
 A simple search needs none of this: with no advanced filter and all libraries the app sends
@@ -49,7 +49,7 @@ One place, `SkylabSearchExecutor`, plans every search (search screen and smart c
 |---|---|---|
 | **Server, as upstream** | No fork feature in use: all libraries, no advanced filter, default order | The request upstream sends, one page at a time. Nothing is filtered on the device. |
 | **Device** | The search has no part that needs the server, and a fork feature is in use | One SQL query on the app's database with every condition and the allowed owners. Exact count. Pages of 500. Works offline. |
-| **Server candidates, checked on the device** | Smart text, "similar photos", text recognition or tags are part of the search | The server is asked page by page, in its own order; when the search is limited to one album, about that album only. Each page is filtered by owner and, when there are advanced filters, checked against the database in one query. Scanning continues until a screenful is found, the server runs out, or the budget is spent (4 smart pages of 500, or 5 other pages of 1,000). The screen then says how many results were checked and offers *Keep searching*. |
+| **Server candidates, checked on the device** | Smart text, "similar photos", text recognition or tags are part of the search | The server is asked page by page, in its own order; when the search is limited to one album, about that album only. Each page is filtered by owner and, when there are advanced filters, checked against the database in one query. Scanning continues until a screenful is found, the server runs out, or the budget is spent (4 smart pages of 500, or 5 other pages of 1,000). The screen then says how many results were checked and offers *Keep searching*. A search with an order of its own is not shown page by page: it is fetched as a whole first (see "Order and relevance"). |
 
 Rules the code enforces:
 
@@ -220,13 +220,26 @@ Rules that hold for every field:
 | Search | Support | What the order covers |
 |---|---|---|
 | Answered by the device (no smart text, text in pictures or tags) | Full | **Everything that matches.** The database returns the results in that order, page by page, so the longest video is first even when it is the oldest asset of the library. |
-| Smart search, text in pictures, tags | Limited | **The matches looked at so far.** The server returns its own order (best match first) a page at a time; the app reorders what it has, says so ("Sorted among the best matches looked at so far"), and reorders again when more are loaded. File size, rating and modification time, which a search result does not carry, are read from the device's database. |
+| Text in pictures, tags | Full, up to a limit | **Everything that matches.** The server returns these in its own order (newest first), so the app fetches all of them first (pages of 1,000), puts them in order once and only then shows them. A result of more than 20,000 stops there; the screen says so and *Keep searching* goes on. File size, rating and modification time, which a search result does not carry, are read from the device's database. |
+| Smart search, "similar photos" | Limited | **The 500 best matches.** The server ranks every asset for a text and returns no score, so "all matches" does not exist. The app fetches the 500 best matches (counted after the libraries and the advanced filters), puts them in order once and shows them, with the note "Sorted among the 500 best matches, not among everything". Scrolling never fetches more. At the end of the list *Include more matches* fetches the next 500 and orders the whole again, because it was asked for. |
 | Minimum relevance | No | Immich v3.4.2 never returns a relevance score: the distance is used for ordering inside the server only. The app does not invent one. |
 
 Why smart search cannot do better: it ranks *every* asset and has no cut-off. "The longest of the
 cat videos" therefore has no exact meaning; what the app can give is "the longest among the N
-best matches", with N growing as more are loaded. Limiting the search to one album makes those N
-the best matches of the album.
+best matches". N is 500 until the user asks for more. Limiting the search to one album makes
+those the best matches of the album.
+
+**Never piece by piece.** An order is only right over everything it is applied to. Release 003
+fetched a screenful of a server search, ordered it, and sorted every further page in as the list
+was scrolled: results then appeared above ones that were already on screen (reported by the
+owner on 11 December 2026). Since release 004 server results in an order of their own are
+fetched as a whole before anything is shown (`ScopedSearchService.fetch(whole: true)`,
+`SearchBatch.whole`), the end of the list fetches nothing (`SearchAccumulator.continuesOnScroll`),
+and more is fetched only by *Include more matches*, *Keep searching* or *Retry*. The limits are
+in `ScopedSearchLimits` (`wholeSmartMatches` 500, `wholeSmartPages` 10 pages of 500,
+`wholeMetadataPages` 20 pages of 1,000). Tests: `ordered_server_search_test.dart`, and on the
+real server `saved_search_ui_test.dart` (the 500 best matches at once, the same list after
+scrolling to the end, 1,000 after asking, and the whole ranking in exactly the database's order).
 
 ## Screens
 

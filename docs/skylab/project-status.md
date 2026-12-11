@@ -36,6 +36,25 @@ account owner").
 | Upstream watch | Workflow written; **not yet exercised** by a real new upstream release |
 | Production server | Never contacted. No change of any kind. |
 
+## Release 004 in short: an ordered search is never shown piece by piece
+
+Reported by the owner on 11 December 2026 from release 003: with an order such as "Duration,
+longest first", a search showed its first results and then, while scrolling, added more both
+below and **among the results already shown**.
+
+| | |
+|---|---|
+| Cause | A search the server answers (smart text, text in pictures, tags) comes in the server's order, a page at a time. Release 003 ordered the first screenful and sorted every further page in as the list was scrolled. It said "sorted among the best matches looked at so far", which was true and useless. |
+| Not affected | Searches the device answers (no text, or file name / description text): the database returns those in order, complete. |
+| Fix | Server results in an order of their own are fetched as a whole before anything is shown and ordered once: to the end for text in pictures and tags (20,000 per fetch, then *Keep searching*), the 500 best matches for a smart search, which has no end. The end of the list fetches nothing. *Include more matches* fetches the next 500 and orders the whole again. |
+| Stored format | Unchanged. Saved searches need nothing. |
+| Tests | 36 new unit and widget tests (`ordered_server_search_test.dart` and others). On the real server, in `saved_search_ui_test.dart`: the 500 best matches arrive at once, the list is identical after scrolling to its end, 1,000 after asking, and the whole ranking comes out in exactly the database's order. |
+
+Decision: **500 best matches** is where an ordered smart search stops by itself. The number is
+the only cut-off there is (the server gives no score); a larger one puts long videos that hardly
+match the text at the top, a smaller one misses matches. It is one request, and one constant
+(`ScopedSearchLimits.wholeSmartMatches`).
+
 ## Release 003 in short: enhanced saved searches
 
 An enhancement of SL-003 and SL-004, not a new feature. What a tester sees is in

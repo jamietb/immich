@@ -181,6 +181,27 @@ scrolls or pages.
 - Ordering by another field costs what the field costs to read: orders on the asset itself
   (date, name, resolution, duration) need no extra table; file size and rating read the EXIF row.
 
+## Release 004 (an ordered server search is fetched as a whole)
+
+A smart search in an order of its own now asks for its 500 best matches in one request before it
+shows anything, where release 003 asked for 100 and then for 100 more each time the list was
+scrolled to its end. Measured on 11 December 2026 against the test server (1,331 assets the
+smart search covers, loopback):
+
+| Request | Time | Size of the answer |
+|---|---|---|
+| Smart search, 100 results (release 003, per page) | 11 ms | 86 kB |
+| Smart search, 500 results (release 004, once) | 15 ms | 432 kB |
+| Smart search, 1,000 results | 26 ms | 865 kB |
+
+- One request instead of five for the same 500 results, and about 0.4 MB to receive. On a real
+  server the time is that of turning the text into a vector, which is the same for any size.
+- With chosen libraries or advanced filters the scan goes on, 500 at a time, until 500 matches
+  are found or 5,000 results were looked at; the screen then says how far it got.
+- Text in pictures and tags in an order of their own are read to the end, 1,000 per request, up
+  to 20,000 before the screen asks whether to go on.
+- Searches the device answers are unchanged: the database returns them in order.
+
 ## Limits of this check
 
 1. No measurement on a real iPhone. That belongs to acceptance testing on the device.
