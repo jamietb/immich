@@ -29,7 +29,7 @@ account owner").
 | Real-server tests (v3.4.2 test server) | 35 passed (5 new: what the server does with an album in a search) |
 | Simulator tests of the real app | 8 passed in 5 files (the regression pass three times in a row): the features of release 002 (330 filter results by asset ID, then the UI), saved searches with albums and an order (50 ordered results, then the whole way through the UI with the album changing on the server), a choice of libraries across sign-out and sign-in (the timeline refills), SL-001, and the screens the fork did not change |
 | Performance against release 001 | No measurable regression; searches within chosen libraries need no server request any more. [performance.md](performance.md) |
-| CI (`SkyLab CI`) | On the release 004 commit the Linux job (analysis, format, tests) passes. The macOS job (unsigned Release build) was not given a runner on its first attempt and was re-run (see "Open items"); the signed archive of the release itself was built on the Mac from the same commit. On the release 003 commit both jobs passed. |
+| CI (`SkyLab CI`) | Passes on GitHub on the release 004 commit: Linux (analysis, format, tests) and macOS (unsigned Release build, on the second attempt: see "Open items") |
 | TestFlight, release 001 | 3.4.2 (30402001), tag `skylab-v3.4.2-001`, in internal testing since 4 December 2026 |
 | TestFlight, release 002 | 3.4.2 (30402002), tag `skylab-v3.4.2-002` on commit `083be681d`: uploaded, processed (VALID), "What to Test" set, available to the internal group "Internal Testies" since 4 December 2026. GitHub release published. |
 | TestFlight, release 003 | 3.4.2 (30402003), tag `skylab-v3.4.2-003` on commit `ea77b120d`: uploaded, processed (VALID), "What to Test" set, available to the internal group "Internal Testies" since 10 December 2026. GitHub release published by the release script. |
@@ -302,7 +302,8 @@ background tasks and notifications. Those need a real iPhone.
   job were dropped after 15 minutes in the queue ("capacity constraints" on macOS arm64 runners); the
   fourth ran and passed. The same on 9 December 2026 for the release 003 commit: two attempts
   dropped, the third ran on 10 December and passed (the same unsigned build had meanwhile been run
-  on the Mac). And on 11 December 2026 for the release 004 commit: the first attempt dropped.
+  on the Mac). And on 11 December 2026 for the release 004 commit: the first attempt dropped, the second ran
+  and passed.
   Re-run a job that was not picked up. The runner label can be changed with
   the repository variable `SKYLAB_MACOS_RUNNER` (unset means `xcode-27`, the image upstream uses).
 - Local Xcode is 27.2; upstream and CI use 27.1. No difference seen so far.
