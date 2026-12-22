@@ -135,13 +135,13 @@ final triStates = <AdvancedFilterKey, bool? Function(AdvancedCriteria)>{
 };
 
 const unavailableRows = {
-  'frameRate': 'Not available with Immich v3.4.2',
-  'codec': 'Not available with Immich v3.4.2',
-  'hdr': 'Not available with Immich v3.4.2',
-  'flash': 'Not available with Immich v3.4.2',
-  'exposureCompensation': 'Not available with Immich v3.4.2',
+  'frameRate': 'Not available with Immich v4.0.1',
+  'codec': 'Not available with Immich v4.0.1',
+  'hdr': 'Not available with Immich v4.0.1',
+  'flash': 'Not available with Immich v4.0.1',
+  'exposureCompensation': 'Not available with Immich v4.0.1',
   'tags': 'Not available here. Use the Tags filter on the search screen.',
-  'minRelevance': 'Immich v3.4.2 reports no relevance score, so a minimum relevance cannot be offered.',
+  'minRelevance': 'Immich v4.0.1 reports no relevance score, so a minimum relevance cannot be offered.',
 };
 
 Finder byName(String name) => find.byKey(Key(name));

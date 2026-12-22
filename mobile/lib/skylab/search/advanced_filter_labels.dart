@@ -16,8 +16,10 @@ import 'package:immich_mobile/skylab/search/skylab_query.dart';
 /// The server version the "not available" notes were checked against. It is
 /// named in those notes on purpose: they are findings about that version, so
 /// they have to be checked again (not just renumbered) when the baseline in
-/// `skylab/upstream/baseline.env` moves.
-const advancedFiltersServerVersion = '3.4.2';
+/// `skylab/upstream/baseline.env` moves. Checked for v4.0.1 on 22 December 2026:
+/// what the server syncs to the app and what its searches accept is field for
+/// field what v3.4.2 had (a smart search gained a `cursor`, nothing else).
+const advancedFiltersServerVersion = '4.0.1';
 
 /// File sizes are typed and shown in the units the rest of the app uses (1 MB = 1024 × 1024 bytes).
 const bytesPerMegabyte = 1024 * 1024;
