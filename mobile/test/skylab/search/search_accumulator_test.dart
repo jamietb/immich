@@ -284,6 +284,20 @@ void main() {
       expect(accumulator.hasMore, isFalse);
     });
 
+    test('a result the server sends twice is shown once, where it first came', () {
+      // Immich v4 can repeat a result of a smart search on a later page (its pages are not cut
+      // from one ranking: see `pagesAgree` in test/skylab/e2e/partner_search_server_test.dart).
+      final first = [remoteAsset(alexId, id: 'a'), remoteAsset(alexId, id: 'b'), remoteAsset(blakeId, id: 'c')];
+      accumulator.apply(serverBatch(first, next: const SearchCursor(SearchPlanKind.server, 2)), query: smart);
+      accumulator.apply(
+        serverBatch([remoteAsset(alexId, id: 'b'), remoteAsset(alexId, id: 'd'), remoteAsset(alexId, id: 'd')]),
+        query: smart,
+      );
+
+      expect(accumulator.results.ids, ['a', 'b', 'c', 'd']);
+      expect(accumulator.status.found, 4);
+    });
+
     test('a list that was handed out is not changed by later batches', () {
       accumulator.apply(
         serverBatch(storedFor(alexId, 2), next: const SearchCursor(SearchPlanKind.server, 2)),
