@@ -136,6 +136,23 @@ Code: `mobile/lib/skylab/partner_search/` (`library_scope.model.dart` rules,
 - `skylab/upstream/report.sh` flags upstream changes to the search DTO, service and repository,
   and says if an owner filter appears.
 
+**Immich v4.0.1 (rehearsed on 22 December 2026).** The flat `page` parameter is still there, and
+smart search has gained a continuation of its own (`cursor` in the request, `nextCursor` in the
+answer). Two things changed for an app that still pages with `page`:
+
+- The answer lost `albums`, `assets.total` and `assets.facets`. A v3.4.2 client fails on it;
+  release 005 puts the three back before the client reads the answer
+  (`mobile/lib/skylab/compat/server_compat.dart`).
+- The pages are no longer cut from one ranking. v3.4.2 orders by distance and then by asset ID;
+  v4 orders by distance alone and stores the vectors with less precision. Postgres then answers
+  one page from the vector index and another from a full sort, whichever it reckons cheaper, and
+  the two orders differ by a few places. Read page by page, a ranking can repeat a result and
+  leave another out, and the same first page asked twice can differ at its end. On the test data:
+  5 of 1,333 results in one reading, none in the 72 readings after it. The app shows a repeated
+  result once (`SearchAccumulator`); a result the server leaves out is not shown. No owner
+  filter was added, so the scan is still needed. The exact way on v4 is the cursor, which
+  arrives with upstream's v4 client code.
+
 ## Future server proposal (not part of this project)
 
 The smallest upstream-compatible change that makes scoped search exact and cheap, including smart

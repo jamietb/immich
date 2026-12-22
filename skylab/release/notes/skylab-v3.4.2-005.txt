@@ -1,0 +1,24 @@
+SkyLab Photos 3.4.2 (30402005) - Ready for an Immich v4 server
+
+WHY THIS BUILD
+- Immich v4 changed what the server sends back for a search. With build 004 and a v4 server, every search the server answers fails: text search, text in pictures, tags.
+- This build reads the answers of both Immich v3.4.2 and v4.0.1. Install it BEFORE the server is upgraded. Nothing changes while the server is still on v3.4.2.
+
+WHAT WAS CHECKED AGAINST A v4.0.1 TEST SERVER
+- Sign-in, sync, timeline, viewer, albums, sharing, sign-out; 330 filter results compared with the server one by one; saved searches; the choice of libraries.
+- A server upgraded under an app that is already signed in: the app stays signed in, keeps its library and carries on syncing.
+- The upload request the app sends for backup (sent by hand: accepted, duplicates recognised).
+
+KNOWN WITH A v4 SERVER, UNTIL THE APP ITSELF IS MOVED TO v4
+- The profile picture shows a marker and "app update available": the app (3.4.2) is older than the server. There is no update to install; it can be ignored.
+- A long smart search is read from the server page by page, and v4 no longer keeps its pages exactly in step. Rarely a result near a page border is left out. Nothing is shown twice.
+
+PLEASE TEST ON THE IPHONE
+Before the server upgrade (server still v3.4.2):
+1. Search by text, open a saved search: everything as in build 004.
+After the server upgrade to v4.0.1:
+2. Open the app: still signed in, the timeline is there.
+3. Search by text: results appear (this is what build 004 cannot do).
+4. Take a photo and let it back up: it appears in the timeline on the web.
+
+Nothing was changed on the Immich server by this build or its tests.

@@ -27,13 +27,17 @@ Everything `release.sh` runs itself (analysis, format, unit tests) plus, against
 in `skylab/test-env`, the things it cannot run on its own:
 
 1. `flutter test test/skylab/e2e` with `SKYLAB_E2E_MANIFEST` set (the server's rules).
-2. The four simulator tests: `features_ui_test.dart`, `signout_ui_test.dart`,
-   `partner_search_ui_test.dart` and `regression_ui_test.dart` (three runs of the last one; run
-   `expectations.py` again after it).
+2. The simulator tests: `skylab/test-env/ui-tests.sh` runs the five files one at a time
+   (`features`, `saved_search`, `signout`, `partner_search`, and `regression` three times) and
+   computes the expected results again before each.
 3. When the release changes what a screen loads or how a search runs: the performance probe on
    the new build and on the released tag ([performance.md](performance.md)).
 
 Commands are in `CLAUDE.md`. A release is not made on a failing check.
+
+While `SKYLAB_SERVER_ALSO_TESTED` in `skylab/upstream/baseline.env` names a newer server version,
+steps 1 and 2 are run against that version too (`skylab/test-env/rehearse.sh`): the release must
+work with the server as it is and as it is about to be.
 
 ## Release from the Mac
 

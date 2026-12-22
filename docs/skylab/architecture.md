@@ -32,6 +32,7 @@ Keep the fork's changes small, separate and easy to find, so that upstream relea
 | `mobile/lib/skylab/library/` | SL-002: what each scoped screen shows, the "Showing: …" line, the owner badge |
 | `mobile/lib/skylab/search/` | SL-004: conditions, database search, planner and executor, advanced filter sheet, search-screen glue |
 | `mobile/lib/skylab/collections/` | SL-003: smart collections (definition, storage, export/import, screens) |
+| `mobile/lib/skylab/compat/` | Answers of a newer Immich server that the app's client (generated from the baseline's API) cannot read as they are: the fields v4 dropped from search answers are put back with the value v3.4.2 sent. See "Rehearsing a server upgrade" in [upstream-maintenance.md](upstream-maintenance.md) |
 | `mobile/ios/Runner/Core/SkylabFilesApi.swift` | SL-003: native file picker for importing (channel `skylab/files`) |
 | `mobile/test/skylab/` | Unit and widget tests, plus `e2e/` tests against a real test server and `perf/` (a database benchmark, off by default) |
 | `mobile/integration_test/skylab/` | Simulator/device tests of the real app against the test server, and the performance probe |
@@ -65,6 +66,7 @@ Keep the fork's changes small, separate and easy to find, so that upstream relea
 | `mobile/lib/presentation/widgets/images/thumbnail_tile.widget.dart` | Owner badge on other people's assets |
 | `mobile/lib/widgets/settings/asset_list_settings/asset_list_settings.dart` | Switch for the owner badge |
 | `i18n/en.json` | About 460 strings, all prefixed `skylab_` (they sort together) |
+| `mobile/lib/utils/openapi_patching.dart` | One call in `upgradeDto`: `skylabUpgradeDto` puts back what a newer server no longer sends, before upstream's own defaults. Goes when the app is based on Immich v4 |
 
 ## How the features share code
 

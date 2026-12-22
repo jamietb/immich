@@ -242,6 +242,13 @@ real server `saved_search_ui_test.dart` (which sets the number to 500, because t
 holds 1,331 assets: the 500 best matches at once, the same list after scrolling to the end,
 1,000 after asking, and the whole ranking in exactly the database's order).
 
+**With an Immich v4 server** the best matches of a smart search are not exactly the same set
+every time, and its pages can overlap by a few results (see "What would break it" in
+[partner-search.md](partner-search.md)). The app's promise is unchanged and is what the tests
+check on both versions: one list, each result once, in the chosen order, which scrolling never
+changes. The number in *These are the N best matches* is the number shown, so it can be a few
+short of 1,500.
+
 ## Screens
 
 | Where | What applies |

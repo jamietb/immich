@@ -15,7 +15,9 @@ Immich server. Read `docs/skylab/project-status.md` first: it says what is done 
 - **Do not weaken security to get past an obstacle.** A credential that cannot do something was
   probably limited on purpose: report it instead of working around it.
 - Keep the app compatible with the server version in `skylab/upstream/baseline.env`. Do not raise
-  it unless asked.
+  it unless asked. Before the real server moves to a newer release, rehearse it
+  (`skylab/test-env/rehearse.sh`, see `docs/skylab/upstream-maintenance.md`): Immich v4.0.0 made
+  every server-side search of a v3.4.2 app fail, and an upgrade cannot be undone.
 - Do not submit anything to the public App Store. TestFlight internal testing only.
 - Flutter only. No SwiftUI rewrite.
 
@@ -61,7 +63,17 @@ SKYLAB_E2E_MANIFEST=$PWD/.state/manifest.json flutter test test/skylab/e2e   # f
 python3 e2e-defines.py > .state/e2e-defines.json                             # for the simulator tests
 flutter test integration_test/skylab/features_ui_test.dart -d <simulator> \
   --dart-define-from-file=../skylab/test-env/.state/e2e-defines.json         # from mobile/
+./ui-tests.sh                           # all simulator tests, one at a time (./ui-tests.sh signout: one)
 ./down.sh --vm                          # frees 5 GB RAM when done
+```
+
+A newer server on a copy of the test data (the app must pass against it and against the
+baseline before the real server is upgraded):
+
+```sh
+./down.sh && ./rehearse.sh up v4.0.1    # then the e2e tests and ./ui-tests.sh as above
+./rehearse-signed-in.sh v4.0.1          # the server is upgraded under a signed-in app
+./rehearse.sh down                      # `drop` also deletes the copy
 ```
 
 Run all five simulator tests before a release, one at a time: `features_ui_test.dart` (SL-002 to
@@ -111,6 +123,12 @@ hand-written TestFlight notes). See `docs/skylab/release-process.md`.
   none, its 1,500 best matches) and ordered once. The end of the list fetches nothing for them:
   a page sorted in later moves what is already on screen (the fault of release 003). More
   comes only when the user asks (*Include more matches*, *Keep searching*, *Retry*).
+- **The app's API client is the baseline's.** It is generated from the v3.4.2 API and fails on a
+  whole answer when one required field is missing. A field a newer server no longer sends, and
+  whose old value said nothing, is put back in `mobile/lib/skylab/compat/server_compat.dart`;
+  `test/skylab/e2e/server_answers_test.dart` asks a real server for every kind of answer the
+  app reads. On Immich v4 the pages of a smart search are not cut from one ranking (a result
+  can come twice or not at all): the app drops repeats and must never assume the pages add up.
 - **No change to upstream's database schema.** The fork stores its own data in two versioned JSON
   files (`library_scope.json`, `smart_collections.json`) per server and account.
 - **Do not claim what Immich cannot do.** Unsupported filters are disabled rows with the reason.
