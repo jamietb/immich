@@ -129,8 +129,15 @@ jobs:
             git remote set-url origin "https://x-access-token:${PUSH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
           fi
           if git push -u origin "$branch"; then
-            gh pr create --base skylab/main --head "$branch" --title "Upstream Immich $LATEST" --body-file "$RUNNER_TEMP/report.md"
-            echo "result=pull-request" >> "$GITHUB_OUTPUT"
+            # A repository can forbid workflows to open pull requests ("Allow GitHub Actions to
+            # create and approve pull requests", off here on purpose). The branch is pushed by
+            # then, so report it instead of failing: on 17 December 2026 this step failed for
+            # v3.4.3 and the release was never reported.
+            if gh pr create --base skylab/main --head "$branch" --title "Upstream Immich $LATEST" --body-file "$RUNNER_TEMP/report.md"; then
+              echo "result=pull-request" >> "$GITHUB_OUTPUT"
+            else
+              echo "result=pr-refused" >> "$GITHUB_OUTPUT"
+            fi
           else
             echo "result=push-refused" >> "$GITHUB_OUTPUT"
           fi
@@ -146,6 +153,7 @@ jobs:
             case "$COMPATIBLE/$RESULT" in
               false/*) echo "> This release is outside the server compatibility baseline, so no integration branch was created." ;;
               true/conflicts) echo "> The merge has conflicts. Run \`skylab/upstream/integrate.sh $LATEST\` on a Mac and resolve them." ;;
+              true/pr-refused) echo "> The merge is clean and the branch \`skylab/upstream/$LATEST\` is pushed, but GitHub did not let the workflow open the pull request (a repository setting). Open it by hand: https://github.com/$GITHUB_REPOSITORY/compare/skylab/main...skylab/upstream/$LATEST?expand=1" ;;
               true/push-refused) echo "> The merge is clean, but GitHub refused the push from the workflow (upstream history touches workflow files). Run \`skylab/upstream/integrate.sh $LATEST --pr\` on a Mac, or add a \`SKYLAB_UPSTREAM_TOKEN\` secret." ;;
               *) echo "> The integration could not be completed automatically." ;;
             esac
