@@ -11,7 +11,7 @@ for the whole app (SL-002), smart collections (SL-003) and advanced search filte
 chosen and shown, albums and an order in either direction are part of it, and every existing saved
 search keeps working. **Release 004** (on TestFlight since 11 December 2026) corrects a fault of
 003 that the owner reported: an ordered search no longer adds results among those already shown
-while it is scrolled. **Release 005** (built and tested on 22 December 2026) makes the app ready for an
+while it is scrolled. **Release 005** (on TestFlight since 22 December 2026) makes the app ready for an
 Immich v4 server: build 004 cannot search against one. It was found, fixed and checked on a copy
 of the test server before the real server was touched. **The real server should be upgraded to
 v4 only after build 005 is on the phone.**
@@ -32,12 +32,13 @@ account owner").
 | Real-server tests | 81 passed on the v3.4.2 test server and 81 on its copy upgraded to v4.0.1 (46 new: every kind of answer the app reads, sign-in, and the whole sync stream through upstream's sync client) |
 | Simulator tests of the real app | 11 passed against each of three servers (7 runs each, the regression pass three times in a row): v3.4.2, its copy upgraded to v4.0.1, and that copy on Postgres 19. Also the upgrade under a signed-in app (2). In 5 files: the features of release 002 (330 filter results by asset ID, then the UI), saved searches with albums and an order (50 ordered results, then the whole way through the UI with the album changing on the server), a choice of libraries across sign-out and sign-in (the timeline refills), SL-001, and the screens the fork did not change |
 | Performance against release 001 | No measurable regression; searches within chosen libraries need no server request any more. [performance.md](performance.md) |
-| CI (`SkyLab CI`) | Passes on GitHub on the release 004 commit: Linux (analysis, format, tests) and macOS (unsigned Release build, on the second attempt: see "Open items") |
+| CI (`SkyLab CI`) | On the release 005 commit the Linux job passes (analysis, format, 3,309 tests). The macOS job (unsigned Release build) was not assigned a runner in four attempts on 22 December 2026 and was cancelled in the queue each time (see "Open items"). The same build (`flutter build ios --release --no-codesign`) passes on the Mac for that code, and the release built its signed archive from it. On the release 004 commit both jobs passed. |
 | TestFlight, release 001 | 3.4.2 (30402001), tag `skylab-v3.4.2-001`, in internal testing since 4 December 2026 |
 | TestFlight, release 002 | 3.4.2 (30402002), tag `skylab-v3.4.2-002` on commit `083be681d`: uploaded, processed (VALID), "What to Test" set, available to the internal group "Internal Testies" since 4 December 2026. GitHub release published. |
 | TestFlight, release 003 | 3.4.2 (30402003), tag `skylab-v3.4.2-003` on commit `ea77b120d`: uploaded, processed (VALID), "What to Test" set, available to the internal group "Internal Testies" since 10 December 2026. GitHub release published by the release script. |
 | TestFlight, release 004 | 3.4.2 (30402004), tag `skylab-v3.4.2-004` on commit `9d5d50cc6`: uploaded, processed (VALID), "What to Test" set, available to the internal group "Internal Testies" since 11 December 2026. GitHub release published by the release script. |
-| Release from the Mac | Releases 002, 003 and 004 were each one uninterrupted `skylab/release/release.sh` run: checks, all tests (3,302 for 004), signed archive, export, validation, upload, processing, notes, tag, GitHub release. 18, 15 and 21 minutes (Apple took 10 minutes to process 004). |
+| TestFlight, release 005 | 3.4.2 (30402005), tag `skylab-v3.4.2-005` on commit `b2b05fa56`: uploaded, processed (VALID), "What to Test" set, available to the internal group since 22 December 2026 |
+| Release from the Mac | Releases 002, 003 and 004 were each one uninterrupted `skylab/release/release.sh` run: checks, all tests (3,302 for 004), signed archive, export, validation, upload, processing, notes, tag, GitHub release. 18, 15 and 21 minutes (Apple took 10 minutes to process 004). Release 005 took 36 minutes: Apple listed the uploaded build only after 22 minutes (processing itself then took 3). Its "What to Test" text was set by a second run of the lane: `release.sh` had passed the notes file as a relative path, which the lane could not find from `mobile/ios`; the script now makes the path absolute and refuses a file that does not exist. |
 | Release on GitHub | Workflow written; **cannot run yet**: it needs an App Manager API key and the signing identity as secrets |
 | Server compatibility | v3.4.2 (the baseline) and v4.0.1 (rehearsed on a copy of the test data, 22 December 2026). [upstream-maintenance.md](upstream-maintenance.md) |
 | Upstream watch | Runs daily. It reported v4.0.0 (issue 3, 19 December 2026). For v3.4.3 it pushed the integration branch and then failed, because the repository does not let workflows open pull requests; since 22 December 2026 it files an issue in that case. |
@@ -346,7 +347,8 @@ background tasks and notifications. Those need a real iPhone.
   December 2026) went through; that release touched no workflow file.
 - GitHub's hosted macOS runners can be slow to start. On 1 December 2026 three attempts at the iOS
   job were dropped after 15 minutes in the queue ("capacity constraints" on macOS arm64 runners); the
-  fourth ran and passed. The same on 9 December 2026 for the release 003 commit: two attempts
+  fourth ran and passed. On 22 December 2026 (release 005 commit) four attempts in a row were
+  dropped; the job is to be run again until a runner takes it. The same on 9 December 2026 for the release 003 commit: two attempts
   dropped, the third ran on 10 December and passed (the same unsigned build had meanwhile been run
   on the Mac). And on 11 December 2026 for the release 004 commit: the first attempt dropped, the second ran
   and passed.
