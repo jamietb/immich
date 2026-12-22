@@ -47,8 +47,8 @@ Checks before every commit (all run from `mobile/` with `mise exec --`):
 ```sh
 dart analyze --fatal-infos
 mise run format                         # dart format check
-flutter test                            # ~3,070 tests, 2 minutes
-flutter test test/skylab                # the fork's own tests only (~1,430)
+flutter test                            # ~3,450 tests, 2 minutes
+flutter test test/skylab                # the fork's own tests only (~1,670)
 ```
 
 After adding a translation key to `i18n/en.json` (prefix `skylab_`): `mise run //mobile:codegen:translation`.
@@ -68,7 +68,9 @@ flutter test integration_test/skylab/features_ui_test.dart -d <simulator> \
 ```
 
 A newer server on a copy of the test data (the app must pass against it and against the
-baseline before the real server is upgraded):
+baseline before the real server is upgraded). Until the test server itself has been rebuilt on
+v4.0.1 (`.env` and `common.py` still name v3.4.2), this copy is the v4.0.1 server the tests run
+against:
 
 ```sh
 ./down.sh && ./rehearse.sh up v4.0.1    # then the e2e tests and ./ui-tests.sh as above
@@ -123,12 +125,13 @@ hand-written TestFlight notes). See `docs/skylab/release-process.md`.
   none, its 1,500 best matches) and ordered once. The end of the list fetches nothing for them:
   a page sorted in later moves what is already on screen (the fault of release 003). More
   comes only when the user asks (*Include more matches*, *Keep searching*, *Retry*).
-- **The app's API client is the baseline's.** It is generated from the v3.4.2 API and fails on a
-  whole answer when one required field is missing. A field a newer server no longer sends, and
-  whose old value said nothing, is put back in `mobile/lib/skylab/compat/server_compat.dart`;
-  `test/skylab/e2e/server_answers_test.dart` asks a real server for every kind of answer the
-  app reads. On Immich v4 the pages of a smart search are not cut from one ranking (a result
-  can come twice or not at all): the app drops repeats and must never assume the pages add up.
+- **The app's API client is one Immich release's.** It is generated from the API of the
+  upstream release the app is built from (v4.0.1) and fails on a whole answer when one required
+  field is missing: that is how a v4 server broke every server-side search of the v3.4.2-based
+  app. `test/skylab/e2e/server_answers_test.dart` asks a real server for every kind of answer
+  the app reads; run it against a newer server before the real one moves. On Immich v4 the
+  pages of a smart search are not cut from one ranking (a result can come twice or not at
+  all): the app drops repeats and must never assume the pages add up.
 - **No change to upstream's database schema.** The fork stores its own data in two versioned JSON
   files (`library_scope.json`, `smart_collections.json`) per server and account.
 - **Do not claim what Immich cannot do.** Unsupported filters are disabled rows with the reason.

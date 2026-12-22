@@ -4,7 +4,7 @@ Search in SkyLab Photos keeps the upstream search screen (text field, filter chi
 **Advanced** chip. Its sheet holds the conditions upstream does not have. They combine with the
 upstream filters, with the chosen libraries ([library-scope.md](library-scope.md)) and with each
 other, and the whole search can be saved as a smart collection
-([smart-collections.md](smart-collections.md)). It works against an unmodified Immich v3.4.2 server.
+([smart-collections.md](smart-collections.md)). It works against an unmodified Immich v4.0.1 server (the findings below were made on v3.4.2 and checked again for v4.0.1 on 22 December 2026: what the server syncs to the app and what its searches accept has the same fields).
 
 ## What the user sees
 
@@ -12,7 +12,7 @@ other, and the whole search can be saved as a smart collection
 - **Advanced filters sheet**: collapsible sections (Words, People, Date and time, Location, Media
   type, Image properties, Video properties, File properties, Camera and EXIF, Albums and
   organisation, Order and relevance), each with *Clear*; *Reset all* and *Apply* at the bottom.
-  Things Immich v3.4.2 cannot do are listed as disabled rows with the reason, never as controls.
+  Things Immich v4.0.1 cannot do are listed as disabled rows with the reason, never as controls.
 - **Active filter chips** under the filter row, each removable on its own.
 - **Result count** when it is exact, and plain notes when it is not: "not everything was checked
   yet", "sorted among the 1,500 best matches", "not included: ‹library›".
@@ -72,7 +72,7 @@ ranking has been read.
 ## Capability matrix
 
 **Full** = exact and complete. **Limited** = works, with the stated limit. **No** = not possible
-with Immich v3.4.2; shown as a disabled row or left out, never faked.
+with Immich v4.0.1; shown as a disabled row or left out, never faked.
 
 ### Text
 
@@ -141,7 +141,7 @@ Bounds are calendar dates, so a day on which the clocks change is still one day.
 | Video duration | Full | Device | Setting it limits the search to videos. |
 | Video resolution, size, orientation, aspect ratio | Full | Device | Same filters as for pictures. |
 | Frame rate | No | – | The server sends it during sync, but the app's database (upstream's schema) has no column for it. Adding one would mean changing upstream's tables. |
-| Video codec, HDR | No | – | Not sent to the app by v3.4.2. |
+| Video codec, HDR | No | – | Not sent to the app by v4.0.1. |
 
 ### Camera and EXIF
 
@@ -153,7 +153,7 @@ Bounds are calendar dates, so a day on which the clocks change is still one day.
 | Shutter speed | Full | Device | Typed as `1/250` or in seconds. |
 | Has camera details / has none | Full | Device | |
 | GPS metadata present | Full | Device | Under Location. |
-| Exposure compensation, flash | No | – | Not sent to the app by v3.4.2. |
+| Exposure compensation, flash | No | – | Not sent to the app by v4.0.1. |
 
 ### Albums and organisation
 
@@ -222,7 +222,7 @@ Rules that hold for every field:
 | Answered by the device (no smart text, text in pictures or tags) | Full | **Everything that matches.** The database returns the results in that order, page by page, so the longest video is first even when it is the oldest asset of the library. |
 | Text in pictures, tags | Full, up to a limit | **Everything that matches.** The server returns these in its own order (newest first), so the app fetches all of them first (pages of 1,000), puts them in order once and only then shows them. A result of more than 20,000 stops there; the screen says so and *Keep searching* goes on. File size, rating and modification time, which a search result does not carry, are read from the device's database. |
 | Smart search, "similar photos" | Limited | **The 1,500 best matches.** The server ranks every asset for a text and returns no score, so "all matches" does not exist. The app fetches the 1,500 best matches (counted after the libraries and the advanced filters; three requests of 500), puts them in order once and shows them, with the note "Sorted among the 1,500 best matches, not among everything". Scrolling never fetches more. At the end of the list *Include more matches* fetches the next 1,500 and orders the whole again, because it was asked for. |
-| Minimum relevance | No | Immich v3.4.2 never returns a relevance score: the distance is used for ordering inside the server only. The app does not invent one. |
+| Minimum relevance | No | Immich v4.0.1 never returns a relevance score: the distance is used for ordering inside the server only. The app does not invent one. |
 
 Why smart search cannot do better: it ranks *every* asset and has no cut-off. "The longest of the
 cat videos" therefore has no exact meaning; what the app can give is "the longest among the N

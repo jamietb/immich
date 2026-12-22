@@ -150,8 +150,10 @@ answer). Two things changed for an app that still pages with `page`:
   leave another out, and the same first page asked twice can differ at its end. On the test data:
   5 of 1,333 results in one reading, none in the 72 readings after it. The app shows a repeated
   result once (`SearchAccumulator`); a result the server leaves out is not shown. No owner
-  filter was added, so the scan is still needed. The exact way on v4 is the cursor, which
-  arrives with upstream's v4 client code.
+  filter was added, so the scan is still needed. The exact way on v4 is the cursor. Upstream's
+  own v4.0.1 app does not use it (its search still sends `page`), so moving the fork's reading
+  of a smart search to the cursor is the fork's own work: the cursor comes only with the
+  structured `filter` shape of the request, which the fork's search would have to build.
 
 ## Future server proposal (not part of this project)
 
