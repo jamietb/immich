@@ -1,5 +1,4 @@
 import 'package:flutter/foundation.dart';
-import 'package:immich_mobile/skylab/compat/server_compat.dart'; // SKYLAB(compat)
 import 'package:openapi/api.dart';
 
 abstract interface class _Dynamic {
@@ -93,7 +92,6 @@ void upgradeDto(dynamic value, String targetType) {
   if (value is! Map) {
     return;
   }
-  skylabUpgradeDto(value, targetType); // SKYLAB(compat): fields a newer server no longer sends
   final fields = openApiPatches[targetType];
   if (fields == null) {
     return;

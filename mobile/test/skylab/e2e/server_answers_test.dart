@@ -4,11 +4,12 @@
 //
 //   SKYLAB_E2E_MANIFEST=<skylab/test-env/.state/manifest.json> flutter test test/skylab/e2e
 //
-// The client is generated from the API of the baseline server and fails on a whole answer when
+// The client is generated from the API of one Immich release and fails on a whole answer when
 // one field it requires is missing ("Null check operator used on a null value"). That is how
-// Immich v4.0.0 broke every server-side search of a v3.4.2 client (it removed `albums` and
-// `assets.total` from the answer). This test asks for each answer once, so that the next such
-// change is found here and not by a screen that stays empty.
+// Immich v4.0.0 broke every server-side search of the v3.4.2-based app (it removed `albums` and
+// `assets.total` from the answer; release 005 put them back for that client). This test asks
+// for each answer once, so that the next such change is found here and not by a screen that
+// stays empty.
 //
 // It only reads. The one thing it leaves behind is nothing: the session it opens for the sync
 // stream is closed again.
@@ -20,7 +21,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:immich_mobile/domain/models/sync_event.model.dart';
 import 'package:immich_mobile/infrastructure/repositories/sync_api.repository.dart';
-import 'package:immich_mobile/utils/semver.dart';
+import 'package:immich_mobile/models/server_info/server_version.model.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:openapi/api.dart';
 
@@ -67,11 +68,11 @@ void main() {
   final albumId = manifest['saved']?['albumIds']?['videos'] as String?;
 
   final client = ApiClient(basePath: '$serverUrl/api')..addDefaultHeader('x-api-key', owner['apiKey'] as String);
-  late SemVer serverVersion;
+  late ServerVersion serverVersion;
 
   setUpAll(() async {
     final version = (await ServerApi(client).getServerVersion())!;
-    serverVersion = SemVer(major: version.major, minor: version.minor, patch: version.patch_);
+    serverVersion = ServerVersion.fromDto(version);
     expect(
       testedServerVersions(),
       contains('$serverVersion'),
@@ -211,7 +212,7 @@ void main() {
         reason: 'alex, blake and casey share with owner',
       );
       expect(count([SyncEntityType.partnerAssetV1, SyncEntityType.partnerAssetV2]), greaterThan(0));
-      expect(count([SyncEntityType.albumV1, SyncEntityType.albumV2]), greaterThan(0));
+      expect(count([SyncEntityType.albumV1, SyncEntityType.albumV2, SyncEntityType.albumV3]), greaterThan(0));
       expect(events[SyncEntityType.albumToAssetV1], greaterThan(0));
     });
   });
