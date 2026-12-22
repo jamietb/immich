@@ -17,7 +17,7 @@ of the test server before the real server was touched. **The real server should 
 v4 only after build 005 is on the phone.** The owner did both and confirmed on 22 December
 2026 that the server runs v4.0.1. **Release 4.0.1-001** (on TestFlight since 22 December 2026) moves the app itself
 to upstream's v4.0.1 app code, with every SkyLab feature on top.
-**Release 4.0.1-002** (merged; TestFlight upload pending when this was written) is "Advanced Search and Relevance 2.0": a smart search
+**Release 4.0.1-002** (on TestFlight since 22 December 2026) is "Advanced Search and Relevance 2.0": a smart search
 is cut where its results stop fitting the search before any order is applied, which fixes the
 fault the owner reported (a smart search for something, videos only, longest first, showed
 unrelated videos first), and adds relevance presets, candidate limits, a second order, assets
@@ -47,6 +47,7 @@ account owner").
 | TestFlight, release 004 | 3.4.2 (30402004), tag `skylab-v3.4.2-004` on commit `9d5d50cc6`: uploaded, processed (VALID), "What to Test" set, available to the internal group "Internal Testies" since 11 December 2026. GitHub release published by the release script. |
 | TestFlight, release 005 | 3.4.2 (30402005), tag `skylab-v3.4.2-005` on commit `b2b05fa56`: uploaded, processed (VALID), "What to Test" set, available to the internal group since 22 December 2026 |
 | TestFlight, release 4.0.1-001 | 4.0.1 (40001001), tag `skylab-v4.0.1-001` on commit `66852f916`: uploaded, processed (VALID), "What to Test" set, available to the internal group since 22 December 2026 |
+| TestFlight, release 4.0.1-002 | 4.0.1 (40001002), tag `skylab-v4.0.1-002` on commit `fe48e650d`: uploaded, processed (VALID), "What to Test" set, available to the internal group "Internal Testies" since 22 December 2026. GitHub release published. One uninterrupted `release.sh` run of 15 minutes (started 50 seconds after the owner unlocked the Mac). |
 | Release from the Mac | Releases 002, 003 and 004 were each one uninterrupted `skylab/release/release.sh` run: checks, all tests (3,302 for 004), signed archive, export, validation, upload, processing, notes, tag, GitHub release. 18, 15 and 21 minutes (Apple took 10 minutes to process 004). Release 005 took 36 minutes: Apple listed the uploaded build only after 22 minutes (processing itself then took 3). Its "What to Test" text was set by a second run of the lane: `release.sh` had passed the notes file as a relative path, which the lane could not find from `mobile/ios`; the script now makes the path absolute and refuses a file that does not exist. Release 4.0.1-001 was one uninterrupted run again, 16 minutes (Apple processed it in 4), with the notes set by the run itself. |
 | Release on GitHub | Workflow written; **cannot run yet**: it needs an App Manager API key and the signing identity as secrets |
 | Server compatibility | Immich v4.0.1 (the baseline since 22 December 2026). Releases up to 004 need v3.4.2; release 005 works with both. [upstream-maintenance.md](upstream-maintenance.md) |
