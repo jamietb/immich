@@ -119,10 +119,13 @@ class _SaveSearchDialogState extends ConsumerState<_SaveSearchDialog> {
     if (albums != null && advanced.organisation.albumIds.isNotEmpty) {
       advanced = advanced.copyWith(organisation: advanced.organisation.withAlbumNames(albums));
     }
-    return SkylabQuery(
-      base: widget.query.base,
+    // A copy with two parts changed, so that every other part of the search is saved as it is:
+    // the relevance setting and what was taken out by hand (SL-005), and whatever comes later.
+    return widget.query.copyWith(
       advanced: advanced,
       sort: _keepOrder ? widget.query.sort : SearchSort.automatic,
+      // The second order belongs to the first.
+      thenBy: _keepOrder ? null : () => null,
     );
   }
 

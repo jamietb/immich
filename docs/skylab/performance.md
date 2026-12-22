@@ -203,6 +203,39 @@ smart search covers, loopback):
   to 20,000 before the screen asks whether to go on.
 - Searches the device answers are unchanged: the database returns them in order.
 
+## Release 4.0.1-002 (search relevance, SL-005)
+
+A smart search with a relevance setting is read by the relevance engine instead of as its 1,500
+best matches. Measured on 22 December 2026 with the app's own engine against the test server on
+the same Mac (`relevance_server_test.dart`, "what it costs"; the account of labelled
+photographs, 1,097 assets, ViT-B-32; loopback, so the times compare the two ways and are not
+those of a phone on a network):
+
+| Search for "a motorbike" | Results | Requests | Time |
+|---|---|---|---|
+| Whole library, before (no setting; the "whole" of a smart search) | 1,097 | 3 | 195 ms |
+| Whole library, Strict | 29 | 30 | 199 ms |
+| Whole library, Balanced | 36 | 30 | 186 ms |
+| Whole library, Unrestricted (automatic limit) | 500 | 7 | 85 ms |
+| Videos only, before | 17 | 1 | 8 ms |
+| Videos only, Strict or Balanced | 3 | 31 | 81 to 106 ms |
+| Videos only, Unrestricted | 17 | 2 | 9 ms |
+| Any of them again in another order | the same | 0 | under 1 ms |
+
+- **More requests, less data, the same time here.** 27 of the 30 requests are probes of 12 to 40
+  results that measure where the distances of the text lie (three rounds, each sent together);
+  they carry about 0.5 MB, where the 1,500 best matches of before were about 1.3 MB.
+- **Not the same on a slow server.** Every request has the server encode the text again. A new
+  text waits for about seven round trips in a row (best match, three rounds, the cut, one or
+  two pages) instead of one to three. Not measured on a real network or a NAS: watch for it in
+  acceptance testing; the number of probes is the thing to lower if it matters.
+- **A change of order, preset, limit, type or album within three minutes re-uses what was
+  read**: an order alone asks nothing; another preset asks for the new cut (one request) and
+  perhaps a page; another type or album reads its own ranking but not the bulk again.
+- Searches the device answers, and searches saved without a setting, are unchanged.
+- On the simulator the whole flow of `relevance_ui_test.dart` (sign-in, first sync of 1,097
+  assets, eight searches, a save, a saved search opened) takes 27 seconds of test time.
+
 ## Limits of this check
 
 1. No measurement on a real iPhone. That belongs to acceptance testing on the device.

@@ -1,4 +1,4 @@
-# Skylab test environment: Immich v3.4.2 with partner libraries
+# Skylab test environment: Immich v4.0.1 with partner libraries
 
 A disposable, isolated Immich server seeded with synthetic users, partner shares
 and assets. It exists to test the mobile feature "filter search results by
@@ -9,7 +9,9 @@ together with a ground-truth file that says what each filter must find. A third
 one, the [saved set](#saved-searches-in-albums-with-sorting), adds videos of
 different lengths, pictures of different sizes and three albums for saved
 searches that are restricted to albums and sorted, with the expected results in
-order.
+order. A fourth, the [labelled photographs](#labelled-photographs-for-search-relevance),
+is an account of its own with real photographs of known subjects, for measuring
+how well a smart search separates what fits from what does not.
 
 Everything here is dummy data. Never point these scripts at a real server:
 `common.py` refuses any URL that is not loopback, and `seed.py` refuses a server
@@ -25,7 +27,7 @@ whose admin is not `owner@skylab.test`.
 | Containers | `skylab-immich-server`, `skylab-immich-ml`, `skylab-immich-postgres`, `skylab-immich-redis` |
 | Volumes | `skylab-immich-test_upload-data`, `skylab-immich-test_db-data`, `skylab-immich-test_model-cache` (named volumes, no host bind mounts) |
 | Server URL | `http://127.0.0.1:2283` (API under `/api`) |
-| Images | `ghcr.io/immich-app/immich-server:v3.4.2`, `immich-machine-learning:v3.4.2` (pinned in `.env`) |
+| Images | `ghcr.io/immich-app/immich-server:v4.0.1`, `immich-machine-learning:v4.0.1` (pinned in `.env`), Postgres 19 with VectorChord 1.5.0 |
 
 The port is published on `127.0.0.1` only, which is what the iOS simulator needs.
 For a physical device set `IMMICH_HOST_BIND=0.0.0.0` in `.env` and run `./up.sh`
@@ -52,11 +54,13 @@ python3 seed.py      # create users, partner shares, assets; wait for jobs; writ
 python3 verify.py    # what does `owner` see? prints results grouped by owner key, exit 1 on failure
 python3 seed_extras.py   # after seed.py: add the `adv_` assets, albums, stack, ratings ...; adds `extras` to the manifest
 python3 seed_saved.py    # after seed_extras.py: add the `sav_` videos, pictures and albums; adds `saved` to the manifest
+python3 -I -u seed_relevance.py  # after seed_saved.py: the labelled photographs (downloads 137 MB once); adds `relevance` to the manifest
+python3 clip-model.py [MODEL]    # search with another CLIP model and embed everything again (about 15 minutes); without MODEL: back to the usual one
 python3 expectations.py  # after seed_saved.py: read the server, write .state/expectations.json, print the case tables
 python3 e2e-defines.py > .state/e2e-defines.json   # values for the simulator tests (--dart-define-from-file)
 python3 count-proxy.py   # optional: 127.0.0.1:2290 -> 2283, counts the app's requests (GET /__count); see docs/skylab/performance.md
 ./ui-tests.sh        # the simulator tests of the real app, one at a time (see ui-tests.sh for single tests)
-./rehearse.sh up v4.0.1  # a newer Immich on a COPY of the data (stop the test server first); `down`, `drop`
+./rehearse.sh up vX.Y.Z  # a newer Immich on a COPY of the data (stop the test server first); `down`, `drop`
 ./down.sh            # stop + remove containers (data kept)
 ./down.sh --vm       # same, and stop the Colima VM (frees its RAM)
 ./reset.sh           # wipe uploads + database, start an empty server (ML model cache kept)
@@ -72,10 +76,10 @@ puts everything back; run `python3 expectations.py` again after a run that was i
 After `./reset.sh` run `python3 seed.py` again. User ids, asset ids and API keys
 change on every reset, so always read them from the manifest.
 
-The full order is `seed.py`, `seed_extras.py`, `seed_saved.py`, `expectations.py`,
-`e2e-defines.py`. `seed.py` rewrites the manifest without the `extras` and `saved`
-keys, so run `seed_extras.py` and `seed_saved.py` after it every time (about 15
-seconds each when nothing is new). Run `expectations.py` again whenever the
+The full order is `seed.py`, `seed_extras.py`, `seed_saved.py`, `seed_relevance.py`,
+`expectations.py`, `e2e-defines.py`. `seed.py` rewrites the manifest without the
+`extras`, `saved` and `relevance` keys, so run the other three after it every time
+(about 15 seconds each when nothing is new). Run `expectations.py` again whenever the
 server's data may have changed (a test that creates an album, for example) and on
 every new day: three of its cases depend on today's date. On a new day run
 `seed_extras.py` first: it moves the extras' relative dates.
@@ -114,6 +118,7 @@ Password for every account: `skylab-test-password`
 | frankie | frankie@skylab.test | Frankie Outgoing | owner shares WITH frankie; frankie does not share back |
 | evan | evan@skylab.test | Evan Stranger | no partner sharing at all; after `seed_saved.py` a member of owner's `sav album videos` |
 | dana | dana@skylab.test | Dana Solo | no partners in either direction; log in as dana for the "no partners" case |
+| riley | riley@skylab.test | Riley Relevance | no partners; holds the labelled photographs of `seed_relevance.py` and nothing else |
 
 Search as `owner` must return assets of **owner, alex, blake** only.
 
@@ -372,6 +377,36 @@ alone); every video and every asset of owner by duration without any album; and 
 The script exits with 1, and lists the reason in `problems`, when the data is not what `seed_saved.py`
 makes, when the server's own search with `albumIds` disagrees, or when a circle does not rank before a square.
 
+## Labelled photographs for search relevance
+
+`seed_relevance.py` gives the account `riley` real photographs whose subject is known, so
+that "how many of the results show what was searched for" has an answer
+(SL-005, `docs/skylab/search-relevance.md`).
+
+- **Source**: Caltech-101 (Fei-Fei, Fergus, Perona; CC BY 4.0), downloaded once (137 MB) to
+  `.state/datasets/caltech-101/`, which is not committed. Only regular `.jpg` members of the
+  archive are extracted; run the script with `python3 -I`.
+- **What is uploaded**: 30 photographs of each of 36 categories as `rel_<category>_<nnn>.jpg`
+  (1,080 photographs), and 17 videos `rel_video_<category>_<seconds>s.mp4`, each a still of a
+  category shown for a known time (rendered by the server container's ffmpeg): motorbikes for
+  30 s, 2 min and 10 min; aeroplanes for 40 s, 5 min and 25 min; an hour of a grand piano, 45
+  minutes of a stop sign, 40 minutes of a ketch, and others between 20 s and 30 min.
+- **Searches**: 23 texts with the categories that answer them, and four texts the library has
+  nothing for ("a wedding cake", "a snowy mountain", "a red double-decker bus", "a christmas
+  tree").
+- **In the manifest**: `relevance` = `{user, source, clipModel, perCategory, categories,
+  assets: [{id, name, category, kind, durationMs}], queries: [{text, relevant}]}`.
+  `e2e-defines.py` writes the assets to `.state/relevance.json` for the simulator test.
+- **The CLIP model** is `ViT-B-32__openai` (`common.CLIP_MODEL`, set by `seed.py`).
+  `clip-model.py 'ViT-B-16-SigLIP2__webli'` makes the server search with another one and
+  embeds everything again; the script waits ten seconds after changing the model, because a
+  job started while the server rebuilds its vector table fails on a deadlock and leaves the
+  table empty. No other test should run meanwhile. Run it once more without an argument
+  afterwards: the other tests are written for the usual model.
+- **Used by**: `mobile/test/skylab/e2e/relevance_server_test.dart` (the reported fault, precision
+  and recall of every preset, search by picture, what it costs) and
+  `mobile/integration_test/skylab/relevance_ui_test.dart` (the same case through the app).
+
 ## Verified state (2026-12-01, after `./reset.sh` + `seed.py` + `verify.py`)
 
 All default server settings; nothing in the system config was changed. No failed jobs.
@@ -418,7 +453,10 @@ All default server settings; nothing in the system config was changed. No failed
   and no blue square.
 - `e2e-defines.json`: timeline 1329, owner 1258, alex 38, blake 33.
 
-## API notes for v3.4.2 (things that differ from older Immich)
+## API notes written for v3.4.2 (things that differ from older Immich)
+
+What Immich v4 changed for the app is in `docs/skylab/upstream-maintenance.md` and
+`docs/skylab/search-relevance.md` (the structured smart-search request and its cursor).
 
 - `POST /assets` (multipart): required fields are only `assetData`, `fileCreatedAt`, `fileModifiedAt`.
   `deviceAssetId` / `deviceId` are no longer in the DTO (still tolerated if sent). Returns

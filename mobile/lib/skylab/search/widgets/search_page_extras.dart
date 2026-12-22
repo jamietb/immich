@@ -212,7 +212,12 @@ class SearchExtrasBar extends HookConsumerWidget {
             onChanged: (criteria) => ref.read(skylabSearchExtrasProvider.notifier).setCriteria(criteria),
             onSortCleared: () => ref.read(skylabSearchExtrasProvider.notifier).setSort(SearchSort.automatic),
             // Where a ranked search ends is part of what it is: always on show, one tap from changing it.
-            relevanceLabel: filter.isRanked ? describeRelevance(context, extras.relevance) : null,
+            relevanceLabel: !filter.isRanked
+                ? null
+                : extras.relevance == null
+                // A search saved before there were settings, being edited: said in a chip's length.
+                ? context.t.skylab_rel_legacy
+                : describeRelevance(context, extras.relevance),
             onRelevanceTap: () => unawaited(editSearchScreenFilters(context, ranked: filter.isRanked)),
             excludedCount: extras.excluded.length,
             onExcludedRestored: () => ref.read(skylabSearchExtrasProvider.notifier).restoreExcluded(),

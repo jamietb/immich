@@ -2392,7 +2392,7 @@
   "skylab_adv_no": "No",
   "skylab_adv_no_name": "No name",
   "skylab_adv_only": "Only",
-  "skylab_adv_order": "Order and relevance",
+  "skylab_adv_order": "Order",
   "skylab_adv_order_note_missing": "Items that have no value for this order come last, in both directions.",
   "skylab_adv_order_note_ranked": "With smart search the default is best match first. Any other order puts the results that qualify under \"Search relevance\" in that order; it adds none.",
   "skylab_adv_order_note_unranked": "The default is newest first.",

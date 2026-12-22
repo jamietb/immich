@@ -227,5 +227,56 @@ void main() {
       // ignore: avoid_print
       print(report);
     });
+
+    test('what it costs: requests and time, against the search without a setting', () async {
+      // Numbers for docs/skylab/performance.md. The server is on the same machine, so the times
+      // say how the two ways compare, not what a phone on a network sees.
+      final report = StringBuffer();
+      for (final (name, base) in [
+        ('all', emptySearchFilter().copyWith(context: 'a motorbike')),
+        ('videos', emptySearchFilter().copyWith(context: 'a motorbike', mediaType: AssetType.video)),
+      ]) {
+        var requests = 0;
+        final before = ScopedSearchService((filter, page, {size}) {
+          requests++;
+          return SearchApiRepository(api.SearchApi(client)).search(filter, page, size: size);
+        });
+        var watch = Stopwatch()..start();
+        final old = await before.fetch(filter: base, owners: const UnrestrictedOwners(), startPage: 1, whole: true);
+        report.writeln(
+          'SKYLAB_RELEVANCE_PERF $name before: ${old.assets.length} results, $requests requests, '
+          '${watch.elapsedMilliseconds} ms',
+        );
+
+        for (final preset in [RelevancePreset.strict, RelevancePreset.balanced, RelevancePreset.unrestricted]) {
+          requests = 0;
+          final fresh = RankedSearchService((request, {required size, cursor, abort}) {
+            requests++;
+            return SmartSearchV4Api(client).fetch(request, size: size, cursor: cursor, abort: abort);
+          });
+          Future<RankedResult> run() => fresh.run(
+            account: account,
+            request: rankedRequestFor(SkylabQuery(base: base)),
+            settings: RelevanceSettings(preset: preset),
+            owners: const UnrestrictedOwners(),
+          );
+          watch = Stopwatch()..start();
+          final first = await run();
+          final firstMs = watch.elapsedMilliseconds;
+          final firstRequests = requests;
+          watch = Stopwatch()..start();
+          final again = await run();
+          report.writeln(
+            'SKYLAB_RELEVANCE_PERF $name ${preset.name}: ${first.assets.length} results of ${first.scanned} '
+            'looked at, $firstRequests requests, $firstMs ms; in another order: ${requests - firstRequests} '
+            'requests, ${watch.elapsedMilliseconds} ms',
+          );
+          expect(again.assets.map((asset) => asset.id), first.assets.map((asset) => asset.id));
+          expect(requests, firstRequests, reason: 'another order of the same search asks the server nothing');
+        }
+      }
+      // ignore: avoid_print
+      print(report);
+    });
   });
 }

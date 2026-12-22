@@ -394,6 +394,7 @@ void main() {
 
       final titles = [
         'Libraries',
+        'Search relevance',
         'Words',
         'People',
         'Date and time',
@@ -404,7 +405,7 @@ void main() {
         'File properties',
         'Camera and EXIF',
         'Albums and organisation',
-        'Order and relevance',
+        'Order',
       ];
       final tops = [for (final title in titles) tester.getTopLeft(find.text(title)).dy];
       expect(tops, [...tops]..sort(), reason: 'top to bottom');

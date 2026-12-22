@@ -91,9 +91,14 @@ class ActiveFilterChips extends StatelessWidget {
                   key: relevanceChipKey,
                   avatar: Icon(Icons.track_changes_rounded, size: 18, color: scheme.onSecondaryContainer),
                   backgroundColor: scheme.secondaryContainer,
-                  label: Text(
-                    relevanceLabel!,
-                    style: context.textTheme.labelLarge?.copyWith(color: scheme.onSecondaryContainer),
+                  tooltip: relevanceLabel,
+                  label: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: _maxChipLabelWidth),
+                    child: Text(
+                      relevanceLabel!,
+                      overflow: TextOverflow.ellipsis,
+                      style: context.textTheme.labelLarge?.copyWith(color: scheme.onSecondaryContainer),
+                    ),
                   ),
                   onPressed: onRelevanceTap,
                 ),

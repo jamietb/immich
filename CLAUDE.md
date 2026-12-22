@@ -2,8 +2,8 @@
 
 This repository is a fork of [immich-app/immich](https://github.com/immich-app/immich). The fork's
 only product is **SkyLab Photos**: the Immich iOS app (Flutter) with its own identity and a few
-custom features (SL-001 to SL-004: choice of libraries for the whole app, advanced search filters,
-smart collections), distributed through internal TestFlight and used against an **unmodified**
+custom features (SL-001 to SL-005: choice of libraries for the whole app, advanced search filters,
+smart collections, search relevance), distributed through internal TestFlight and used against an **unmodified**
 Immich server. Read `docs/skylab/project-status.md` first: it says what is done and what is waiting.
 
 ## Hard rules
@@ -58,30 +58,32 @@ Against the real test server (see `docs/skylab/partner-search.md`):
 ```sh
 cd skylab/test-env && ./up.sh           # Colima profile immich-test
 python3 seed.py && python3 seed_extras.py && python3 seed_saved.py   # on a fresh server only, in this order
+python3 -I -u seed_relevance.py         # labelled photographs for SL-005 (downloads 137 MB once), after the three
 python3 expectations.py                 # what each filter must find; again on a new day and after regression_ui_test
 SKYLAB_E2E_MANIFEST=$PWD/.state/manifest.json flutter test test/skylab/e2e   # from mobile/
 python3 e2e-defines.py > .state/e2e-defines.json                             # for the simulator tests
 flutter test integration_test/skylab/features_ui_test.dart -d <simulator> \
   --dart-define-from-file=../skylab/test-env/.state/e2e-defines.json         # from mobile/
 ./ui-tests.sh                           # all simulator tests, one at a time (./ui-tests.sh signout: one)
+python3 clip-model.py 'ViT-B-16-SigLIP2__webli'   # relevance with another model; then once without argument
 ./down.sh --vm                          # frees 5 GB RAM when done
 ```
 
 A newer server on a copy of the test data (the app must pass against it and against the
-baseline before the real server is upgraded). Until the test server itself has been rebuilt on
-v4.0.1 (`.env` and `common.py` still name v3.4.2), this copy is the v4.0.1 server the tests run
-against:
+baseline before the real server is upgraded; the test server itself is built on v4.0.1):
 
 ```sh
-./down.sh && ./rehearse.sh up v4.0.1    # then the e2e tests and ./ui-tests.sh as above
-./rehearse-signed-in.sh v4.0.1          # the server is upgraded under a signed-in app
+./down.sh && ./rehearse.sh up vX.Y.Z    # then the e2e tests and ./ui-tests.sh as above
+./rehearse-signed-in.sh vX.Y.Z          # the server is upgraded under a signed-in app
 ./rehearse.sh down                      # `drop` also deletes the copy
 ```
 
-Run all five simulator tests before a release, one at a time: `features_ui_test.dart` (SL-002 to
+Run all six simulator tests before a release, one at a time: `features_ui_test.dart` (SL-002 to
 SL-004, 330 filter results compared with the server by asset ID), `saved_search_ui_test.dart`
 (saved searches with albums and an order: 50 ordered results, then the whole way through the UI,
-with the album changing on the server), `signout_ui_test.dart` (a choice of libraries across
+with the album changing on the server), `relevance_ui_test.dart` (SL-005 on the labelled
+photographs: "a motorbike", videos only, strict, longest first is the three motorbike videos,
+through the filter sheet, saved, with a result taken out, and by picture), `signout_ui_test.dart` (a choice of libraries across
 sign-out and sign-in), `partner_search_ui_test.dart` (SL-001) and
 `regression_ui_test.dart` (the screens the fork did not change: timeline, viewer, albums, sharing,
 backup screens, sign-out; run it three times, its sign-out step is where races show). Speed against the released version:
@@ -103,6 +105,16 @@ hand-written TestFlight notes). See `docs/skylab/release-process.md`.
   shown, never what is stored: only a list the server itself gave may remove a library from a
   stored choice. With all libraries shown, nothing the fork puts on the timeline may watch the
   partner list (`skylabAppRestricted`): it changes exactly while sign-out empties the database.
+- **Relevance before order.** A ranked search (smart text, or by picture) with a relevance
+  setting is cut where its results stop fitting the search, or at its candidate limit, before
+  any order is applied (`mobile/lib/skylab/relevance/`). An order never adds a result, and
+  nothing is broadened or looked at further unless the person asks. Whether a distance is small
+  is judged against the bulk of the same query, never against a fixed number (the models
+  differ), and no distance, score or rank is ever shown as a percentage. `relevance == null`
+  is a search saved before SL-005: it keeps the old path until it is edited, and nothing gives
+  it a setting by itself. Change a preset's score only with the precision and recall of
+  `test/skylab/e2e/relevance_server_test.dart` on both models in
+  `docs/skylab/search-relevance.md`.
 - **One search path.** The search screen and smart collections both run through
   `SkylabSearchExecutor`. A new filter goes into `AdvancedCriteria` (strict JSON: unknown keys are
   refused, so old builds never run a saved search with a condition missing), the SQL builder, the
@@ -110,10 +122,12 @@ hand-written TestFlight notes). See `docs/skylab/release-process.md`.
   `skylab/test-env/expectations.py` and the stored example in
   `mobile/test/skylab/collections/golden_fixture.dart` (a test fails until it is there). A saved
   search stores the search definition itself: there is no separate list of what can be saved.
-- **Stored names never change meaning.** `SearchSort` values, filter keys and the two JSON files
-  are read by every later build. Add names; never rename or reuse one. The fixtures under
-  `mobile/test/skylab/collections/fixtures/` are files as release 002 wrote them and must keep
-  loading unchanged.
+  Whatever rebuilds a search from its parts copies it (`copyWith`), so that a part added later
+  is not dropped (the save dialog once dropped the relevance setting that way).
+- **Stored names never change meaning.** `SearchSort` values, `RelevancePreset` names, the
+  candidate limits, filter keys and the JSON files are read by every later build. Add names;
+  never rename or reuse one. The fixtures under `mobile/test/skylab/collections/fixtures/` are
+  files as releases 002 and 4.0.1-002 wrote them and must keep loading unchanged.
 - **An album and a choice of libraries are two restrictions.** With chosen libraries a search
   returns what is in the album and belongs to them. With all libraries it returns everything in
   the album (the album gives access), and those other members' assets appear with the album
@@ -125,6 +139,11 @@ hand-written TestFlight notes). See `docs/skylab/release-process.md`.
   none, its 1,500 best matches) and ordered once. The end of the list fetches nothing for them:
   a page sorted in later moves what is already on screen (the fault of release 003). More
   comes only when the user asks (*Include more matches*, *Keep searching*, *Retry*).
+- **Smart-search cursors are read, not trusted.** A cursor of Immich v4.0.1 is the distance of
+  the last result of a page, and the server takes one the app made. Only a cursor of exactly
+  that form is read as a distance (`smart_cursor.dart`); anything else, or a server that
+  refuses the app's cursor, makes a preset a number of best matches, and the screen says so.
+  Paging always uses the server's own cursor unchanged.
 - **The app's API client is one Immich release's.** It is generated from the API of the
   upstream release the app is built from (v4.0.1) and fails on a whole answer when one required
   field is missing: that is how a v4 server broke every server-side search of the v3.4.2-based
@@ -132,8 +151,9 @@ hand-written TestFlight notes). See `docs/skylab/release-process.md`.
   the app reads; run it against a newer server before the real one moves. On Immich v4 the
   pages of a smart search are not cut from one ranking (a result can come twice or not at
   all): the app drops repeats and must never assume the pages add up.
-- **No change to upstream's database schema.** The fork stores its own data in two versioned JSON
-  files (`library_scope.json`, `smart_collections.json`) per server and account.
+- **No change to upstream's database schema.** The fork stores its own data in three versioned
+  JSON files (`library_scope.json`, `smart_collections.json`, `search_preferences.json`) per
+  server and account.
 - **Do not claim what Immich cannot do.** Unsupported filters are disabled rows with the reason.
 
 ## Things that will bite
@@ -209,6 +229,7 @@ hand-written TestFlight notes). See `docs/skylab/release-process.md`.
 | `docs/skylab/library-scope.md` | SL-002: choice of libraries for the whole app, the three levels, screens, storage |
 | `docs/skylab/smart-collections.md` | SL-003: saved searches, storage, export format |
 | `docs/skylab/advanced-search.md` | SL-004: filters, how a search is carried out, capability matrix |
+| `docs/skylab/search-relevance.md` | SL-005: the fault and its cause, how relevance is decided, cursors, measurements, limits |
 | `docs/skylab/performance.md` | How speed is checked, results per release |
 | `docs/skylab/signing.md` | Identifiers, capabilities, signing, one-time Apple setup |
 | `docs/skylab/release-process.md` | Versioning, release from the Mac and on GitHub, CI |

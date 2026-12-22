@@ -9,6 +9,7 @@ Every change the fork makes on top of upstream Immich is listed here.
 | SL-002 | Global Library Filtering | Done, tested | `skylab-v3.4.2-002` | [library-scope.md](library-scope.md) |
 | SL-003 | Saved Searches and Smart Collections | Done, tested | `skylab-v3.4.2-002` | [smart-collections.md](smart-collections.md) |
 | SL-004 | Advanced Search Filters | Done, tested | `skylab-v3.4.2-002` | [advanced-search.md](advanced-search.md) |
+| SL-005 | Search Relevance: relevance before order, presets, candidate limits, a second order, assets taken out by hand, search by picture with all of it | Done, tested | `skylab-v4.0.1-002` (pending) | [search-relevance.md](search-relevance.md) |
 
 ## Enhancements to existing features
 
@@ -18,6 +19,7 @@ Every change the fork makes on top of upstream Immich is listed here.
 | SL-004 (and SL-003) | **Fix: an ordered search is never shown piece by piece.** In release 003 a smart search (or text in pictures, tags) in an order of its own showed the first results fetched and sorted every further page in while the list was scrolled, so results appeared above ones already on screen. Server results in an order of their own are now fetched as a whole before anything is shown (to the end; for a smart search its 1,500 best matches), ordered once, and extended only by *Include more matches*. Searches the device answers were complete before and are unchanged. | `skylab-v3.4.2-004` | [advanced-search.md](advanced-search.md#order-and-relevance) |
 | All (SL-001, SL-003, SL-004 most) | **Ready for an Immich v4 server.** Immich v4.0.0 removed three fields from its search answers; a v3.4.2-based app then fails on every search the server answers. The app now reads the answers of v3.4.2 and v4.0.1. Found, fixed and checked by rehearsing the upgrade on a copy of the test server before the real server was touched; the rehearsal is now a script and a test set. | `skylab-v3.4.2-005` | [upstream-maintenance.md](upstream-maintenance.md) |
 | All | **On upstream's v4.0.1 app code.** The fork merged with upstream v4.0.1: every feature unchanged on the new base, the release 005 shim removed, the server baseline moved to v4.0.1. | `skylab-v4.0.1-001` | [upstream-maintenance.md](upstream-maintenance.md) |
+| SL-004 (and SL-003) | **Fix: a smart search in an order of its own showed unrelated results.** "A motorbike, videos only, longest first" returned every video of the library, longest first: the "whole" of a smart search was its 1,500 best matches, which for a small set is everything there is. A smart search is now cut where its results stop being relevant before any order is applied (SL-005). Searches saved before keep their behaviour until they are edited. | `skylab-v4.0.1-002` (pending) | [search-relevance.md](search-relevance.md#the-fault-that-was-reported) |
 
 A release tag in "First release" means that build is on TestFlight. "(pending)" after it means the
 code is merged but not uploaded yet; see [project-status.md](project-status.md).

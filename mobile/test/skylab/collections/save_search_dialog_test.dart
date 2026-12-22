@@ -7,6 +7,7 @@ import 'package:immich_mobile/skylab/collections/smart_collection.model.dart';
 import 'package:immich_mobile/skylab/collections/widgets/save_search_dialog.dart';
 import 'package:immich_mobile/skylab/collections/widgets/smart_collection_dialogs.dart';
 import 'package:immich_mobile/skylab/partner_search/library_scope.model.dart';
+import 'package:immich_mobile/skylab/relevance/relevance_settings.dart';
 import 'package:immich_mobile/skylab/search/advanced_criteria.dart';
 import 'package:immich_mobile/skylab/search/date_criterion.dart';
 import 'package:immich_mobile/skylab/search/skylab_query.dart';
@@ -642,6 +643,76 @@ void main() {
       final saved = host(tester).saved!;
       expect(saved.query, SkylabQuery(base: full.base, advanced: fourFilters));
       expect(saved.libraries, const CollectionLibraries.followApp());
+    });
+
+    group('a smart search with a relevance setting (SL-005)', () {
+      const strict = RelevanceSettings(preset: RelevancePreset.strict, candidateLimit: 250);
+      final motorbikes = SkylabQuery(
+        base: emptySearchFilter().copyWith(context: 'a motorbike', mediaType: AssetType.video),
+        advanced: const AdvancedCriteria(
+          organisation: OrganisationCriteria(
+            albumsAny: [NamedRef(id: 'a1', name: 'Holiday 2024')],
+          ),
+        ),
+        sort: SearchSort.durationLongest,
+        thenBy: SearchSort.fileName,
+        relevance: strict,
+        excluded: const {'asset-1', 'asset-2'},
+      );
+
+      testWidgets('is saved with its setting, its second order and what was taken out by hand', (tester) async {
+        app.albums = const {'a1': 'Holiday 2024'};
+        await open(tester, withQuery: motorbikes, scope: const LibraryScope.allPartners(), ownChoice: true);
+        await tapOn(tester, details);
+
+        expect(tester.savedSearchLines('relevance'), ['Relevance: Strict, at most the 250 best matches']);
+        expect(tester.savedSearchLines('order'), ['Duration, longest first', 'Then by: File name, A to Z']);
+        expect(tester.savedSearchLines('excluded').first, '2 assets taken out by hand');
+        expect(tester.savedSearchLines('limits'), hasLength(2));
+        expect(
+          tester.savedSearchLines('limits').last,
+          'The order is applied to the results that qualify, and adds none.',
+        );
+
+        await saveAs(tester, 'Motorbike videos');
+        final saved = host(tester).saved!;
+
+        expect(saved.query, motorbikes);
+        expect(saved.query.relevance, strict);
+        expect(saved.query.thenBy, SearchSort.fileName);
+        expect(saved.query.excluded, {'asset-1', 'asset-2'});
+        expect(saved.libraries, const CollectionLibraries.fixed(LibraryScope.allPartners()));
+        expect(saved.query.toJson().keys, ['base', 'advanced', 'sort', 'thenBy', 'relevance', 'excluded']);
+      });
+
+      testWidgets('without the order its second order goes too; the setting stays', (tester) async {
+        await open(tester, withQuery: motorbikes);
+        await tapOn(tester, keepOrder);
+        await tapOn(tester, details);
+
+        expect(tester.savedSearchLines('order'), ['Default: best match first']);
+        expect(tester.savedSearchLines('relevance'), ['Relevance: Strict, at most the 250 best matches']);
+
+        await saveAs(tester, 'Motorbike videos');
+        final saved = host(tester).saved!;
+
+        expect(saved.query.sort, SearchSort.automatic);
+        expect(saved.query.thenBy, isNull);
+        expect(saved.query.relevance, strict);
+        expect(saved.query.excluded, {'asset-1', 'asset-2'});
+      });
+
+      testWidgets('a search edited from before there were settings is saved without one, as it was', (tester) async {
+        final before = SkylabQuery(base: motorbikes.base, sort: SearchSort.durationLongest);
+        await open(tester, withQuery: before);
+        await tapOn(tester, details);
+
+        expect(tester.savedSearchLines('relevance').first, 'Relevance: not limited (saved before relevance settings)');
+
+        await saveAs(tester, 'As it was');
+        expect(host(tester).saved!.query, before);
+        expect(host(tester).saved!.query.toJson().containsKey('relevance'), isFalse);
+      });
     });
 
     testWidgets('the default order is said for the kind of search', (tester) async {

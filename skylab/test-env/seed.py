@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Seed the disposable Immich v3.4.2 test server with synthetic users, partner
+"""Seed the disposable Immich test server with synthetic users, partner
 shares and assets, then write .state/manifest.json.
 
 Usage:  python3 seed.py [--skip-wait] [--no-videos] [--drain-timeout MIN]
