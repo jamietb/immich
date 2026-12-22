@@ -43,4 +43,6 @@ print(json.dumps({
     # A second account of the test server (a partner of the user), for tests in which somebody
     # else changes what is shared: an API key of the disposable server, never of a real one.
     "SKYLAB_E2E_ALEX_API_KEY": users["alex"]["apiKey"],
+    # The user's own key, for a change the user makes somewhere else (upgrade_ui_test.dart).
+    "SKYLAB_E2E_OWNER_API_KEY": users["owner"]["apiKey"],
 }, indent=2))

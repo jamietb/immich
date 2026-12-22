@@ -33,6 +33,7 @@ import 'package:immich_mobile/presentation/widgets/timeline/timeline.widget.dart
 import 'package:immich_mobile/providers/api.provider.dart';
 import 'package:immich_mobile/providers/background_sync.provider.dart';
 import 'package:immich_mobile/providers/infrastructure/timeline.provider.dart';
+import 'package:immich_mobile/providers/server_info.provider.dart';
 import 'package:immich_mobile/skylab/collections/pages/smart_collection.page.dart';
 import 'package:immich_mobile/skylab/collections/smart_collection.model.dart';
 import 'package:immich_mobile/skylab/collections/smart_collection_store.dart';
@@ -292,6 +293,25 @@ void main() async {
       expect(durations.skip(videos.length).every((duration) => duration == 0), isTrue, reason: '$what: pictures last');
     }
 
+    // Immich v4 answers a smart search from its vector index or from a full sort, as Postgres
+    // sees fit, and the two orders differ by a few places. Two readings of "the best matches"
+    // can then differ at their margin and two pages can overlap (`pagesAgree` in
+    // test/skylab/e2e/partner_search_server_test.dart has the details). v3.4.2 always answers
+    // alike. What the app promises holds on both: one list, in order, that scrolling never changes.
+    await root.read(serverInfoProvider.notifier).getServerVersion();
+    final stableRanking = root.read(serverInfoProvider).serverVersion.major < 4;
+    void expectSameBestMatches(List<String> actual, List<String> expected, String reason) {
+      if (stableRanking) {
+        expect(actual, expected, reason: reason);
+      } else {
+        expect(
+          actual.toSet().intersection(expected.toSet()).length,
+          greaterThanOrEqualTo((expected.length * 0.95).floor()),
+          reason: '$reason (but for the margin of the ranking)',
+        );
+      }
+    }
+
     final everywhere = scopeOf('album-members');
     final firstWhole = await executor.fetch(query: smartLongestFirst, scope: everywhere);
     final wholeSoFar = SearchAccumulator()..apply(firstWhole, query: smartLongestFirst);
@@ -308,7 +328,8 @@ void main() async {
         await executor.fetch(query: smartLongestFirst, scope: everywhere),
         query: smartLongestFirst,
       );
-    expect(idsOf(again.results), bestMatches);
+    expectSameBestMatches(idsOf(again.results), bestMatches, 'the same search again');
+    expectLongestFirst(again.results, 'the same search again');
     // Asked for more, to the end of the ranking: then it is everything the server's smart search
     // covers, in exactly the order the device's database gives the same assets.
     final wholeRanking = await run(smartLongestFirst, everywhere);
@@ -728,7 +749,12 @@ void main() async {
       () => 'the $wholeSize best matches, all at once (${searchResults().length} shown)',
       seconds: 60,
     );
-    expect(searchResults(), bestMatches, reason: 'the screen and the search engine agree');
+    final onScreen = searchResults();
+    expectSameBestMatches(onScreen, bestMatches, 'the screen and the search engine agree');
+    expectLongestFirst(
+      root.read(paginatedSearchProvider).assets.whereType<RemoteAsset>().toList(),
+      'the $wholeSize best matches on the screen',
+    );
     expect(find.byKey(const Key('skylab_search_note_sorted')), findsOneWidget);
     await checkpoint(tester, '80-ordered-smart-search');
 
@@ -743,23 +769,27 @@ void main() async {
     await waitForFinder(tester, bestMatchesFooter);
     await tester.pump(const Duration(seconds: 2));
     expect(root.read(paginatedSearchProvider).isLoading, isFalse, reason: 'the end of the list fetches nothing');
-    expect(searchResults(), bestMatches, reason: 'nothing was added and nothing moved');
+    expect(searchResults(), onScreen, reason: 'nothing was added and nothing moved');
     await checkpoint(tester, '81-ordered-smart-search-end');
 
     // More, because it was asked for: the next best matches, in order among the others.
     await tester.ensureVisible(find.byKey(const Key('skylab_search_status_action')));
     await tapWhenReady(tester, find.byKey(const Key('skylab_search_status_action')));
+    // On v4 the next page can repeat a few of the first; the app shows each result once.
+    final atLeast = stableRanking ? 2 * wholeSize : (2 * wholeSize * 0.95).floor();
     await waitFor(
       tester,
-      () => !root.read(paginatedSearchProvider).isLoading && searchResults().length == 2 * wholeSize,
+      () => !root.read(paginatedSearchProvider).isLoading && searchResults().length >= atLeast,
       () => '${2 * wholeSize} best matches after asking for more (${searchResults().length} shown)',
       seconds: 60,
     );
+    expect(searchResults().length, lessThanOrEqualTo(2 * wholeSize));
+    expect(searchResults().toSet(), hasLength(searchResults().length), reason: 'no result is shown twice');
     expectLongestFirst(
       root.read(paginatedSearchProvider).assets.whereType<RemoteAsset>().toList(),
       'the ${2 * wholeSize} best matches',
     );
-    expect(searchResults().toSet(), containsAll(bestMatches));
+    expect(searchResults().toSet(), containsAll(onScreen));
     await checkpoint(tester, '82-ordered-smart-search-more');
     root.read(skylabSearchExtrasProvider.notifier).clear();
     await tester.pump(const Duration(seconds: 1));

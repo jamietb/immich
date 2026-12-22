@@ -1,5 +1,6 @@
 // Shared by the fork's simulator tests: starts the real app against the disposable
-// Immich v3.4.2 server in `skylab/test-env` and signs in through the normal login screen.
+// Immich server in `skylab/test-env` (or the rehearsal of an upgrade on a copy of its data) and
+// signs in through the normal login screen.
 //
 // Values come from --dart-define-from-file (see skylab/test-env/e2e-defines.py).
 
@@ -15,13 +16,17 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:immich_mobile/constants/enums.dart';
 import 'package:immich_mobile/data/store.dart';
+import 'package:immich_mobile/domain/models/store.model.dart';
+import 'package:immich_mobile/domain/services/log.service.dart';
 import 'package:immich_mobile/domain/utils/background_sync.dart';
 // ignore: library_prefixes
 import 'package:immich_mobile/entities/store.entity.dart' as dbStore;
+import 'package:immich_mobile/infrastructure/repositories/network.repository.dart';
 import 'package:immich_mobile/infrastructure/repositories/settings.repository.dart';
 import 'package:immich_mobile/main.dart' as app;
 import 'package:immich_mobile/providers/background_sync.provider.dart';
 import 'package:immich_mobile/providers/gallery_permission.provider.dart';
+import 'package:immich_mobile/services/api.service.dart';
 import 'package:immich_mobile/utils/bootstrap.dart';
 import 'package:immich_mobile/wm_executor.dart';
 import 'package:immich_ui/immich_ui.dart';
@@ -170,14 +175,27 @@ class _ServerOnlySync extends BackgroundSyncManager {
 
 /// Starts the real app, signed out, like `ImmichTestHelper.loadApp`. [overrides] are for
 /// numbers a small test library could not reach otherwise, never for the code under test.
-Future<void> loadApp(WidgetTester tester, {List<Override> overrides = const []}) async {
+/// With [keepSession] the app starts as it was left by the run before: signed in, with its
+/// database (`upgrade_ui_test.dart`, where the server changes between two runs).
+Future<void> loadApp(WidgetTester tester, {List<Override> overrides = const [], bool keepSession = false}) async {
   await EasyLocalization.ensureInitialized();
   // As `main()` does. Without it the background isolates are kept and reused, and upstream's
   // `Store` (a value that is read once per isolate) then points at a store that the previous
   // task closed: every sync after the first one fails for want of a server address.
   await workerManagerPatch.init(dynamicSpawning: true, isolatesCount: max(Platform.numberOfProcessors - 1, 5));
   final (dataController, apiService) = await Bootstrap.initDomain();
-  await dbStore.Store.clear();
+  if (!keepSession) {
+    await dbStore.Store.clear();
+  } else {
+    // On a phone the session cookie outlives the app's process. In the simulator's debug build
+    // it does not: signing in and starting the app again, against one and the same server,
+    // ends at the login screen with "401 Authentication required" (control run, 22 December
+    // 2026). It is put back from the token the app stored, the way upstream's own migration of
+    // older installs does (`utils/migration.dart`).
+    final token = dbStore.Store.tryGet(StoreKey.accessToken);
+    expect(token, isNotNull, reason: 'the run before was to leave the app signed in');
+    await NetworkRepository.setHeaders(ApiService.getRequestHeaders(), ApiService.getServerUrls(), token: token);
+  }
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
@@ -218,7 +236,22 @@ Future<void> signIn(WidgetTester tester) async {
   await checkpoint(tester, '02-login-credentials');
   await tester.testTextInput.receiveAction(TextInputAction.go);
 
-  await waitForFinder(tester, find.byIcon(Icons.search_rounded), seconds: 120);
+  try {
+    await waitForFinder(tester, find.byIcon(Icons.search_rounded), seconds: 120);
+  } on TestFailure {
+    // Say why: was the form never sent (it is still there, no request in the log), or did the
+    // server refuse or the app fail to read its answer (the app's log has it)?
+    // ignore: avoid_print
+    print(
+      'SKYLAB_SIGN_IN failed: login form still shown=${tester.any(find.byType(ImmichPasswordInput))}, '
+      'on screen: ${tester.widgetList<Text>(find.byType(Text)).map((text) => text.data).whereType<String>().take(12).toList()}',
+    );
+    for (final message in (await LogService.I.getMessages()).take(15)) {
+      // ignore: avoid_print
+      print('SKYLAB_LOG ${message.level.name} ${message.logger}: ${message.message} ${message.error ?? ''}');
+    }
+    rethrow;
+  }
   // A first launch shows the "What's new" sheet over the tabs.
   await tester.pump(const Duration(seconds: 2));
   if (tester.any(find.text('Skip'))) {

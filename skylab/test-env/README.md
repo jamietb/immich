@@ -55,6 +55,8 @@ python3 seed_saved.py    # after seed_extras.py: add the `sav_` videos, pictures
 python3 expectations.py  # after seed_saved.py: read the server, write .state/expectations.json, print the case tables
 python3 e2e-defines.py > .state/e2e-defines.json   # values for the simulator tests (--dart-define-from-file)
 python3 count-proxy.py   # optional: 127.0.0.1:2290 -> 2283, counts the app's requests (GET /__count); see docs/skylab/performance.md
+./ui-tests.sh        # the simulator tests of the real app, one at a time (see ui-tests.sh for single tests)
+./rehearse.sh up v4.0.1  # a newer Immich on a COPY of the data (stop the test server first); `down`, `drop`
 ./down.sh            # stop + remove containers (data kept)
 ./down.sh --vm       # same, and stop the Colima VM (frees its RAM)
 ./reset.sh           # wipe uploads + database, start an empty server (ML model cache kept)

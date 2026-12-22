@@ -1,0 +1,74 @@
+# A newer Immich server on a COPY of the test server's data: the rehearsal of a server upgrade.
+#
+# Same layout as docker-compose.yml with these changes:
+#   - compose project `skylab-immich-rehearsal`, its own containers and volumes
+#   - the server and machine-learning images take REHEARSAL_VERSION (./rehearse.sh up v4.0.1)
+#   - a /cache volume for the server (recommended from Immich v4 on)
+#   - no MACHINE_LEARNING_MODEL_REVISION (v2 is the default from Immich v4 on; the copy of the
+#     model cache already holds the v2 models)
+#
+# The database image is the one the test server uses, so that the rehearsal is the upgrade an
+# existing installation goes through first (new server, old Postgres). REHEARSAL_POSTGRES_IMAGE
+# replaces it, to rehearse a Postgres upgrade as well.
+#
+# ALWAYS run through ./rehearse.sh: it pins the docker context to `colima-immich-test`, refuses
+# to start next to the test server (same port) and never touches the test server's own volumes.
+
+name: skylab-immich-rehearsal
+
+services:
+  immich-server:
+    container_name: skylab-rehearsal-server
+    image: ghcr.io/immich-app/immich-server:${REHEARSAL_VERSION:?run through ./rehearse.sh}
+    volumes:
+      - upload-data:/data
+      - cache-data:/cache
+    env_file:
+      - .env
+    ports:
+      - '${IMMICH_HOST_BIND:-127.0.0.1}:${IMMICH_HOST_PORT:-2283}:2283'
+    depends_on:
+      - redis
+      - database
+    restart: unless-stopped
+    healthcheck:
+      disable: false
+
+  immich-machine-learning:
+    container_name: skylab-rehearsal-ml
+    image: ghcr.io/immich-app/immich-machine-learning:${REHEARSAL_VERSION:?run through ./rehearse.sh}
+    volumes:
+      - model-cache:/cache
+    env_file:
+      - .env
+    restart: unless-stopped
+    healthcheck:
+      disable: false
+
+  redis:
+    container_name: skylab-rehearsal-redis
+    image: docker.io/valkey/valkey:9@sha256:418652cfb58ef879d4978c33553735d7147016032d5aefaa14c828e611eb9dfd
+    healthcheck:
+      test: redis-cli ping | grep -q PONG || exit 1
+    restart: unless-stopped
+
+  database:
+    container_name: skylab-rehearsal-postgres
+    image: ${REHEARSAL_POSTGRES_IMAGE:-ghcr.io/immich-app/postgres:14-vectorchord0.4.3-pgvectors0.2.0@sha256:bcf63357191b76a916ae5eb93464d65c07511da41e3bf7a8416db519b40b1c23}
+    environment:
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      POSTGRES_USER: ${DB_USERNAME}
+      POSTGRES_DB: ${DB_DATABASE_NAME}
+      POSTGRES_INITDB_ARGS: '--data-checksums'
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    shm_size: 128mb
+    restart: unless-stopped
+    healthcheck:
+      disable: false
+
+volumes:
+  upload-data:
+  db-data:
+  model-cache:
+  cache-data:
