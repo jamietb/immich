@@ -34,6 +34,14 @@ done
 say() { printf '\n==> %s\n' "$*"; }
 fail() { printf 'release: %s\n' "$*" >&2; exit 1; }
 
+# The notes file is read again from mobile/ios (by the lane that sets "What to Test"), so it has
+# to be an absolute path. Release 005 was started with a relative one: the tag and the GitHub
+# release got the notes, TestFlight silently got none.
+if [ -n "$notes_file" ]; then
+  [ -f "$notes_file" ] || fail "--notes: $notes_file does not exist"
+  notes_file="$(cd "$(dirname "$notes_file")" && pwd)/$(basename "$notes_file")"
+fi
+
 # Per-machine settings (keychain service name, tester group). Not committed.
 if [ -f "$here/local.env" ]; then
   set -a; . "$here/local.env"; set +a

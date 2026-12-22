@@ -145,7 +145,12 @@ platform :ios do
   # edit it must not fail a finished upload, so problems are reported and not raised.
   def skylab_set_what_to_test(build_number, options)
     path = options[:changelog_path] || ENV["SKYLAB_CHANGELOG_PATH"]
-    changelog = File.read(path)[0, 3900] if path && File.exist?(path)
+    if path && !File.exist?(path)
+      # A path relative to the repository root does not resolve here (the lane runs in mobile/ios).
+      UI.important("\"What to Test\" was not set: #{path} does not exist as seen from #{Dir.pwd}. Pass an absolute path.")
+      return
+    end
+    changelog = File.read(path)[0, 3900] if path
     return if changelog.to_s.strip.empty?
     upload_to_testflight(
       api_key: skylab_api_key,
