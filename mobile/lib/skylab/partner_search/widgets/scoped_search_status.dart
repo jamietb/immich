@@ -16,6 +16,9 @@ import 'package:immich_mobile/skylab/partner_search/library_scope.model.dart';
 import 'package:immich_mobile/skylab/partner_search/library_scope.provider.dart';
 import 'package:immich_mobile/skylab/partner_search/scoped_search.service.dart';
 import 'package:immich_mobile/skylab/partner_search/widgets/library_scope_picker.dart';
+import 'package:immich_mobile/skylab/relevance/ranked_search.service.dart';
+import 'package:immich_mobile/skylab/relevance/relevance_labels.dart';
+import 'package:immich_mobile/skylab/relevance/relevance_settings.dart';
 import 'package:immich_mobile/skylab/search/advanced_filter_labels.dart';
 import 'package:immich_mobile/skylab/search/search_session.provider.dart';
 import 'package:immich_mobile/skylab/search/widgets/advanced_filter_sheet.dart';
@@ -183,9 +186,38 @@ class _StatusMessage extends StatelessWidget {
   }
 }
 
-String _incompleteMessage(BuildContext context, ScopedSearchStatus status) => status.smart
+String _incompleteMessage(BuildContext context, ScopedSearchStatus status) => status.isAtCandidateLimit
+    ? context.t.skylab_rel_limit_reached(count: status.relevance!.candidates)
+    : status.smart
     ? context.t.skylab_search_incomplete_smart(count: status.scanned)
     : context.t.skylab_search_incomplete(count: status.scanned);
+
+String _continueLabel(BuildContext context, ScopedSearchStatus status) =>
+    status.isAtCandidateLimit ? context.t.skylab_rel_look_further : context.t.skylab_search_keep_searching;
+
+/// What the results of a ranked search with a relevance setting are, in a line: how many
+/// qualified out of how many candidates, or that it is a number of best matches and why.
+/// Null for every other search.
+String? relevanceSummary(BuildContext context, ScopedSearchStatus status) {
+  final report = status.relevance;
+  if (report == null || status.hasFailed) {
+    return null;
+  }
+  final t = context.t;
+  final preset = describePreset(context, report.settings.preset);
+  if (report.settings.preset == RelevancePreset.unrestricted) {
+    return t.skylab_rel_unrestricted_summary(count: status.found);
+  }
+  if (report.isRankOnly) {
+    return t.skylab_rel_rank_only(count: status.found, preset: preset);
+  }
+  return [
+    t.skylab_rel_chip(preset: preset),
+    t.skylab_rel_summary(count: status.found, candidates: report.candidates),
+    // The ranking goes on below the cut; say so, so that nobody takes the cut for the end of the library.
+    if (report.stop == RankedStop.boundary) t.skylab_rel_summary_weaker_follow,
+  ].join(' · ');
+}
 
 /// Replaces upstream's "no results" view when there is more to say: the scope
 /// cannot be searched, the request failed, the albums the search is limited to
@@ -241,12 +273,26 @@ class ScopedSearchEmptyState extends ConsumerWidget {
         actionLabel: context.t.skylab_adv_title,
         onAction: () => unawaited(editSearchScreenFilters(context, ranked: status.smart)),
       );
+    } else if (status.nothingQualifies && status.relevance!.settings.preset.broader != null) {
+      // Not silently broadened: the person decides whether weaker matches are wanted.
+      final broader = status.relevance!.settings.preset.broader!;
+      message = _StatusMessage(
+        key: const Key('skylab_search_none_qualify'),
+        icon: Icons.track_changes_rounded,
+        message: context.t.skylab_rel_none_qualify(preset: describePreset(context, status.relevance!.settings.preset)),
+        actionLabel: context.t.skylab_rel_broaden(preset: describePreset(context, broader)),
+        onAction: () => ref
+            .read(skylabSearchExtrasProvider.notifier)
+            .setRelevance(status.relevance!.settings.copyWith(preset: broader)),
+        secondaryLabel: context.t.skylab_adv_title,
+        onSecondary: () => unawaited(editSearchScreenFilters(context, ranked: status.smart)),
+      );
     } else if (status.isIncomplete) {
       message = _StatusMessage(
         key: const Key('skylab_search_incomplete'),
         icon: Icons.manage_search_rounded,
         message: _incompleteMessage(context, status),
-        actionLabel: context.t.skylab_search_keep_searching,
+        actionLabel: _continueLabel(context, status),
         onAction: onContinue,
       );
     } else if (status.restricted) {
@@ -284,7 +330,7 @@ Widget? scopedSearchFooter(BuildContext context, ScopedSearchStatus status, {req
         key: const Key('skylab_search_incomplete'),
         icon: Icons.manage_search_rounded,
         message: _incompleteMessage(context, status),
-        actionLabel: context.t.skylab_search_keep_searching,
+        actionLabel: _continueLabel(context, status),
         onAction: onContinue,
         compact: true,
       ),
@@ -310,6 +356,11 @@ Widget? scopedSearchFooter(BuildContext context, ScopedSearchStatus status, {req
 /// What to say above results that the device put in order when that order does
 /// not cover everything, or null when it does (or when there is no such order).
 String? sortedCoverageNote(BuildContext context, ScopedSearchStatus status) {
+  if (status.relevance != null) {
+    // The order of a search that is cut by relevance covers exactly what qualified, whatever
+    // made the search stop: it never adds a result.
+    return status.sortedOnDevice ? context.t.skylab_rel_sorted_note : null;
+  }
   if (!status.sortedOnDevice || status.isComplete) {
     return null;
   }

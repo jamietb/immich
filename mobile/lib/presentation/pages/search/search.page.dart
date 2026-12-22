@@ -122,9 +122,9 @@ class SearchPage extends HookConsumerWidget {
       }
     });
 
-    // SKYLAB(SL-004): changed advanced filters or a changed sort order re-run the current search
+    // SKYLAB(SL-004, SL-005): changed advanced filters, order or relevance re-run the current search
     ref.listen(skylabSearchExtrasProvider, (previous, next) {
-      if (previous?.criteria == next.criteria && previous?.sort == next.sort) {
+      if (previous != null && previous.sameSearchAs(next)) {
         return;
       }
       ref.read(paginatedSearchProvider.notifier).clear();
@@ -867,7 +867,8 @@ class _SearchResultGrid extends ConsumerWidget {
           child: Timeline(
             groupBy: GroupAssetsBy.none,
             appBar: null,
-            bottomSheet: const GeneralBottomSheet(minChildSize: 0.20),
+            // SKYLAB(SL-005): a result that does not belong can be taken out of this search
+            bottomSheet: const GeneralBottomSheet(minChildSize: 0.20, skylabActions: skylabSearchSelectionActions),
             snapToMonth: false,
             loadingWidget: const SizedBox.shrink(),
             bottomSliverWidget:

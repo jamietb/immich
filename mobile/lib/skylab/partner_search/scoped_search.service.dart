@@ -16,6 +16,7 @@ import 'package:immich_mobile/domain/models/asset/base_asset.model.dart';
 import 'package:immich_mobile/extensions/asset_extensions.dart';
 import 'package:immich_mobile/models/search/search_filter.model.dart';
 import 'package:immich_mobile/skylab/partner_search/library_scope.model.dart';
+import 'package:immich_mobile/skylab/relevance/ranked_search.service.dart' show RelevanceReport;
 import 'package:logging/logging.dart';
 import 'package:openapi/api.dart' show SearchResponseDto;
 
@@ -286,6 +287,10 @@ class ScopedSearchStatus {
   /// not partners). They were not searched.
   final int albumAssetsNotCovered;
 
+  /// For a ranked search with a relevance setting (SL-005): how its results were cut. Null
+  /// for every other search, and for a ranked one that has no such setting.
+  final RelevanceReport? relevance;
+
   const ScopedSearchStatus({
     this.lastStop,
     this.scanned = 0,
@@ -301,10 +306,18 @@ class ScopedSearchStatus {
     this.whole = false,
     this.unavailableAlbumIds = const {},
     this.albumAssetsNotCovered = 0,
+    this.relevance,
   });
 
   /// The scan stopped at its budget: more matches may exist further on.
   bool get isIncomplete => lastStop == ScopedSearchStop.budget;
+
+  /// A ranked search reached its candidate limit: what lies further down the ranking was not
+  /// looked at, and some of it might qualify.
+  bool get isAtCandidateLimit => relevance != null && relevance!.stoppedAtLimit && !hasFailed;
+
+  /// A ranked search found matches, but none that fits as closely as its relevance setting asks.
+  bool get nothingQualifies => relevance != null && relevance!.bestMatchTooWeak && found == 0 && !hasFailed;
 
   bool get hasFailed => lastStop == ScopedSearchStop.error;
 
@@ -314,7 +327,7 @@ class ScopedSearchStatus {
   /// The results are the best matches of a smart search, in the order of the
   /// search, and the ranking goes on: the order covers these and no more until
   /// the user asks for more.
-  bool get isBestMatchesOnly => whole && smart && lastStop == ScopedSearchStop.enough;
+  bool get isBestMatchesOnly => whole && smart && relevance == null && lastStop == ScopedSearchStop.enough;
 
   @override
   bool operator ==(Object other) =>
@@ -331,6 +344,7 @@ class ScopedSearchStatus {
       other.sortUnavailable == sortUnavailable &&
       other.whole == whole &&
       other.albumAssetsNotCovered == albumAssetsNotCovered &&
+      other.relevance == relevance &&
       const SetEquality<String>().equals(other.unavailableAlbumIds, unavailableAlbumIds) &&
       const SetEquality<String>().equals(other.uncoveredOwnerIds, uncoveredOwnerIds);
 
@@ -348,6 +362,7 @@ class ScopedSearchStatus {
     sortUnavailable,
     whole,
     albumAssetsNotCovered,
+    relevance,
     const SetEquality<String>().hash(unavailableAlbumIds),
     const SetEquality<String>().hash(uncoveredOwnerIds),
   );

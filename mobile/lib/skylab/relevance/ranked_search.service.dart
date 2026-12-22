@@ -111,6 +111,58 @@ class RelevanceRules {
   };
 }
 
+/// What a screen says about how a ranked search was cut.
+@immutable
+class RelevanceReport {
+  final RelevanceSettings settings;
+  final RelevanceEvidence evidence;
+  final RankedStop stop;
+
+  /// Server results looked at.
+  final int scanned;
+
+  /// Candidates among them: in the chosen libraries and passing every other condition.
+  final int candidates;
+
+  /// The limit on candidates that was in force.
+  final int limit;
+  final bool approximateBoundary;
+  final bool bestMatchTooWeak;
+
+  const RelevanceReport({
+    required this.settings,
+    required this.evidence,
+    required this.stop,
+    required this.scanned,
+    required this.candidates,
+    required this.limit,
+    this.approximateBoundary = false,
+    this.bestMatchTooWeak = false,
+  });
+
+  /// The cut is a number of best matches, not a judgement of how well they fit.
+  bool get isRankOnly => evidence == RelevanceEvidence.rank && settings.preset != RelevancePreset.unrestricted;
+
+  /// Further candidates were not looked at; some of them might qualify.
+  bool get stoppedAtLimit => stop == RankedStop.limit || stop == RankedStop.budget;
+
+  @override
+  bool operator ==(Object other) =>
+      other is RelevanceReport &&
+      other.settings == settings &&
+      other.evidence == evidence &&
+      other.stop == stop &&
+      other.scanned == scanned &&
+      other.candidates == candidates &&
+      other.limit == limit &&
+      other.approximateBoundary == approximateBoundary &&
+      other.bestMatchTooWeak == bestMatchTooWeak;
+
+  @override
+  int get hashCode =>
+      Object.hash(settings, evidence, stop, scanned, candidates, limit, approximateBoundary, bestMatchTooWeak);
+}
+
 /// The relevant results of a ranked search, and how they came about.
 @immutable
 class RankedResult {
@@ -158,6 +210,17 @@ class RankedResult {
 
   /// Whether reading further could add results under the same settings.
   bool get canContinue => stop == RankedStop.limit || stop == RankedStop.enough || stop == RankedStop.budget;
+
+  RelevanceReport get report => RelevanceReport(
+    settings: settings,
+    evidence: evidence,
+    stop: stop,
+    scanned: scanned,
+    candidates: candidates,
+    limit: limit,
+    approximateBoundary: approximateBoundary,
+    bestMatchTooWeak: bestMatchTooWeak,
+  );
 }
 
 /// Where the distances of one question lie over the whole library: measured once, whatever
@@ -249,8 +312,8 @@ class RankedSearchService {
   /// [owners] and [check] decide which of the server's results are candidates at all, as in
   /// [ScopedSearchService]; [excluded] are assets taken out by hand. With [take] the search
   /// returns once that many results are there and can be continued ([RankedStop.enough]):
-  /// that is for showing an unrestricted ranking a screenful at a time. [fresh] starts from
-  /// the server again.
+  /// that is for showing an unrestricted ranking a screenful at a time. [limit] replaces the
+  /// candidate limit of [settings] for this call. [fresh] starts from the server again.
   Future<RankedResult> run({
     required String account,
     required RankedRequest request,
@@ -259,6 +322,7 @@ class RankedSearchService {
     CandidateCheck? check,
     Set<String> excluded = const {},
     int? take,
+    int? limit,
     bool fresh = false,
     bool Function()? isCancelled,
     Future<void>? abort,
@@ -285,6 +349,7 @@ class RankedSearchService {
             check: check,
             excluded: excluded,
             take: take,
+            limit: limit,
             isCancelled: isCancelled,
             abort: abort,
           ),
@@ -300,10 +365,38 @@ class RankedSearchService {
     CandidateCheck? check,
     Set<String> excluded = const {},
     int? take,
+    int? limit,
     bool Function()? isCancelled,
     Future<void>? abort,
   }) async {
-    final limit = rules.limitFor(settings);
+    // A limit given with the call is "look at more than the settings say", asked for by hand.
+    final raisedLimit = limit;
+    return _search(
+      session,
+      library,
+      settings: settings,
+      owners: owners,
+      check: check,
+      excluded: excluded,
+      take: take,
+      limit: (raisedLimit ?? rules.limitFor(settings)).clamp(1, rules.safetyLimit),
+      isCancelled: isCancelled,
+      abort: abort,
+    );
+  }
+
+  Future<RankedResult> _search(
+    _Session session,
+    _Bulk library, {
+    required RelevanceSettings settings,
+    required OwnerFilter owners,
+    required int limit,
+    CandidateCheck? check,
+    Set<String> excluded = const {},
+    int? take,
+    bool Function()? isCancelled,
+    Future<void>? abort,
+  }) async {
     final preset = settings.preset;
 
     final assets = <RemoteAsset>[];
@@ -409,7 +502,8 @@ class RankedSearchService {
         for (var i = index; i < end; i++) {
           final item = session.items[i];
           if (holdsCut && beyond.contains(item.id)) {
-            return result(RankedStop.boundary);
+            // With nothing before the cut, the best there is to find is weaker than the setting asks.
+            return result(RankedStop.boundary, bestMatchTooWeak: candidates == 0);
           }
           scanned = i + 1;
           if (!confirmed.contains(item.id)) {
@@ -433,7 +527,7 @@ class RankedSearchService {
           // exactly the distance of a page end is one the server's paging leaves out). The
           // page is kept whole rather than cut at a guess.
           approximate = beyond.isNotEmpty;
-          return result(RankedStop.boundary);
+          return result(RankedStop.boundary, bestMatchTooWeak: candidates == 0);
         }
         index = end;
       }
@@ -473,7 +567,12 @@ class RankedSearchService {
     try {
       // The best match of the whole library is where the measuring starts from.
       final double? best;
-      if (everything.key == session.request.key) {
+      if (everything.assetId != null) {
+        // For a search by picture the nearest thing in the library is the picture itself, at no
+        // distance at all. Its nearest neighbour is the best match.
+        final first = await _fetch(everything, size: 2, abort: abort);
+        best = smartCursorDistance(first.nextCursor);
+      } else if (everything.key == session.request.key) {
         best = session.best;
       } else {
         final first = await _fetch(everything, size: 1, abort: abort);

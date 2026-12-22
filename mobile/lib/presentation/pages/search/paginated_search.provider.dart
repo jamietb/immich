@@ -92,7 +92,7 @@ class PaginatedSearchNotifier extends StateNotifier<SearchState> {
     bool isStale() => !mounted || generation != _generation;
     final isFirstBatch = _accumulator.cursor == null;
     final extras = _readExtras();
-    final query = SkylabQuery(base: filter, advanced: extras.criteria, sort: extras.sort);
+    final query = extras.queryFor(filter);
 
     state = SearchState(assets: state.assets, nextPage: state.nextPage, isLoading: true, skylab: state.skylab);
 

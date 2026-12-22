@@ -25,6 +25,9 @@ class FakeRankingServer {
   /// Every request: its cursor and size.
   final List<({String? cursor, int size})> requests = [];
 
+  /// What each of those requests asked for.
+  final List<RankedRequest> asked = [];
+
   /// A server whose cursors are tokens that say nothing (and that takes no other).
   bool opaqueCursors = false;
 
@@ -73,6 +76,7 @@ class FakeRankingServer {
           assetDto(ownerOfRelevant?.call(i) ?? ownerId, id: 'relevant-$i', durationMs: durationOfRelevant?.call(i)),
           best + (weakest - best) * (relevant == 1 ? 0 : i / (relevant - 1)),
           'relevant',
+          isVideo: durationOfRelevant?.call(i) != null,
         ),
       for (var i = 0; i < unrelated; i++)
         Ranked(
@@ -81,6 +85,7 @@ class FakeRankingServer {
           // library is longer than a bell's, but it does not reach the relevant ones here.
           max(centre + normal() * spread, centre - 3.2 * spread),
           'unrelated',
+          isVideo: durationOfUnrelated?.call(i) != null,
         ),
     ]);
   }
@@ -133,6 +138,7 @@ class FakeRankingServer {
 
   Future<RankedPage> fetch(RankedRequest request, {required int size, String? cursor, Future<void>? abort}) async {
     requests.add((cursor: cursor, size: size));
+    asked.add(request);
     final failure = failNext;
     if (failure != null) {
       failNext = null;

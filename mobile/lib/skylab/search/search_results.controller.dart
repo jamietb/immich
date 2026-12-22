@@ -56,6 +56,9 @@ class SearchResultsController extends StateNotifier<SearchResultsState> {
   DateTime? _refreshedAt;
   List<RemoteAsset>? _kept;
 
+  /// The run under way is a refresh: it asks the server again and uses nothing read before.
+  bool _refreshing = false;
+
   SearchResultsController({required this._executor, required this._resolveScope, this._now = DateTime.now})
     : super(const SearchResultsState());
 
@@ -67,10 +70,13 @@ class SearchResultsController extends StateNotifier<SearchResultsState> {
   /// Starts [query] from the beginning. A run that is still under way is dropped.
   ///
   /// With [keepShowing] the results of the previous run stay on screen until
-  /// the new ones arrive (a refresh); otherwise the list is emptied first.
+  /// the new ones arrive (a refresh); otherwise the list is emptied first. A
+  /// refresh asks the server again; any other run may use what a search for the
+  /// same thing read a moment ago.
   Future<void> run(SkylabQuery query, {bool keepShowing = false}) {
     _generation++;
     _query = query;
+    _refreshing = keepShowing;
     _accumulator.reset();
     _refreshedAt = null;
     // A refresh that fails leaves what was on screen; one that succeeds replaces it.
@@ -130,7 +136,13 @@ class SearchResultsController extends StateNotifier<SearchResultsState> {
       return;
     }
 
-    final batch = await _executor.fetch(query: query, scope: scope, cursor: _accumulator.cursor, isCancelled: isStale);
+    final batch = await _executor.fetch(
+      query: query,
+      scope: scope,
+      cursor: _accumulator.cursor,
+      isCancelled: isStale,
+      fresh: first && _refreshing,
+    );
     if (isStale() || batch.stop == ScopedSearchStop.cancelled) {
       return;
     }

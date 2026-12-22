@@ -177,5 +177,55 @@ void main() {
       expect(veryStrict.nothingToFind.every((count) => count <= 5), isTrue, reason: '${veryStrict.nothingToFind}');
       expect(strict.nothingToFind.every((count) => count <= 10), isTrue, reason: '${strict.nothingToFind}');
     }, timeout: const Timeout(Duration(minutes: 10)));
+
+    test('search by picture ("find similar"): precision and recall of every preset', () async {
+      // The first photograph of every third category is the picture to find the likes of; what is
+      // of the same category counts as similar, which is stricter than the eye (two categories of
+      // aircraft, two of pianos and keyboards ...).
+      final photos = labelled.values.where((asset) => asset['kind'] == 'photo').toList()
+        ..sort((a, b) => (a['name'] as String).compareTo(b['name'] as String));
+      final categories = photos.map((asset) => asset['category'] as String).toSet().toList()..sort();
+      final references = [
+        for (final (index, category) in categories.indexed)
+          if (index % 3 == 0) photos.firstWhere((asset) => asset['category'] == category),
+      ];
+      final report = StringBuffer();
+      for (final preset in RelevancePreset.values) {
+        final precisions = <double>[];
+        final recalls = <double>[];
+        final sizes = <int>[];
+        for (final reference in references) {
+          final id = reference['id'] as String;
+          final category = reference['category'] as String;
+          final alike = labelled.values.where((asset) => asset['category'] == category && asset['id'] != id).length;
+          final result = await ranked.run(
+            account: account,
+            request: rankedRequestFor(SkylabQuery(base: emptySearchFilter().copyWith(assetId: id))),
+            settings: RelevanceSettings(preset: preset),
+            owners: const UnrestrictedOwners(),
+            excluded: {id},
+          );
+          expect(result.stop, isNot(RankedStop.error), reason: '$category: ${result.error}');
+          expect(result.assets.map((asset) => asset.id), isNot(contains(id)), reason: 'the picture itself');
+          final hits = result.assets.where((asset) => categoryOf(asset) == category).length;
+          sizes.add(result.assets.length);
+          if (result.assets.isNotEmpty) {
+            precisions.add(hits / result.assets.length);
+          }
+          recalls.add(hits / alike);
+          if (preset != RelevancePreset.unrestricted) {
+            expect(result.evidence, RelevanceEvidence.distance, reason: category);
+          }
+        }
+        double mean(List<double> values) => values.isEmpty ? 0 : values.reduce((a, b) => a + b) / values.length;
+        report.writeln(
+          'SKYLAB_SIMILAR model=${relevance['clipModel']} preset=${preset.name} '
+          'precision=${mean(precisions).toStringAsFixed(3)} recall=${mean(recalls).toStringAsFixed(3)} '
+          'results=$sizes',
+        );
+      }
+      // ignore: avoid_print
+      print(report);
+    });
   });
 }

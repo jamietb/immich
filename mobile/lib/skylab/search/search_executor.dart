@@ -21,7 +21,11 @@
 // them. For a smart search, which has no end, the whole is a stated number of
 // best matches.
 //
-// See docs/skylab/advanced-search.md.
+// A ranked search with a relevance setting (SL-005) is cut where its results stop being
+// relevant before any of this: see relevance/ranked_search.service.dart. The order then is
+// an order of what qualified, and of nothing else.
+//
+// See docs/skylab/advanced-search.md and docs/skylab/search-relevance.md.
 
 import 'package:collection/collection.dart';
 import 'package:flutter/foundation.dart';
@@ -29,6 +33,9 @@ import 'package:immich_mobile/domain/models/asset/base_asset.model.dart';
 import 'package:immich_mobile/models/search/search_filter.model.dart';
 import 'package:immich_mobile/skylab/partner_search/library_scope.model.dart';
 import 'package:immich_mobile/skylab/partner_search/scoped_search.service.dart';
+import 'package:immich_mobile/skylab/relevance/ranked_request.dart';
+import 'package:immich_mobile/skylab/relevance/ranked_search.service.dart';
+import 'package:immich_mobile/skylab/relevance/relevance_settings.dart';
 import 'package:immich_mobile/skylab/search/advanced_criteria.dart';
 import 'package:immich_mobile/skylab/search/local_search.dart';
 import 'package:immich_mobile/skylab/search/skylab_query.dart';
@@ -51,16 +58,31 @@ class SearchCursor {
   /// A server page number, or an offset into the local result.
   final int position;
 
-  const SearchCursor(this.kind, this.position);
+  /// For a ranked search with a relevance setting: how many results the next batch is to
+  /// hold (a ranking shown a screenful at a time grows by this).
+  final int? take;
+
+  /// For a ranked search with a relevance setting: the candidate limit of the next batch,
+  /// when the person asked for more candidates than the settings say.
+  final int? limit;
+
+  const SearchCursor(this.kind, this.position, {this.take, this.limit});
 
   @override
-  bool operator ==(Object other) => other is SearchCursor && other.kind == kind && other.position == position;
+  bool operator ==(Object other) =>
+      other is SearchCursor &&
+      other.kind == kind &&
+      other.position == position &&
+      other.take == take &&
+      other.limit == limit;
 
   @override
-  int get hashCode => Object.hash(kind, position);
+  int get hashCode => Object.hash(kind, position, take, limit);
 
   @override
-  String toString() => 'SearchCursor(${kind.name} $position)';
+  String toString() =>
+      'SearchCursor(${kind.name} $position${take == null ? '' : ' take $take'}'
+      '${limit == null ? '' : ' limit $limit'})';
 }
 
 /// One batch of results.
@@ -96,6 +118,19 @@ class SearchBatch {
   /// the value to order by, per asset ID, read from the database.
   final Map<String, num>? sortValues;
 
+  /// The same for the second order of the search ([SkylabQuery.thenBy]).
+  final Map<String, num>? thenValues;
+
+  /// For a ranked search with a relevance setting: the place of each result in the server's
+  /// ranking (1 is the best match of all).
+  final Map<String, int>? ranks;
+
+  /// How such a search was cut.
+  final RelevanceReport? relevance;
+
+  /// The batch is the whole list of results so far, not what follows the batches before it.
+  final bool replaces;
+
   /// Server results that were fetched as a whole, to be put in the order of the
   /// search on the device. What [next] leads to is more of the same search
   /// (further down a smart ranking, or past a budget) and belongs in among
@@ -116,6 +151,10 @@ class SearchBatch {
     this.unavailableAlbumIds = const {},
     this.albumAssetsNotCovered = 0,
     this.sortValues,
+    this.thenValues,
+    this.ranks,
+    this.relevance,
+    this.replaces = false,
     this.whole = false,
     this.error,
   });
@@ -132,41 +171,75 @@ bool sortNeedsDatabase(SortField field) =>
 /// answer is null: the order cannot be applied.
 ///
 /// It is the order of the database search (see [SearchSort]): assets without a
-/// value last in both directions, equal assets newest first and then by ID.
-Comparator<RemoteAsset>? deviceComparator(SearchSort sort, {Map<String, num>? values}) {
+/// value last in both directions. Assets the order leaves equal go by [thenBy]
+/// when there is one, then best match first when the [ranks] of a ranked search
+/// are known, then newest first and by ID.
+///
+/// With [SearchSort.automatic] and [ranks] the order is the ranking itself.
+Comparator<RemoteAsset>? deviceComparator(
+  SearchSort sort, {
+  Map<String, num>? values,
+  SearchSort? thenBy,
+  Map<String, num>? thenValues,
+  Map<String, int>? ranks,
+}) {
   int byIdentity(RemoteAsset a, RemoteAsset b) {
     final newest = b.createdAt.compareTo(a.createdAt);
     return newest != 0 ? newest : a.id.compareTo(b.id);
   }
 
-  Comparator<RemoteAsset> by<T extends Comparable<Object>>(T? Function(RemoteAsset asset) value) => (a, b) {
-    final left = value(a);
-    final right = value(b);
+  int byRank(RemoteAsset a, RemoteAsset b) {
+    final left = ranks?[a.id];
+    final right = ranks?[b.id];
     if (left == null || right == null) {
-      return left == right ? byIdentity(a, b) : (left == null ? 1 : -1);
+      return left == right ? 0 : (left == null ? 1 : -1);
     }
-    final order = sort.descending ? right.compareTo(left) : left.compareTo(right);
-    return order != 0 ? order : byIdentity(a, b);
+    return left.compareTo(right);
+  }
+
+  // Zero for assets the order leaves equal: what breaks the tie comes after.
+  Comparator<RemoteAsset> by<T extends Comparable<Object>>(SearchSort order, T? Function(RemoteAsset asset) value) =>
+      (a, b) {
+        final left = value(a);
+        final right = value(b);
+        if (left == null || right == null) {
+          return left == right ? 0 : (left == null ? 1 : -1);
+        }
+        return order.descending ? right.compareTo(left) : left.compareTo(right);
+      };
+
+  /// The order by [order] alone, or null when it cannot be applied here.
+  Comparator<RemoteAsset>? keyed(SearchSort order, Map<String, num>? known) => switch (order.field) {
+    SortField.automatic => ranks == null ? null : byRank,
+    SortField.fileSize ||
+    SortField.rating ||
+    SortField.modified => known == null ? null : by<num>(order, (asset) => known[asset.id]),
+    SortField.taken =>
+      (a, b) => order.descending ? b.createdAt.compareTo(a.createdAt) : a.createdAt.compareTo(b.createdAt),
+    SortField.uploaded => by<num>(order, (asset) => asset.uploadedAt?.millisecondsSinceEpoch),
+    SortField.fileName => by<String>(order, (asset) => asset.name.toLowerCase()),
+    SortField.resolution => by<num>(
+      order,
+      (asset) => asset.width == null || asset.height == null ? null : asset.width! * asset.height!,
+    ),
+    SortField.duration => by<num>(order, (asset) => (asset.durationMs ?? 0) == 0 ? null : asset.durationMs),
   };
 
-  switch (sort.field) {
-    case SortField.automatic:
-      return null;
-    case SortField.fileSize:
-    case SortField.rating:
-    case SortField.modified:
-      return values == null ? null : by<num>((asset) => values[asset.id]);
-    case SortField.taken:
-      return sort.descending ? byIdentity : (a, b) => byIdentity(b, a);
-    case SortField.uploaded:
-      return by<num>((asset) => asset.uploadedAt?.millisecondsSinceEpoch);
-    case SortField.fileName:
-      return by<String>((asset) => asset.name.toLowerCase());
-    case SortField.resolution:
-      return by<num>((asset) => asset.width == null || asset.height == null ? null : asset.width! * asset.height!);
-    case SortField.duration:
-      return by<num>((asset) => (asset.durationMs ?? 0) == 0 ? null : asset.durationMs);
+  final first = keyed(sort, values);
+  if (first == null) {
+    return null;
   }
+  final second = thenBy == null || thenBy.field == sort.field ? null : keyed(thenBy, thenValues);
+  return (a, b) {
+    var order = first(a, b);
+    if (order == 0 && second != null) {
+      order = second(a, b);
+    }
+    if (order == 0 && ranks != null) {
+      order = byRank(a, b);
+    }
+    return order != 0 ? order : byIdentity(a, b);
+  };
 }
 
 class SkylabSearchExecutor {
@@ -180,12 +253,29 @@ class SkylabSearchExecutor {
   final LocalAssetSearch _local;
   final DateTime Function() _now;
 
+  /// Reads ranked searches that have a relevance setting. Without it they are read as
+  /// before SL-005, by pages and without a cut.
+  final RankedSearchService? _ranked;
+
+  /// The server and account the search is for: what was read for one never answers another.
+  final String Function()? _account;
+
   /// A way of asking the server that limits the search to one album. Without it
   /// the server is asked about everything and the album is checked on the device.
   final SearchPageFetcher Function(List<String> albumIds)? _inAlbums;
   final _log = Logger('SkylabSearchExecutor');
 
-  SkylabSearchExecutor({required this._server, required this._local, this._now = DateTime.now, this._inAlbums});
+  SkylabSearchExecutor({
+    required this._server,
+    required this._local,
+    this._now = DateTime.now,
+    this._inAlbums,
+    this._ranked,
+    this._account,
+  });
+
+  /// How many results a ranking that is shown as it comes grows by when its end is reached.
+  static const rankedScreenful = 100;
 
   /// Who answers [query] under [scope].
   SearchPlanKind planFor(SkylabQuery query, ResolvedLibraryScope scope) {
@@ -199,18 +289,26 @@ class SkylabSearchExecutor {
 
   /// Fetches the next batch of [query] within [scope], from [cursor] (null starts over).
   ///
-  /// The caller must not call this for an empty query or for a scope with a problem.
+  /// The caller must not call this for an empty query or for a scope with a problem. With
+  /// [fresh] nothing that was read for the same search before is used.
   Future<SearchBatch> fetch({
     required SkylabQuery query,
     required ResolvedLibraryScope scope,
     SearchCursor? cursor,
     bool Function()? isCancelled,
+    bool fresh = false,
   }) {
     final kind = cursor?.kind ?? planFor(query, scope);
-    return kind == SearchPlanKind.local
-        ? _fetchLocal(query, scope, cursor?.position ?? 0, isCancelled)
+    if (kind == SearchPlanKind.local) {
+      return _fetchLocal(query, scope, cursor?.position ?? 0, isCancelled);
+    }
+    return usesRelevance(query)
+        ? _fetchRanked(query, scope, cursor, isCancelled, fresh)
         : _fetchServer(query, scope, cursor?.position ?? 1, isCancelled);
   }
+
+  /// Whether [query] is a ranked search that is cut by relevance before it is ordered.
+  bool usesRelevance(SkylabQuery query) => _ranked != null && query.effectiveRelevance != null;
 
   Future<SearchBatch> _fetchLocal(
     SkylabQuery query,
@@ -369,24 +467,35 @@ class SkylabSearchExecutor {
       via: via,
       whole: whole,
     );
+    // Taken out of the search by hand (SL-005).
+    final assets = query.excluded.isEmpty
+        ? result.assets
+        : result.assets.where((asset) => !query.excluded.contains(asset.id)).toList();
 
-    Map<String, num>? sortValues;
-    if (sortNeedsDatabase(query.sort.field)) {
+    Future<Map<String, num>?> valuesFor(SortField field) async {
+      if (!sortNeedsDatabase(field)) {
+        return null;
+      }
       try {
         // Nothing to read for an empty batch, which is not the same as not having been able to.
         final values = <String, num>{};
-        for (final ids in result.assets.map((asset) => asset.id).slices(_sortValueChunk)) {
-          values.addAll(await _local.sortValues(checkOwners, ids, query.sort.field));
+        for (final ids in assets.map((asset) => asset.id).slices(_sortValueChunk)) {
+          values.addAll(await _local.sortValues(checkOwners, ids, field));
         }
-        sortValues = values;
+        return values;
       } catch (error, stack) {
         // The results are still right; only their order falls back to the server's.
         _log.warning('Reading the values to sort by failed', error, stack);
+        return null;
       }
     }
 
+    final sortValues = await valuesFor(query.sort.field);
+    final thenBy = query.sort == SearchSort.automatic ? null : query.thenBy;
+
     return SearchBatch(
-      assets: result.assets,
+      assets: assets,
+      thenValues: thenBy == null ? null : await valuesFor(thenBy.field),
       next: result.nextPage == null ? null : SearchCursor(SearchPlanKind.server, result.nextPage!),
       kind: SearchPlanKind.server,
       stop: result.stop,
@@ -397,6 +506,148 @@ class SkylabSearchExecutor {
       albumAssetsNotCovered: notCovered,
       sortValues: sortValues,
       whole: whole,
+      error: result.error,
+    );
+  }
+
+  /// A ranked search with a relevance setting: what qualifies, the whole of it or (for a
+  /// ranking shown as it comes) as far as the screen has got.
+  Future<SearchBatch> _fetchRanked(
+    SkylabQuery query,
+    ResolvedLibraryScope scope,
+    SearchCursor? cursor,
+    bool Function()? isCancelled,
+    bool fresh,
+  ) async {
+    final settings = query.effectiveRelevance!;
+    final uncovered = scope.isRestricted ? scope.notServerSearchable : const <String>{};
+    final restricted = scope.isRestricted || !query.advanced.isEmpty;
+    // A ranking in the server's own order and without a cut can be shown as it comes. Everything
+    // else is put in order, or ends somewhere, and is shown when it is all there.
+    final asItComes = query.sort == SearchSort.automatic && settings.preset == RelevancePreset.unrestricted;
+    SearchBatch nothing({Set<String> unavailableAlbumIds = const {}}) => SearchBatch(
+      assets: const [],
+      next: null,
+      kind: SearchPlanKind.server,
+      stop: ScopedSearchStop.exhausted,
+      restricted: true,
+      uncoveredOwnerIds: uncovered,
+      unavailableAlbumIds: unavailableAlbumIds,
+      replaces: true,
+      whole: !asItComes,
+    );
+    if (scope.isRestricted && scope.serverOwnerIds.isEmpty) {
+      return nothing();
+    }
+
+    final _Albums albums;
+    final Set<String> checkOwners;
+    try {
+      albums = await _albumsOf(query);
+      if (albums.nothingToSearch) {
+        return nothing(unavailableAlbumIds: albums.unavailable);
+      }
+      checkOwners = await _ownersFor(scope, albums, scope.serverOwnerIds);
+    } catch (error, stack) {
+      _log.severe('Reading the albums of a search failed', error, stack);
+      return SearchBatch(
+        assets: const [],
+        next: cursor ?? const SearchCursor(SearchPlanKind.server, 1),
+        kind: SearchPlanKind.server,
+        stop: ScopedSearchStop.error,
+        whole: !asItComes,
+        error: error,
+      );
+    }
+
+    CandidateCheck? check;
+    if (!query.advanced.isEmpty) {
+      final request = LocalSearchRequest(
+        query: SkylabQuery(
+          base: emptySearchFilter().copyWith(
+            display: SearchDisplayFilters(
+              isNotInAlbum: false,
+              isArchive: query.base.display.isArchive,
+              isFavorite: false,
+            ),
+          ),
+          advanced: query.advanced,
+        ),
+        ownerIds: checkOwners,
+        currentUserId: scope.ownUserId,
+        now: _now(),
+      );
+      check = (assetIds) => _local.filterIds(request, assetIds);
+    }
+
+    final take = asItComes ? (cursor?.take ?? rankedScreenful) : null;
+    // The server limits the search to the albums itself, to any of them, and then covers
+    // what every member put into them.
+    final request = rankedRequestFor(query, albums: (included: albums.included, excluded: albums.excluded));
+    final result = await _ranked!.run(
+      account: _account?.call() ?? scope.ownUserId,
+      request: request,
+      settings: settings,
+      owners: scope.owners,
+      check: check,
+      // The picture a search looks for the likes of is the question, not one of the answers.
+      excluded: {...query.excluded, ?request.assetId},
+      take: take,
+      limit: cursor?.limit,
+      fresh: fresh && cursor == null,
+      isCancelled: isCancelled,
+    );
+
+    Future<Map<String, num>?> valuesFor(SortField field) async {
+      if (!sortNeedsDatabase(field)) {
+        return null;
+      }
+      try {
+        final values = <String, num>{};
+        for (final ids in result.assets.map((asset) => asset.id).slices(_sortValueChunk)) {
+          values.addAll(await _local.sortValues(checkOwners, ids, field));
+        }
+        return values;
+      } catch (error, stack) {
+        // The results are still right; only their order falls back to the ranking.
+        _log.warning('Reading the values to sort by failed', error, stack);
+        return null;
+      }
+    }
+
+    final SearchCursor? next = switch (result.stop) {
+      RankedStop.enough => SearchCursor(
+        SearchPlanKind.server,
+        1,
+        take: (take ?? result.assets.length) + rankedScreenful,
+      ),
+      // More candidates, when the person asks for them: twice as many as were looked at.
+      RankedStop.limit ||
+      RankedStop.budget => SearchCursor(SearchPlanKind.server, 1, take: take, limit: result.limit * 2),
+      RankedStop.error => cursor ?? const SearchCursor(SearchPlanKind.server, 1),
+      RankedStop.boundary || RankedStop.exhausted || RankedStop.cancelled => null,
+    };
+    return SearchBatch(
+      assets: result.assets,
+      next: next,
+      kind: SearchPlanKind.server,
+      stop: switch (result.stop) {
+        RankedStop.boundary || RankedStop.exhausted => ScopedSearchStop.exhausted,
+        RankedStop.enough => ScopedSearchStop.enough,
+        RankedStop.limit || RankedStop.budget => ScopedSearchStop.budget,
+        RankedStop.cancelled => ScopedSearchStop.cancelled,
+        RankedStop.error => ScopedSearchStop.error,
+      },
+      scanned: result.scanned,
+      restricted: restricted,
+      uncoveredOwnerIds: uncovered,
+      unavailableAlbumIds: albums.unavailable,
+      sortValues: await valuesFor(query.sort.field),
+      thenValues: query.thenBy == null ? null : await valuesFor(query.thenBy!.field),
+      ranks: result.ranks,
+      relevance: result.report,
+      replaces: true,
+      whole: !asItComes,
       error: result.error,
     );
   }
@@ -412,6 +663,7 @@ class SkylabSearchExecutor {
     final known = (await _local.albums()).keys.toSet();
     return _Albums(
       included: included.intersection(known),
+      excluded: excluded.intersection(known),
       unavailable: {...included, ...excluded}.difference(known),
       nothingToSearch: included.isNotEmpty && included.intersection(known).isEmpty,
     );
@@ -448,13 +700,21 @@ class _Albums {
   /// The albums the search is limited to that exist.
   final Set<String> included;
 
+  /// The albums whose assets the search leaves out that exist.
+  final Set<String> excluded;
+
   /// Albums the search names, to include or to exclude, that do not exist (any more).
   final Set<String> unavailable;
 
   /// The search is limited to albums and none of them exists.
   final bool nothingToSearch;
 
-  const _Albums({this.included = const {}, this.unavailable = const {}, this.nothingToSearch = false});
+  const _Albums({
+    this.included = const {},
+    this.excluded = const {},
+    this.unavailable = const {},
+    this.nothingToSearch = false,
+  });
 }
 
 /// Collects the batches of one search into the list a results screen shows.
@@ -473,6 +733,14 @@ class SearchAccumulator {
   /// and whether it has been read at all.
   final Map<String, num> _sortValues = {};
   bool _hasSortValues = false;
+  final Map<String, num> _thenValues = {};
+  bool _hasThenValues = false;
+
+  /// The places of the results in the server's ranking, for a ranked search that has them.
+  Map<String, int>? _ranks;
+
+  /// The place of [assetId] in the server's ranking (1 is the best match), if it is known.
+  int? rankOf(String assetId) => _ranks?[assetId];
 
   List<RemoteAsset> get results => _results;
 
@@ -487,13 +755,18 @@ class SearchAccumulator {
   /// the list. Not for results that were fetched as a whole and put in order:
   /// more of those would be sorted in among what is already on screen, so they
   /// come when asked for only.
-  bool get continuesOnScroll => hasMore && !_status.whole;
+  ///
+  /// Nor past a candidate limit: looking at more than the search was told to is asked for.
+  bool get continuesOnScroll => hasMore && !_status.whole && !(_status.relevance?.stoppedAtLimit ?? false);
 
   void reset() {
     _results = const [];
     _seenIds.clear();
     _sortValues.clear();
     _hasSortValues = false;
+    _thenValues.clear();
+    _hasThenValues = false;
+    _ranks = null;
     _cursor = null;
     _started = false;
     _status = const ScopedSearchStatus();
@@ -513,8 +786,14 @@ class SearchAccumulator {
   void apply(SearchBatch batch, {required SkylabQuery query}) {
     _started = true;
     _cursor = batch.next;
+    if (batch.replaces) {
+      // The batch is the list as it now stands, not what follows the batches before.
+      _seenIds.clear();
+      _results = const [];
+    }
     final fresh = batch.assets.where((asset) => _seenIds.add(asset.id));
     var results = [..._results, ...fresh];
+    _ranks = batch.ranks ?? (batch.replaces ? null : _ranks);
 
     // The device's database returns results in the asked order. Server results
     // come in the server's order and can only be re-ordered among themselves.
@@ -526,7 +805,18 @@ class SearchAccumulator {
         _sortValues.addAll(values);
         _hasSortValues = true;
       }
-      final comparator = deviceComparator(query.sort, values: _hasSortValues ? _sortValues : null);
+      final thenValues = batch.thenValues;
+      if (thenValues != null) {
+        _thenValues.addAll(thenValues);
+        _hasThenValues = true;
+      }
+      final comparator = deviceComparator(
+        query.sort,
+        values: _hasSortValues ? _sortValues : null,
+        thenBy: query.thenBy,
+        thenValues: _hasThenValues ? _thenValues : null,
+        ranks: _ranks,
+      );
       if (comparator != null) {
         results = results..sort(comparator);
         sortedOnDevice = true;
@@ -538,7 +828,7 @@ class SearchAccumulator {
     _results = results;
     _status = ScopedSearchStatus(
       lastStop: batch.stop,
-      scanned: _status.scanned + batch.scanned,
+      scanned: batch.replaces ? batch.scanned : _status.scanned + batch.scanned,
       found: results.length,
       restricted: batch.restricted,
       smart: query.base.isRanked,
@@ -552,7 +842,8 @@ class SearchAccumulator {
       // Counted with the first batch of a search and kept for the following ones.
       albumAssetsNotCovered: batch.albumAssetsNotCovered > 0
           ? batch.albumAssetsNotCovered
-          : _status.albumAssetsNotCovered,
+          : (batch.replaces ? 0 : _status.albumAssetsNotCovered),
+      relevance: batch.relevance,
     );
   }
 }
