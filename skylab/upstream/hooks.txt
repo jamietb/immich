@@ -30,5 +30,4 @@ mobile/lib/providers/infrastructure/asset.provider.dart
 mobile/lib/providers/infrastructure/map.provider.dart
 mobile/lib/providers/infrastructure/memory.provider.dart
 mobile/lib/providers/infrastructure/timeline.provider.dart
-mobile/lib/utils/openapi_patching.dart
 mobile/lib/widgets/settings/asset_list_settings/asset_list_settings.dart

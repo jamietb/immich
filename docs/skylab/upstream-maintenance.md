@@ -3,18 +3,19 @@
 ## The compatibility baseline
 
 `skylab/upstream/baseline.env` names the Immich **server** version that released builds must work
-with (currently `3.4.2`). The rule:
+with (currently `4.0.1`; `3.4.2` up to release 005). The rule:
 
-- An upstream release in the same `major.minor` line (a patch release such as `v3.4.3`) is treated
+- An upstream release in the same `major.minor` line (a patch release such as `v4.0.2`) is treated
   as compatible. It may be merged once validation passes.
-- Any other release (`v3.5.0`, `v4.0.0`) is reported but **not** merged. Merge it only after the
+- Any other release (`v4.1.0`, `v5.0.0`) is reported but **not** merged. Merge it only after the
   server has been upgraded and `baseline.env` has been changed on purpose, in its own commit.
 
 Nothing changes the baseline automatically.
 
 `SKYLAB_SERVER_ALSO_TESTED` in the same file names newer server versions that a released build
-has also been run against (currently `4.0.1`). It does not move the baseline: the app is still
-built from the baseline's API and must keep working with it.
+has also been run against (empty at the moment; it named `4.0.1` for release 005, when the
+baseline was `3.4.2`). It does not move the baseline: the app is still built from the
+baseline's API and must keep working with it.
 
 ## Rehearsing a server upgrade
 
@@ -72,7 +73,7 @@ release.
 | Finding | Effect on a v3.4.2-based app | State |
 |---|---|---|
 | `POST /search/metadata` and `/search/smart` no longer send `albums`, `assets.total`, `assets.facets` (upstream pull request 33936) | Every search the server answers failed ("Null check operator used on a null value"): text search, text in pictures, tags, and upstream's own search screen. Release 004 has this fault. | Fixed in release 005 (`server_compat.dart`) |
-| Page-by-page smart search no longer orders equal distances by asset ID, and vectors are stored with less precision | Postgres may answer one page from the vector index and the next from a full sort. Read page by page, a ranking can repeat a result and leave another out (5 of 1,333 in one reading, none in the next 72, on the test data). The app drops repeats; a result the server leaves out is not shown. | Known limit until the app pages with v4's cursor (comes with merging upstream v4) |
+| Page-by-page smart search no longer orders equal distances by asset ID, and vectors are stored with less precision | Postgres may answer one page from the vector index and the next from a full sort. Read page by page, a ranking can repeat a result and leave another out (5 of 1,333 in one reading, none in the next 72, on the test data). The app drops repeats; a result the server leaves out is not shown. | Known limit until the fork pages with v4's cursor. That does not come with upstream's v4 app, which still sends `page`: it is the fork's own work |
 | `PUT` replaced by `PATCH` for updating assets, the user, people, stacks, memories, sessions, tags | None: v4 still accepts `PUT` (kept until v5) | Nothing to do before v5 |
 | `deviceAssetId` and `deviceId` removed from uploads | None: v4 ignores the two fields the app still sends. Replayed by hand: upload created, a second upload of the same file reported as duplicate, the app's metadata stored. | Nothing to do |
 | Sync: `AssetsV1`, `AlbumsV1`, `AlbumAssetsV1`, `AssetFacesV1`, `PartnerAssetsV1` removed | None: the app asks a server from v3.0 on for the V2 types | Nothing to do |
@@ -99,13 +100,17 @@ harness now prints why (`SKYLAB_SIGN_IN`).
 
 ### After the real server has been upgraded
 
+For v4.0.1 this was done on 22 December 2026, the day the owner confirmed the upgrade: steps 1
+and 3 are release `skylab-v4.0.1-001`; step 2 is still open (the tests ran against the upgraded
+copy instead).
+
 1. Change `SKYLAB_SERVER_BASELINE` on purpose, in its own commit, and remove the version from
    `SKYLAB_SERVER_ALSO_TESTED`.
 2. Raise `IMMICH_VERSION` in `skylab/test-env/.env` and `EXPECTED_VERSION` in `common.py`;
    rebuild the test server's data on that version (`reset.sh`, the three seed scripts).
-3. Merge the upstream release (`skylab/upstream/integrate.sh`). For v4: the fork's page-by-page
-   reading of a smart search moves to the cursor (`nextCursor`), `server_compat.dart` and its
-   hook go, and the advanced filter notes are checked again.
+3. Merge the upstream release (`skylab/upstream/integrate.sh`; for a release that is not a
+   patch release, see "Merging a major release" below). `server_compat.dart` and its hook go
+   with the client that needed them, and the advanced filter notes are checked again.
 
 ## What runs by itself
 
@@ -139,6 +144,31 @@ skylab/upstream/integrate.sh v3.4.3 --pr    # branch, merge, push, open the pull
 
 `integrate.sh` removes upstream's workflow files again (the fork runs only `skylab-*.yml`) and
 stops with a list if real conflicts remain.
+
+## Merging a major release
+
+Upstream cuts its patch releases (v3.4.1, v3.4.2 ...) from a release branch. The tag of the next
+major release is not a descendant of them, so `git merge` sees two histories of the same files:
+merging v4.0.1 into the v3.4.2-based fork conflicted in 265 files and, worse, merged 26 more
+without a conflict into something that was neither version (a call to a native passkey plugin
+that v4 had removed, a translation key, half of a rewritten script).
+
+The rule that sorts it out, path by path:
+
+- A path the fork never changed (`git diff --name-only <old tag> skylab/main` does not list it)
+  becomes exactly the new tag's: `git checkout <new tag> -- <path>`, or `git rm` when the new
+  tag has no such file. That covers every conflict outside the hooked files and every silent
+  mix.
+- A file the fork added is kept as it is.
+- A hooked file is the new tag's version plus the hook. Compare the hook against both bases
+  (`git diff <old tag> skylab/main -- <file>` and `git diff <new tag> -- <file>` must show the
+  same change), also for hooked files that merged without a conflict.
+
+Check at the end: `git diff --name-only <new tag> HEAD` lists the same paths as
+`git diff --name-only <old tag> skylab/main` did. Then install the new tool pins (`mise
+install`; the Flutter version changes), regenerate (`mise run //mobile:install`,
+`//mobile:codegen`), and follow the analyser. For v4.0.1 the fork's own code compiled unchanged;
+nine analyser errors were all in tests.
 
 ## Resolving conflicts
 

@@ -3,17 +3,21 @@
 
 import 'dart:async';
 
+import 'package:drift/drift.dart' hide Column;
+import 'package:drift/native.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:immich_mobile/constants/locales.dart';
+import 'package:immich_mobile/data/db/main/database.dart';
 import 'package:immich_mobile/domain/models/asset/base_asset.model.dart';
 import 'package:immich_mobile/domain/models/timeline.model.dart';
 import 'package:immich_mobile/domain/models/user.model.dart';
 import 'package:immich_mobile/domain/services/timeline.service.dart';
 import 'package:immich_mobile/generated/codegen_loader.g.dart';
 import 'package:immich_mobile/generated/translations.g.dart';
+import 'package:immich_mobile/providers/infrastructure/settings.provider.dart';
 import 'package:immich_mobile/providers/infrastructure/timeline.provider.dart';
 import 'package:immich_mobile/providers/infrastructure/user.provider.dart';
 import 'package:immich_mobile/providers/user.provider.dart';
@@ -257,12 +261,26 @@ class ScopeWidgetFixture {
 
   Future<LibraryPreferences?> remembered() => store.read(accountKey);
 
+  /// A grid of results is the app's own timeline, and since Immich v4 it builds its timeline
+  /// service as soon as it is on screen, from the database object. The test context's database
+  /// is a mock that knows nothing of timelines; a list of search results needs no table, only
+  /// the repository's bookkeeping, so an empty database in memory serves.
+  static Drift? _timelineDb;
+
   List<Override> overrides([List<Override> more = const []]) => [
     ...context.overrides,
     skylabLibraryScopeStoreProvider.overrideWithValue(store),
     skylabServerUrlProvider.overrideWithValue(testServerUrl),
     fixedDirectoryOverride(directory),
     skylabLocalSearchProvider.overrideWithValue(local),
+    timelineFactoryProvider.overrideWith(
+      (ref) => TimelineFactory(
+        timelineRepository: (_timelineDb ??= Drift(
+          DatabaseConnection(NativeDatabase.memory(), closeStreamsSynchronously: true),
+        )).timelineRepository,
+        settingsRepository: ref.watch(settingsProvider),
+      ),
+    ),
     ...more,
   ];
 

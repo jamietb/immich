@@ -14,23 +14,25 @@ search keeps working. **Release 004** (on TestFlight since 11 December 2026) cor
 while it is scrolled. **Release 005** (on TestFlight since 22 December 2026) makes the app ready for an
 Immich v4 server: build 004 cannot search against one. It was found, fixed and checked on a copy
 of the test server before the real server was touched. **The real server should be upgraded to
-v4 only after build 005 is on the phone.**
+v4 only after build 005 is on the phone.** The owner did both and confirmed on 22 December
+2026 that the server runs v4.0.1. **Release 4.0.1-001** (built and tested on 22 December 2026) moves the app itself
+to upstream's v4.0.1 app code, with every SkyLab feature on top.
 Releases from GitHub still need one credential from the account owner (see "Waiting for the
 account owner").
 
 | Item | State |
 |---|---|
 | Fork | https://github.com/jamietb/immich (public, fork of immich-app/immich), default branch `skylab/main` |
-| Upstream base | tag `v3.4.2`, commit `b6b4b80df113656bfa4872cab31c7319e89438a9`. Unchanged by release 002. |
+| Upstream base | tag `v4.0.1`, commit `276e3c4d6ad2090ae82fbd530a3cef6912ecae1a` (v3.4.2 up to release 005). What the fork never changed is exactly upstream's; `git diff --name-only v4.0.1 HEAD` lists the fork's own files and hooks only. |
 | App identity | `uk.co.skylabcards.immich`, "SkyLab Photos", own icon, App Group, URL scheme. Unchanged. |
 | SL-001 partner library search | Released in 001. Kept; its stored choice is carried over. |
 | SL-002 global library filtering | Done and tested. [library-scope.md](library-scope.md) |
 | SL-003 smart collections | Done and tested. [smart-collections.md](smart-collections.md) |
 | SL-004 advanced search filters | Done and tested. [advanced-search.md](advanced-search.md) |
 | Analysis and format | Clean (`dart analyze --fatal-infos`, `dart format`) |
-| Unit and widget tests | 3,309 passed (1,673 of them the fork's own; release 004 had 3,302 and 1,666) |
-| Real-server tests | 81 passed on the v3.4.2 test server and 81 on its copy upgraded to v4.0.1 (46 new: every kind of answer the app reads, sign-in, and the whole sync stream through upstream's sync client) |
-| Simulator tests of the real app | 11 passed against each of three servers (7 runs each, the regression pass three times in a row): v3.4.2, its copy upgraded to v4.0.1, and that copy on Postgres 19. Also the upgrade under a signed-in app (2). In 5 files: the features of release 002 (330 filter results by asset ID, then the UI), saved searches with albums and an order (50 ordered results, then the whole way through the UI with the album changing on the server), a choice of libraries across sign-out and sign-in (the timeline refills), SL-001, and the screens the fork did not change |
+| Unit and widget tests | 3,453 passed on the v4.0.1 base (1,667 of them the fork's own; release 005 had 3,309 and 1,673 on v3.4.2) |
+| Real-server tests | 81 passed against Immich v4.0.1 (the test data upgraded from v3.4.2, as the real server was): every kind of answer the app reads, sign-in, the whole sync stream, and what the fork relies on in searches |
+| Simulator tests of the real app | 11 passed against Immich v4.0.1 with the v4-based app (7 runs, the regression pass three times in a row). In 5 files: the features of release 002 (330 filter results by asset ID, then the UI), saved searches with albums and an order (50 ordered results, then the whole way through the UI with the album changing on the server), a choice of libraries across sign-out and sign-in (the timeline refills), SL-001, and the screens the fork did not change |
 | Performance against release 001 | No measurable regression; searches within chosen libraries need no server request any more. [performance.md](performance.md) |
 | CI (`SkyLab CI`) | On the release 005 commit the Linux job passes (analysis, format, 3,309 tests). The macOS job (unsigned Release build) was not assigned a runner in four attempts on 22 December 2026 and was cancelled in the queue each time (see "Open items"). The same build (`flutter build ios --release --no-codesign`) passes on the Mac for that code, and the release built its signed archive from it. On the release 004 commit both jobs passed. |
 | TestFlight, release 001 | 3.4.2 (30402001), tag `skylab-v3.4.2-001`, in internal testing since 4 December 2026 |
@@ -40,9 +42,26 @@ account owner").
 | TestFlight, release 005 | 3.4.2 (30402005), tag `skylab-v3.4.2-005` on commit `b2b05fa56`: uploaded, processed (VALID), "What to Test" set, available to the internal group since 22 December 2026 |
 | Release from the Mac | Releases 002, 003 and 004 were each one uninterrupted `skylab/release/release.sh` run: checks, all tests (3,302 for 004), signed archive, export, validation, upload, processing, notes, tag, GitHub release. 18, 15 and 21 minutes (Apple took 10 minutes to process 004). Release 005 took 36 minutes: Apple listed the uploaded build only after 22 minutes (processing itself then took 3). Its "What to Test" text was set by a second run of the lane: `release.sh` had passed the notes file as a relative path, which the lane could not find from `mobile/ios`; the script now makes the path absolute and refuses a file that does not exist. |
 | Release on GitHub | Workflow written; **cannot run yet**: it needs an App Manager API key and the signing identity as secrets |
-| Server compatibility | v3.4.2 (the baseline) and v4.0.1 (rehearsed on a copy of the test data, 22 December 2026). [upstream-maintenance.md](upstream-maintenance.md) |
+| Server compatibility | Immich v4.0.1 (the baseline since 22 December 2026). Releases up to 004 need v3.4.2; release 005 works with both. [upstream-maintenance.md](upstream-maintenance.md) |
 | Upstream watch | Runs daily. It reported v4.0.0 (issue 3, 19 December 2026). For v3.4.3 it pushed the integration branch and then failed, because the repository does not let workflows open pull requests; since 22 December 2026 it files an issue in that case. |
 | Production server | Never contacted. No change of any kind. |
+
+## Release 4.0.1-001 in short: the app on upstream's v4.0.1 code
+
+Asked by the owner on 22 December 2026, with the server on v4.0.1 and release 005 working:
+"How do we progress this now to use the 4.0.1 new app code and features?"
+
+| | |
+|---|---|
+| Merge | Upstream v4.0.1 merged into the v3.4.2-based fork. The tag is no descendant of the v3.4.x patch releases, so the merge conflicted in 265 files and silently mixed 26 more. Rule applied to every path: what the fork never changed is exactly v4.0.1; a hooked file is v4.0.1 plus the hook ("Merging a major release" in [upstream-maintenance.md](upstream-maintenance.md)). |
+| Hooks | 31, one fewer: the compatibility shim of release 005 and its hook are gone with the client that needed them. Three re-applied by hand where upstream rewrote the surroundings (the main timeline page, whose `Timeline` lost `topSliverWidgetHeight`; the thumbnail tile, rewritten to be leaner; `Info.plist`). |
+| The fork's own code | Compiled against v4's app code and API client unchanged. Nine analyser errors, all in tests. |
+| Toolchain | Flutter 3.47.9 (was 3.47.2), mise 2026.12.0 in CI, as upstream pins them for v4.0.1. |
+| Baseline | v4.0.1, moved on purpose in its own commit after the owner confirmed the server. The "not available with Immich ..." notes of the advanced filters were checked against the v4.0.1 API (same fields as v3.4.2) and renumbered. |
+| Version | 4.0.1 (40001001), tag `skylab-v4.0.1-001`: the version names the upstream app code a build is made from. The "app update available" marker that release 005 showed against a v4 server is gone. |
+| Comes with upstream's v4 app | Passkey sign-in through the server's web page (it needs no associated domain, so it can work in the fork for the first time), AVIF decoding, upstream's fixes. **Not tested here:** passkeys and AVIF. |
+| Not changed | Stored formats, the features, the identity. Page-by-page smart search on a v4 server is as in release 005: upstream's own v4.0.1 app still pages with `page`, so exact paging with the cursor is the fork's work and comes next. |
+| Tests | On the v4.0.1 base: 3,453 unit and widget tests; 81 server tests and 7 simulator runs (11 tests) against Immich v4.0.1. |
 
 ## Release 005 in short: ready for an Immich v4 server
 
@@ -54,7 +73,7 @@ With build 004 the answer was no.
 | What was done first | The upgrade was rehearsed: Immich v4.0.1 on a copy of the test server's data (`skylab/test-env/rehearse.sh`), and the app as released run against it. |
 | Fault in build 004 | v4.0.0 removed `albums`, `assets.total` and `assets.facets` from its search answers. The app's client (generated from v3.4.2) requires them and fails on the whole answer: every search the server answers (text, text in pictures, tags; upstream's own search screen too) ends in an error. |
 | Fix | The three fields are put back, with the value v3.4.2 sent, before the client reads the answer (`mobile/lib/skylab/compat/server_compat.dart`, one call in upstream's `upgradeDto`). An answer of v3.4.2 is not touched. |
-| Also found, not a fault of the app | v4 no longer cuts the pages of a smart search from one ranking (it dropped the tie-break and may answer pages by two different query plans). A long smart search read page by page can repeat a result (the app shows it once) or leave one out. Exact again with v4's cursor paging, which comes with upstream's v4 code. |
+| Also found, not a fault of the app | v4 no longer cuts the pages of a smart search from one ranking (it dropped the tie-break and may answer pages by two different query plans). A long smart search read page by page can repeat a result (the app shows it once) or leave one out. Exact again only when the fork pages with v4's cursor (upstream's own v4 app still pages the old way, so this is the fork's work). |
 | Checked and fine with v4.0.1 | Sign-in, the whole sync stream, timeline, viewer, albums, sharing, sign-out; 330 filter results by asset ID; saved searches; updating an asset (`PUT` is still accepted); the upload request the app sends for backup (replayed by hand); a session made on v3.4.2 is still valid. |
 | A server upgraded under a signed-in app | `rehearse-signed-in.sh`: the app signs in and syncs on v3.4.2, the server is replaced by v4.0.1 on a copy of the data, the same app starts again: still signed in, same library, a change made on the new server arrives, a smart search shows results. |
 | Not changed | The baseline (still v3.4.2: the app is built from its API and tested against it), stored formats, the features. |
@@ -291,27 +310,26 @@ background tasks and notifications. Those need a real iPhone.
 
 ## Open items
 
-- **The server upgrade to Immich v4, by the owner.** Order: install build 005 on every device
-  first, then upgrade the server. Build 004 and older cannot search against v4. Afterwards on
-  the iPhone: still signed in, a text search shows results, a new photo is backed up (backup
-  from a real photo library is the one thing no test here runs). The Postgres 19 upgrade that
-  v4 recommends was rehearsed too (the `-upgrade` image, 14 to 19 in one start) and the app
-  passes against it. A real server holds real data: the rehearsal is no substitute for a
-  backup before the upgrade.
+- **Acceptance on a real iPhone, release 4.0.1-001** (the list is in the TestFlight notes): the
+  build installs over 005 and opens signed in with the library there (an update over an older
+  build runs upstream's database migrations, which no test here runs on a device); saved
+  searches and the choice of libraries are as before; backup of a new photo; and, not tested
+  here at all, passkey sign-in and AVIF pictures.
+- **The test server is still built on v3.4.2.** The v4.0.1 server the tests ran against is its
+  data upgraded on a copy (`rehearse.sh up v4.0.1`), as the real server was. To do: raise
+  `IMMICH_VERSION` in `skylab/test-env/.env` and `EXPECTED_VERSION` in `common.py`, check the
+  seed scripts against the v4 API, rebuild the data, and take the v3.4.2 images away (the Mac's
+  disk is nearly full: 13 GB of it is this test VM).
+- **Exact paging of a smart search on v4**: the fork's own work (the cursor comes only with the
+  structured `filter` request, which the fork's search would have to build). Until then a long
+  smart search can leave out a result near a page border; nothing is shown twice.
+- The integration branch `skylab/upstream/v3.4.3` that the watch pushed on 17 December 2026 is
+  obsolete (the app is on v4.0.1) and can be deleted.
 - One sign-in in a simulator run against v4.0.1 did not reach the main screen within 120
   seconds (22 December 2026, once in about 40 sign-ins against v4.0.1; none in about 15 against
   v3.4.2). The server logged nothing and has no sign-in limit. It did not recur with
   diagnostics added to the harness (`SKYLAB_SIGN_IN` in the log says why, next time). Cause
   unknown.
-- **After that upgrade:** move the baseline, rebuild the test server on v4, merge upstream
-  v4.0.1 (the trial merge of v4.0.0 conflicts in the hooked files and in `pubspec.yaml`; see
-  issue 3), and move the fork's page-by-page reading of a smart search to v4's cursor.
-- Immich v3.4.3 (16 December 2026) fixes, by its release notes, a critical fault of v3.4.2 that
-  lets an uploaded file run code on the server (ExifTool). Its API is the one of v3.4.2 but for
-  the version number, and nothing under `mobile/` changed but version numbers, so the app was
-  not rebuilt for it and was not run against it. The integration branch
-  `skylab/upstream/v3.4.3` that the watch pushed is unmerged and can be deleted once the server
-  is on v4.
 - **Acceptance on a real iPhone, release 004** (the list is in the TestFlight notes): a text
   search in an order of its own on the real library: one wait, then the results; nothing is
   added or moves while scrolling to the end; *Include more matches* at the end adds the next

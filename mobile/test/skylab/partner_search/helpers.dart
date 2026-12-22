@@ -134,10 +134,8 @@ List<RemoteAsset> storedFor(String owner, int count, {String? name}) => [
 ];
 
 api.SearchResponseDto searchResponse(List<api.AssetResponseDto> items, {int? nextPage}) => api.SearchResponseDto(
-  albums: api.SearchAlbumResponseDto(count: 0, total: 0),
   assets: api.SearchAssetResponseDto(
     count: items.length,
-    total: items.length,
     items: items,
     nextCursor: null,
     nextPage: nextPage?.toString(),

@@ -1,0 +1,25 @@
+SkyLab Photos 4.0.1 (40001001) - Built from Immich's v4.0.1 app
+
+WHAT CHANGED
+- The app is now built from Immich's v4.0.1 app code instead of v3.4.2, with every SkyLab feature on top: the choice of libraries, advanced filters, saved searches and smart collections.
+- It is for an Immich v4.0.1 server. The "app update available" marker on the profile picture is gone: app and server are the same version again.
+
+NEW FROM IMMICH v4 (as Immich's release notes list them; not tested here unless said)
+- Passkey sign-in now goes through the server's web page, so it can work in SkyLab Photos for the first time. Set a passkey up on the server's web page first (User Settings, Passkeys). Not tested here: please try it.
+- AVIF pictures are decoded.
+- Large originals are decoded one at a time (less memory), the timeline returns to the photo you closed, memories appear right after the first sign-in, uploads skip files the server does not accept.
+- Tested here against a v4.0.1 server: sign-in with a password, sync, timeline, viewer, albums, sharing, sign-out, and all SkyLab features.
+
+UNCHANGED
+- Your saved searches, smart collections and the choice of libraries are kept. Nothing needs to be set up again.
+- A long smart search can still, rarely, leave out a result near a page border. That comes from how a v4 server pages a smart search and is the next thing to be worked on.
+
+PLEASE TEST ON THE IPHONE
+1. Open the app: still signed in, the timeline is there, no "app update available" marker.
+2. Search by text with an order (Advanced: Order, Duration, longest first): one wait, then the list; nothing moves while scrolling.
+3. Open a saved search and a smart collection: same results as before.
+4. Choose one partner's library for the whole app: timeline, map and search follow it.
+5. Take a photo and let it back up.
+6. Optional: sign out and sign in with a passkey.
+
+Nothing was changed on the Immich server by this build or its tests.

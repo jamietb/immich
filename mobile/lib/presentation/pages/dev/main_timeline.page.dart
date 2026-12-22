@@ -5,7 +5,6 @@ import 'package:immich_mobile/presentation/widgets/feature_message/feature_messa
 import 'package:immich_mobile/presentation/widgets/memory/memory_lane.widget.dart';
 import 'package:immich_mobile/presentation/widgets/timeline/timeline.widget.dart';
 import 'package:immich_mobile/providers/feature_message.provider.dart';
-import 'package:immich_mobile/providers/infrastructure/memory.provider.dart';
 import 'package:immich_mobile/skylab/library/widgets/app_scope_notice.dart';
 import 'package:immich_mobile/skylab/library/widgets/app_scoped.dart';
 import 'package:immich_mobile/skylab/partner_search/widgets/library_scope_picker.dart';
@@ -44,7 +43,6 @@ class _MainTimelinePageState extends ConsumerState<MainTimelinePage> {
 
   @override
   Widget build(BuildContext context) {
-    final hasMemories = ref.watch(memoryLaneProvider.select((state) => state.value?.isNotEmpty ?? false));
     // SKYLAB(SL-002): a button for choosing the libraries the app shows, and a line saying which
     // ones are shown while that is not all of them. AppScoped replaces the timeline as a whole
     // when the choice changes.
@@ -62,7 +60,6 @@ class _MainTimelinePageState extends ConsumerState<MainTimelinePage> {
             SliverToBoxAdapter(child: MemoryLane()),
           ],
         ),
-        topSliverWidgetHeight: hasMemories ? 200 : 0,
         showStorageIndicator: true,
       ),
     );

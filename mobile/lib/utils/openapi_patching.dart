@@ -1,5 +1,4 @@
 import 'package:flutter/foundation.dart';
-import 'package:immich_mobile/skylab/compat/server_compat.dart'; // SKYLAB(compat)
 import 'package:openapi/api.dart';
 
 abstract interface class _Dynamic {
@@ -28,6 +27,14 @@ final Map<String, Map<String, Object?>> openApiPatches = {
     'cast': CastResponse(gCastEnabled: false).toJson(),
     'albums': {'defaultAssetOrder': 'desc'},
     'recentlyAdded': RecentlyAddedResponse(sidebarWeb: false).toJson(),
+    'appriseNotifications': AppriseNotificationsResponse(
+      enabled: false,
+      albumInvite: true,
+      albumUpdate: true,
+      urls: const [],
+      useServerConfig: false,
+      tag: '',
+    ).toJson(),
   },
   'PublicConfigDto': {
     'map': PublicConfigMapDto(
@@ -45,11 +52,13 @@ final Map<String, Map<String, Object?>> openApiPatches = {
   },
   'UserResponseDto': {'profileChangedAt': _now},
   'AssetResponseDto': {'visibility': 'timeline', 'createdAt': _now, 'isEdited': false},
+  'AlbumResponseDto': {'isPinned': false},
   'UserAdminResponseDto': {'profileChangedAt': _now, 'clusterGroupId': ''},
   'LoginResponseDto': {'isOnboarded': false},
   'SyncUserV1': {'profileChangedAt': _now, 'hasProfileImage': false},
   'SyncAssetV1': {'isEdited': false},
-  'ServerFeaturesDto': {'ocr': false, 'realtimeTranscoding': false, 'backups': false},
+  'SyncAlbumV3': {'isPinned': false},
+  'ServerFeaturesDto': {'ocr': false, 'realtimeTranscoding': false},
   'SearchAssetResponseDto': {'nextCursor': null},
   'MemoriesResponse': {'duration': 5, 'sidebarWeb': false},
   'PeopleResponse': {'updateStrategy': 'everyone'},
@@ -58,10 +67,23 @@ final Map<String, Map<String, Object?>> openApiPatches = {
   'WorkflowResponseDto': {'logging': false},
   'AdminConfigDto': {
     'passkey': {'enabled': false, 'domain': null, 'additionalDomains': const []},
+    'upload': {'maxSize': null, 'minSize': 1, 'maxAppendSize': null, 'minAppendSize': null, 'maxAge': 259200},
   },
+  'AdminConfigGeneratedImageDto': {'effort': 'medium'},
+  'AdminConfigGeneratedFullsizeImageDto': {'effort': 'medium'},
+  'AdminConfigNotificationsDto': {
+    'apprise': {'enabled': false, 'url': '', 'configId': '', 'username': '', 'password': '', 'timeout': 20},
+  },
+  'AdminConfigNightlyTasksDto': {'removeStaleUploads': true},
   'UserConfigDto': {
-    'notifications': UserConfigNotificationsDto(smtp: UserConfigSmtpDto(enabled: false)).toJson(),
+    'notifications': UserConfigNotificationsDto(
+      smtp: UserConfigSmtpDto(enabled: false),
+      apprise: UserConfigAppriseDto(enabled: false),
+    ).toJson(),
     'passkey': {'enabled': false},
+  },
+  'UserConfigNotificationsDto': {
+    'apprise': {'enabled': false},
   },
 };
 
@@ -70,7 +92,6 @@ void upgradeDto(dynamic value, String targetType) {
   if (value is! Map) {
     return;
   }
-  skylabUpgradeDto(value, targetType); // SKYLAB(compat): fields a newer server no longer sends
   final fields = openApiPatches[targetType];
   if (fields == null) {
     return;
