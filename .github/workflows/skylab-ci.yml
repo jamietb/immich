@@ -35,7 +35,7 @@ concurrency:
 permissions: {}
 
 env:
-  MISE_VERSION: 2026.10.5 # same pin as upstream's use-mise action at v3.4.2
+  MISE_VERSION: 2026.12.0 # same pin as upstream's use-mise action at v4.0.1
 
 jobs:
   dart:
@@ -59,12 +59,12 @@ jobs:
             ~/.cargo/bin
             ~/.cargo/registry
             ~/.cargo/git
-          key: skylab-rust-${{ runner.os }}-${{ hashFiles('native/crates/native_core_ffi/rust-toolchain.toml', 'mobile/mise.lock', 'native/Cargo.lock') }}
+          key: skylab-rust-${{ runner.os }}-${{ hashFiles('native/crates/native_core_ffi/rust-toolchain.toml', 'mise.lock', 'native/Cargo.lock') }}
           restore-keys: |
             skylab-rust-${{ runner.os }}-
 
       - name: Set up pinned toolchain (mise)
-        uses: jdx/mise-action@2d8d4cafcbd33be2ea37d2b6f5ad595363d1f1ca # v5.1.1
+        uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
         with:
           version: ${{ env.MISE_VERSION }}
           github_token: ${{ github.token }}
@@ -107,7 +107,7 @@ jobs:
     steps:
       - name: Select Xcode 27.1
         run: |
-          # Upstream builds v3.4.2 with Xcode 27.1. Fall back to the image's default Xcode if it is absent.
+          # Upstream builds v4.0.1 with Xcode 27.1. Fall back to the image's default Xcode if it is absent.
           if [ -d /Applications/Xcode_27.1.app ]; then
             sudo xcode-select -s /Applications/Xcode_27.1.app/Contents/Developer
           fi
@@ -127,12 +127,12 @@ jobs:
             ~/.cargo/bin
             ~/.cargo/registry
             ~/.cargo/git
-          key: skylab-rust-${{ runner.os }}-${{ hashFiles('native/crates/native_core_ffi/rust-toolchain.toml', 'mobile/mise.lock', 'native/Cargo.lock') }}
+          key: skylab-rust-${{ runner.os }}-${{ hashFiles('native/crates/native_core_ffi/rust-toolchain.toml', 'mise.lock', 'native/Cargo.lock') }}
           restore-keys: |
             skylab-rust-${{ runner.os }}-
 
       - name: Set up pinned toolchain (mise)
-        uses: jdx/mise-action@2d8d4cafcbd33be2ea37d2b6f5ad595363d1f1ca # v5.1.1
+        uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
         with:
           version: ${{ env.MISE_VERSION }}
           github_token: ${{ github.token }}
