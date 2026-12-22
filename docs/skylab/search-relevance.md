@@ -148,6 +148,10 @@ stricter than the eye:
 | Broad | 0.79 | 0.76 | 8 to 57 | 0.83 | 0.82 | 7 to 137 |
 | Unrestricted | 0.06 | 0.99 | 500 | 0.06 | 1.00 | 500 |
 
+Embedding the library again moves these numbers a little: a second ViT-B-32 run on the same
+day gave 0.94 / 0.56 at Balanced and 0.81 / 0.74 at Broad for pictures, and the same numbers
+to within 0.002 for text.
+
 Pictures are nearer to each other than a text is to a picture, and a category is not a look:
 recall is lower than for text, precision a little lower. A picture with no close likeness in
 the library returns nothing at the strict settings, and the screen offers to broaden.
