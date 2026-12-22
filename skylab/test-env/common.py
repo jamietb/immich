@@ -1,6 +1,6 @@
 """Shared helpers for seed.py and verify.py (standard library only).
 
-Talks to the disposable Immich v3.4.2 test server only. `base_url()` refuses
+Talks to the disposable Immich test server only (v4.0.1, the server baseline). `base_url()` refuses
 anything that is not a loopback address so these scripts can never be pointed
 at a real server by accident.
 """
@@ -23,7 +23,7 @@ GENERATED_DIR = STATE_DIR / "generated"
 DOCKER_CONTEXT = "colima-immich-test"
 COMPOSE_PROJECT = "skylab-immich-test"
 SERVER_CONTAINER = "skylab-immich-server"
-EXPECTED_VERSION = (3, 4, 2)
+EXPECTED_VERSION = (4, 0, 1)
 
 # Dummy credentials for the synthetic accounts. Not secrets.
 PASSWORD = "skylab-test-password"
@@ -38,11 +38,21 @@ USERS = [
     ("frankie", "Frankie Outgoing"),
     ("evan", "Evan Stranger"),
     ("dana", "Dana Solo"),
+    # Shares with nobody: holds the labelled photographs of seed_relevance.py, so that what the
+    # other tests count in owner's libraries stays as it is.
+    ("riley", "Riley Relevance"),
 ]
+
+# The CLIP model the test server searches with. A server upgraded from Immich v3 keeps the
+# model it had (v4's migration "KeepClipModelForExistingInstances"), and that was v3's default;
+# a new v4 server would start with another one (ViT-B-16-SigLIP2__webli). The test server is
+# told to use the former, as the real server does unless its owner chose otherwise.
+# relevance_eval.py measures with both.
+CLIP_MODEL = "ViT-B-32__openai"
 
 # What the owner account must (not) see in search results.
 VISIBLE_TO_OWNER = ["owner", "alex", "blake"]
-NEVER_VISIBLE_TO_OWNER = ["casey", "frankie", "evan", "dana"]
+NEVER_VISIBLE_TO_OWNER = ["casey", "frankie", "evan", "dana", "riley"]
 
 
 def email_for(key: str) -> str:

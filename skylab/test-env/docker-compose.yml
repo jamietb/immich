@@ -1,8 +1,8 @@
 # Disposable Immich test server for the "search by library owner" mobile feature.
 #
-# Derived from docker/docker-compose.yml at tag v3.4.2 with these changes:
+# Derived from docker/docker-compose.yml at tag v4.0.1 with these changes:
 #   - compose project name `skylab-immich-test`, distinct container names
-#   - named docker volumes instead of host bind mounts (uploads + database)
+#   - named docker volumes instead of host bind mounts (uploads, database, the server's cache)
 #   - host port/bind address configurable via .env (default 127.0.0.1:2283)
 #   - no /etc/localtime mount (TZ is pinned to UTC in .env)
 #
@@ -17,6 +17,7 @@ services:
     image: ghcr.io/immich-app/immich-server:${IMMICH_VERSION:?set IMMICH_VERSION in .env}
     volumes:
       - upload-data:/data
+      - cache-data:/cache
     env_file:
       - .env
     ports:
@@ -35,22 +36,20 @@ services:
       - model-cache:/cache
     env_file:
       - .env
-    environment:
-      MACHINE_LEARNING_MODEL_REVISION: v2
     restart: unless-stopped
     healthcheck:
       disable: false
 
   redis:
     container_name: skylab-immich-redis
-    image: docker.io/valkey/valkey:9@sha256:418652cfb58ef879d4978c33553735d7147016032d5aefaa14c828e611eb9dfd
+    image: docker.io/valkey/valkey:9@sha256:3add1a336a920ea54770a001ab6feb3da5fceea96a40373a3a2cd469b815f0b7
     healthcheck:
       test: redis-cli ping | grep -q PONG || exit 1
     restart: unless-stopped
 
   database:
     container_name: skylab-immich-postgres
-    image: ghcr.io/immich-app/postgres:14-vectorchord0.4.3-pgvectors0.2.0@sha256:bcf63357191b76a916ae5eb93464d65c07511da41e3bf7a8416db519b40b1c23
+    image: ghcr.io/immich-app/postgres:19-vectorchord1.5.0
     environment:
       POSTGRES_PASSWORD: ${DB_PASSWORD}
       POSTGRES_USER: ${DB_USERNAME}
@@ -67,3 +66,4 @@ volumes:
   upload-data:
   db-data:
   model-cache:
+  cache-data:

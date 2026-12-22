@@ -12,7 +12,7 @@ ensure_colima
 dc rm --force --stop -v
 dc down --remove-orphans
 
-volumes=("${COMPOSE_PROJECT}_upload-data" "${COMPOSE_PROJECT}_db-data")
+volumes=("${COMPOSE_PROJECT}_upload-data" "${COMPOSE_PROJECT}_db-data" "${COMPOSE_PROJECT}_cache-data")
 if [[ "${1:-}" == "--all" ]]; then
   volumes+=("${COMPOSE_PROJECT}_model-cache")
 fi
