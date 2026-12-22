@@ -5,6 +5,10 @@
 // the extra conditions of SL-004 ([AdvancedCriteria]) and a sort order. Which
 // libraries it covers is kept apart (see library_scope), because a saved search
 // may either fix its libraries or follow the app-wide choice.
+//
+// Since SL-005 a ranked search also says where its results end
+// ([RelevanceSettings]), has a second order for results the first one leaves
+// equal, and can name assets that are taken out of it by hand.
 
 import 'package:collection/collection.dart';
 import 'package:flutter/foundation.dart';
@@ -12,6 +16,7 @@ import 'package:immich_mobile/domain/models/asset/base_asset.model.dart';
 import 'package:immich_mobile/domain/models/person.model.dart';
 import 'package:immich_mobile/domain/models/tag.model.dart';
 import 'package:immich_mobile/models/search/search_filter.model.dart';
+import 'package:immich_mobile/skylab/relevance/relevance_settings.dart';
 import 'package:immich_mobile/skylab/search/advanced_criteria.dart';
 import 'package:immich_mobile/utils/option.dart';
 
@@ -303,6 +308,9 @@ SearchFilter? searchFilterFromJson(Object? json) {
   return valid && mediaType != null ? filter : null;
 }
 
+/// The most assets a search can name as taken out of it by hand.
+const maxExcludedAssets = 500;
+
 /// Everything that defines what a search finds and in which order.
 @immutable
 class SkylabQuery {
@@ -310,7 +318,27 @@ class SkylabQuery {
   final AdvancedCriteria advanced;
   final SearchSort sort;
 
-  const SkylabQuery({required this.base, this.advanced = AdvancedCriteria.none, this.sort = SearchSort.automatic});
+  /// The order among results that [sort] leaves equal. Null is the usual one: best match
+  /// first for a ranked search, newest first otherwise. Never [SearchSort.automatic] with
+  /// the same meaning written out, and never the field of [sort].
+  final SearchSort? thenBy;
+
+  /// Where the results of a ranked search end. Null: nowhere, which is how every search
+  /// worked before SL-005 and how the ones saved then still do. It says nothing for a
+  /// search the server does not rank.
+  final RelevanceSettings? relevance;
+
+  /// Assets taken out of the results by hand. They stay in the library.
+  final Set<String> excluded;
+
+  const SkylabQuery({
+    required this.base,
+    this.advanced = AdvancedCriteria.none,
+    this.sort = SearchSort.automatic,
+    this.thenBy,
+    this.relevance,
+    this.excluded = const {},
+  });
 
   SkylabQuery.empty() : this(base: emptySearchFilter());
 
@@ -324,13 +352,38 @@ class SkylabQuery {
       ? SearchSort.automatic
       : SearchSort.takenNewest;
 
-  SkylabQuery copyWith({SearchFilter? base, AdvancedCriteria? advanced, SearchSort? sort}) =>
-      SkylabQuery(base: base ?? this.base, advanced: advanced ?? this.advanced, sort: sort ?? this.sort);
+  /// The relevance settings in force: none for a search the server does not rank.
+  RelevanceSettings? get effectiveRelevance => base.isRanked ? relevance : null;
+
+  /// [thenBy], [relevance] and [excluded] are replaced by what the given functions return,
+  /// so that they can also be taken away.
+  SkylabQuery copyWith({
+    SearchFilter? base,
+    AdvancedCriteria? advanced,
+    SearchSort? sort,
+    SearchSort? Function()? thenBy,
+    RelevanceSettings? Function()? relevance,
+    Set<String>? excluded,
+  }) => SkylabQuery(
+    base: base ?? this.base,
+    advanced: advanced ?? this.advanced,
+    sort: sort ?? this.sort,
+    thenBy: thenBy == null ? this.thenBy : thenBy(),
+    relevance: relevance == null ? this.relevance : relevance(),
+    excluded: excluded ?? this.excluded,
+  );
+
+  /// The second order as it is stored: nothing when it says what would happen anyway.
+  SearchSort? get _storedThenBy =>
+      thenBy == null || thenBy!.field == sort.field || sort == SearchSort.automatic ? null : thenBy;
 
   Map<String, Object?> toJson() => {
     'base': searchFilterToJson(base),
     if (!advanced.isEmpty) 'advanced': advanced.toJson(),
     if (sort != SearchSort.automatic) 'sort': sort.name,
+    if (_storedThenBy != null) 'thenBy': _storedThenBy!.name,
+    if (effectiveRelevance != null) 'relevance': effectiveRelevance!.toJson(),
+    if (excluded.isNotEmpty) 'excluded': excluded.toList()..sort(),
   };
 
   /// This search as it reads back from storage. Saving goes through this form,
@@ -339,23 +392,48 @@ class SkylabQuery {
   SkylabQuery get canonical => fromJson(toJson()) ?? this;
 
   static SkylabQuery? fromJson(Object? json) {
-    if (json is! Map || !json.keys.every(const {'base', 'advanced', 'sort'}.contains)) {
+    const known = {'base', 'advanced', 'sort', 'thenBy', 'relevance', 'excluded'};
+    // A part this version does not know is refused, not dropped: the search would be another one.
+    if (json is! Map || !json.keys.every(known.contains)) {
       return null;
     }
     final base = searchFilterFromJson(json['base']);
     final advanced = AdvancedCriteria.fromJson(json['advanced']);
-    final sort = json['sort'] == null
-        ? SearchSort.automatic
-        : SearchSort.values.firstWhereOrNull((value) => value.name == json['sort']);
-    return base == null || advanced == null || sort == null
-        ? null
-        : SkylabQuery(base: base, advanced: advanced, sort: sort);
+    SearchSort? sortNamed(Object? name) => SearchSort.values.firstWhereOrNull((value) => value.name == name);
+    final sort = json['sort'] == null ? SearchSort.automatic : sortNamed(json['sort']);
+    final thenBy = json['thenBy'] == null ? null : sortNamed(json['thenBy']);
+    final relevance = json['relevance'] == null ? null : RelevanceSettings.fromJson(json['relevance']);
+    final rawExcluded = json['excluded'] ?? const <Object?>[];
+    if (base == null ||
+        advanced == null ||
+        sort == null ||
+        (json['thenBy'] != null && thenBy == null) ||
+        (json['relevance'] != null && relevance == null) ||
+        rawExcluded is! List ||
+        rawExcluded.length > maxExcludedAssets ||
+        !rawExcluded.every((id) => id is String && id.isNotEmpty && id.length <= 64)) {
+      return null;
+    }
+    return SkylabQuery(
+      base: base,
+      advanced: advanced,
+      sort: sort,
+      thenBy: thenBy,
+      relevance: relevance,
+      excluded: rawExcluded.cast<String>().toSet(),
+    );
   }
 
   @override
   bool operator ==(Object other) =>
-      other is SkylabQuery && other.base == base && other.advanced == advanced && other.sort == sort;
+      other is SkylabQuery &&
+      other.base == base &&
+      other.advanced == advanced &&
+      other.sort == sort &&
+      other.thenBy == thenBy &&
+      other.relevance == relevance &&
+      const SetEquality<String>().equals(other.excluded, excluded);
 
   @override
-  int get hashCode => Object.hash(base, advanced, sort);
+  int get hashCode => Object.hash(base, advanced, sort, thenBy, relevance, const SetEquality<String>().hash(excluded));
 }
