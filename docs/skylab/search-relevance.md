@@ -138,19 +138,19 @@ against a real Immich v4.0.1 server, with two models (`clip-model.py` switches t
 
 **Search by picture** ("View similar photos"), same library, the first photograph of every
 third category as the picture, "similar" taken to mean "of the same category", which is
-stricter than the eye (ViT-B-32):
+stricter than the eye:
 
-| Preset | Precision | Recall | Results per picture |
-|---|---|---|---|
-| Very strict | 0.97 | 0.41 | 0 to 28 |
-| Strict | 0.97 | 0.49 | 0 to 30 |
-| Balanced | 0.94 | 0.58 | 0 to 37 |
-| Broad | 0.79 | 0.76 | 8 to 57 |
-| Unrestricted | 0.06 | 0.99 | 500 |
+| Preset | ViT-B-32 precision | recall | results per picture | SigLIP2 precision | recall | results per picture |
+|---|---|---|---|---|---|---|
+| Very strict | 0.97 | 0.41 | 0 to 28 | 0.95 | 0.52 | 0 to 56 |
+| Strict | 0.97 | 0.49 | 0 to 30 | 0.93 | 0.59 | 0 to 58 |
+| Balanced | 0.94 | 0.58 | 0 to 37 | 0.90 | 0.65 | 1 to 63 |
+| Broad | 0.79 | 0.76 | 8 to 57 | 0.83 | 0.82 | 7 to 137 |
+| Unrestricted | 0.06 | 0.99 | 500 | 0.06 | 1.00 | 500 |
 
 Pictures are nearer to each other than a text is to a picture, and a category is not a look:
-recall is lower than for text, precision is about the same. A picture with no close likeness
-in the library returns nothing at the strict settings, and the screen offers to broaden.
+recall is lower than for text, precision a little lower. A picture with no close likeness in
+the library returns nothing at the strict settings, and the screen offers to broaden.
 
 These are 1,097 assets of clean, single-subject photographs. A real library is larger and
 messier; the method (compare with the bulk of the same query) is what should carry over, the
@@ -288,7 +288,12 @@ request.
    real network.
 6. **Videos are judged by what the server embedded**, which is one frame. A long video that
    shows the subject for a moment is as likely to be missed as before.
-7. **Owners are still checked on the device.** The server's structured search has no owner
+7. **After the CLIP model of a server is changed, search by picture fails until the server is
+   restarted** (HTTP 500, "cached plan must not change result type": the server's database
+   connections keep plans for vectors of the old size). Seen on the test server with Immich
+   v4.0.1 on 22 December 2026; it is the server's, upstream's own "View similar photos" meets
+   it too, and the app shows it as a failed search with *Retry*. Text search is not affected.
+8. **Owners are still checked on the device.** The server's structured search has no owner
    condition, so with chosen libraries a search reads, and discards, results of the others.
 
 ## Not in this release
@@ -311,7 +316,7 @@ request.
 
 The engine sits behind two small interfaces, `RankedPageFetcher` (a page of a ranking after a
 cursor) and `DensityProbe` (where the next few results after a distance end). A server that
-offered the following would replace the probing and remove limits 2, 5 and 7:
+offered the following would replace the probing and remove limits 2, 5 and 8:
 
 ```
 POST /search/smart

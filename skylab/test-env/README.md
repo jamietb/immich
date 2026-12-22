@@ -401,7 +401,9 @@ that "how many of the results show what was searched for" has an answer
   `clip-model.py 'ViT-B-16-SigLIP2__webli'` makes the server search with another one and
   embeds everything again; the script waits ten seconds after changing the model, because a
   job started while the server rebuilds its vector table fails on a deadlock and leaves the
-  table empty. No other test should run meanwhile. Run it once more without an argument
+  table empty, and restarts the server container at the end, because its database connections
+  keep plans for vectors of the old size (a search by picture then fails with HTTP 500, "cached
+  plan must not change result type"). No other test should run meanwhile. Run it once more without an argument
   afterwards: the other tests are written for the usual model.
 - **Used by**: `mobile/test/skylab/e2e/relevance_server_test.dart` (the reported fault, precision
   and recall of every preset, search by picture, what it costs) and

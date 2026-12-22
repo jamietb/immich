@@ -12,10 +12,11 @@ are written for.
 
 from __future__ import annotations
 
+import subprocess
 import sys
 import time
 
-from common import CLIP_MODEL, Api, load_manifest
+from common import CLIP_MODEL, DOCKER_CONTEXT, SERVER_CONTAINER, Api, load_manifest
 
 
 def main() -> None:
@@ -48,6 +49,24 @@ def main() -> None:
             print(f"   smartSearch pending: {pending}")
     else:
         raise SystemExit("!! timed out")
+
+    if before != model:
+        # Another model means vectors of another size. The server's database connections keep
+        # the plans they prepared for the old table, and a search by picture then fails with
+        # "cached plan must not change result type" (HTTP 500) until they are opened anew.
+        # Seen on 22 December 2026 with Immich v4.0.1; a restart of the server clears it.
+        print("   restarting the server, so that its database connections forget the old vector size")
+        subprocess.run(["docker", "--context", DOCKER_CONTEXT, "restart", SERVER_CONTAINER], check=True,
+                       stdout=subprocess.DEVNULL)
+        for _ in range(120):
+            time.sleep(2)
+            try:
+                if admin.get("/server/ping").get("res") == "pong":
+                    break
+            except Exception:  # noqa: BLE001 - the server is on its way up
+                pass
+        else:
+            raise SystemExit("!! the server did not come back")
 
     if riley is not None:
         found, cursor = 0, None
