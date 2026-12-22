@@ -19,6 +19,7 @@ import 'package:immich_mobile/skylab/relevance/relevance_settings.dart';
 import 'package:immich_mobile/skylab/search/advanced_criteria.dart';
 import 'package:immich_mobile/skylab/search/search_executor.dart';
 import 'package:immich_mobile/skylab/search/skylab_query.dart';
+import 'package:openapi/api.dart' as api;
 
 import '../partner_search/helpers.dart';
 import 'fake_ranking.dart';
@@ -399,6 +400,38 @@ void main() {
       expect(ranking.asked.last.text, isNull);
       expect(idsOf(batch), isNot(contains('relevant-0')));
       expect(batch.assets, hasLength(50));
+    });
+
+    test('a picture that is gone is reported as that, and nothing is searched in its place', () async {
+      final query = SkylabQuery(
+        base: emptySearchFilter().copyWith(assetId: 'deleted-asset'),
+        relevance: strict,
+      );
+      ranking.failNext = api.ApiException(400, '{"message":"Not found or no asset.read access"}');
+      final accumulator = SearchAccumulator()
+        ..apply(
+          await executor.fetch(query: query, scope: allLibraries),
+          query: query,
+        );
+
+      expect(accumulator.status.referenceUnavailable, isTrue);
+      expect(accumulator.status.hasFailed, isFalse, reason: 'trying again would give the same answer');
+      expect(accumulator.results, isEmpty);
+      expect(accumulator.hasMore, isFalse);
+      expect(ranking.requests, hasLength(1));
+    });
+
+    test('the same refusal of a search by text is a failure like any other', () async {
+      ranking.failNext = api.ApiException(400, 'Bad Request');
+      final query = motorbikes();
+      final accumulator = SearchAccumulator()
+        ..apply(
+          await executor.fetch(query: query, scope: allLibraries),
+          query: query,
+        );
+
+      expect(accumulator.status.referenceUnavailable, isFalse);
+      expect(accumulator.status.hasFailed, isTrue);
     });
 
     test('a search without a setting leaves out what was taken out by hand, too', () async {

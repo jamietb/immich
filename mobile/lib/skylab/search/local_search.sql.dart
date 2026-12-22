@@ -71,7 +71,9 @@ SearchStatement? searchPageSql(LocalSearchRequest request, {required int offset,
   }
   final sql = _Builder();
   final where = sql.all(sql.conditions(request));
-  final order = sql.orderBy(request.query.effectiveSort, thenBy: request.query.thenBy);
+  // A second order belongs to an order that was chosen; after the default one it says nothing.
+  final thenBy = request.query.sort == SearchSort.automatic ? null : request.query.thenBy;
+  final order = sql.orderBy(request.query.effectiveSort, thenBy: thenBy);
   return sql.statement(
     'SELECT rae.* ${sql.from()} WHERE $where ORDER BY $order LIMIT ${sql.integer(limit)} OFFSET ${sql.integer(offset)}',
   );

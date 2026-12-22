@@ -3007,6 +3007,69 @@ void main() {
     });
   });
 
+  group('taken out by hand, and the second order (SL-005)', () {
+    final videos = basic((f) => f.copyWith(mediaType: AssetType.video));
+
+    test('an asset taken out of a search is not found, not counted and not confirmed', () async {
+      final without = videos.copyWith(excluded: {'me-video-long', 'pb-video'});
+      final request = req(without);
+
+      expect(await idsOf(videos), ['pa-video', 'me-video-long', 'me-video-short', 'pb-video']);
+      expect(await idsOf(without), ['pa-video', 'me-video-short']);
+      expect(await sut.count(request), 2);
+      expect(await sut.filterIds(request, ['pa-video', 'me-video-long', 'pb-video', 'me-video-short']), {
+        'pa-video',
+        'me-video-short',
+      });
+    });
+
+    test('taking out an asset of somebody else, or one that does not exist, changes nothing', () async {
+      final without = videos.copyWith(
+        excluded: {'former-video', 'no-such-asset', "x'); DROP TABLE remote_asset_entity; --"},
+      );
+
+      expect(await idsOf(without), await idsOf(videos));
+      expect(await idsOf(SkylabQuery.empty()), isNotEmpty, reason: 'the table is still there');
+    });
+
+    test('a second order decides between results the first leaves equal, and only between those', () async {
+      // Photographs have no length: longest first leaves them all equal, after the videos.
+      final byLength = SkylabQuery.empty().copyWith(sort: SearchSort.durationLongest);
+      Future<List<RemoteAsset>> found(SearchSort? thenBy) => everything(req(byLength.copyWith(thenBy: () => thenBy)));
+      bool isVideo(RemoteAsset asset) => (asset.durationMs ?? 0) > 0;
+
+      final usual = await found(null);
+      final aToZ = await found(SearchSort.fileName);
+      final zToA = await found(SearchSort.fileNameDescending);
+      List<String> videosOf(List<RemoteAsset> assets) => [for (final asset in assets.where(isVideo)) asset.id];
+      List<String> photoNames(List<RemoteAsset> assets) => [
+        for (final asset in assets.where((asset) => !isVideo(asset))) asset.name.toLowerCase(),
+      ];
+
+      expect(videosOf(aToZ), videosOf(usual), reason: 'videos differ in length: the first order decides');
+      expect(videosOf(zToA), videosOf(usual));
+      expect(aToZ.takeWhile(isVideo), hasLength(videosOf(usual).length), reason: 'videos first, as before');
+      expect(photoNames(aToZ), [...photoNames(aToZ)]..sort());
+      expect(photoNames(zToA), photoNames(aToZ).reversed.toList());
+      expect(photoNames(usual), isNot(photoNames(aToZ)), reason: 'the usual second order is newest first');
+      expect(
+        {for (final asset in aToZ) asset.id},
+        {for (final asset in usual) asset.id},
+        reason: 'an order adds nothing',
+      );
+    });
+
+    test('a second order by the same thing, or after the default order, says nothing', () async {
+      final byLength = SkylabQuery.empty().copyWith(sort: SearchSort.durationLongest);
+
+      expect(await idsOf(byLength.copyWith(thenBy: () => SearchSort.durationShortest)), await idsOf(byLength));
+      expect(
+        await idsOf(SkylabQuery.empty().copyWith(thenBy: () => SearchSort.fileName)),
+        await idsOf(SkylabQuery.empty()),
+      );
+    });
+  });
+
   group('order and pages', () {
     Future<void> expectOrder(SkylabQuery query, List<String> expected, {Set<String> owners = family}) async {
       expect(await idsOf(query, owners: owners), expected);

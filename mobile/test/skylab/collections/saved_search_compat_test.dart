@@ -6,15 +6,22 @@
 // uses every kind of condition, a plain one, and one without any text. These
 // tests fail when a later change would stop an existing file from being read,
 // would read it as something else, or would write it differently.
+//
+// `fixtures/store_v1_release_4.0.1-002.json` and `fixtures/export_v1_release_4.0.1-002.json`
+// are the same for release 4.0.1-002, which added the relevance setting, the second order and
+// the assets taken out by hand (SL-005). The file format and its version did not change: a
+// search without those parts is stored exactly as before.
 
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:immich_mobile/domain/models/asset/base_asset.model.dart';
 import 'package:immich_mobile/skylab/collections/smart_collection.model.dart';
 import 'package:immich_mobile/skylab/collections/smart_collection_store.dart';
 import 'package:immich_mobile/skylab/collections/smart_collection_transfer.dart';
 import 'package:immich_mobile/skylab/partner_search/library_scope.model.dart';
+import 'package:immich_mobile/skylab/relevance/relevance_settings.dart';
 import 'package:immich_mobile/skylab/search/advanced_criteria.dart';
 import 'package:immich_mobile/skylab/search/skylab_query.dart';
 import 'package:path/path.dart' as p;
@@ -242,6 +249,119 @@ void main() {
         now: now,
       );
       expect(result.collections.map((collection) => collection.name), contains('Receipts (2)'));
+    });
+  });
+
+  group('relevance settings (release 4.0.1-002, SL-005)', () {
+    test('a ranked search saved by an earlier release has no setting, and reading and writing gives it none', () async {
+      place(fixture('store_v1_release_002.json'));
+      final store = newStore();
+
+      final everything = (await store.read(goldenAccount)).collections.first;
+      expect(everything.query.base.isRanked, isTrue);
+      expect(everything.query.relevance, isNull, reason: 'it goes on taking the best matches, as it was saved');
+      expect(everything.query.effectiveRelevance, isNull);
+      expect(everything.query.thenBy, isNull);
+      expect(everything.query.excluded, isEmpty);
+
+      await store.write(goldenAccount, (await store.read(goldenAccount)).collections);
+      final raw = jsonDecode(storeFile().readAsStringSync()) as Map<String, dynamic>;
+      final queries = [
+        for (final collection in ((raw['accounts'] as Map)[goldenAccount] as Map)['collections'] as List)
+          (collection as Map)['query'] as Map,
+      ];
+      for (final query in queries) {
+        expect(query.keys.toSet().intersection({'relevance', 'thenBy', 'excluded'}), isEmpty);
+      }
+    });
+
+    test('a store file written by this release is read as what was saved', () async {
+      place(fixture('store_v1_release_4.0.1-002.json'));
+
+      final stored = await newStore().read(goldenAccount);
+
+      expect(stored.skipped, 0);
+      expect(stored.collections, goldenRelevanceCollections());
+      final [motorbikes, harbour] = stored.collections;
+      expect(motorbikes.query.base.context, 'a motorbike');
+      expect(motorbikes.query.advanced.organisation.albumsAny.single.id, 'album-holiday');
+      expect(motorbikes.libraries.fixedScope, const LibraryScope.allPartners());
+      expect(motorbikes.query.base.mediaType, AssetType.video);
+      expect(motorbikes.query.relevance, const RelevanceSettings(preset: RelevancePreset.strict, candidateLimit: 250));
+      expect(motorbikes.query.sort, SearchSort.durationLongest);
+      expect(motorbikes.query.thenBy, isNull, reason: 'the usual second order: best match first');
+      expect(motorbikes.query.excluded, {'asset-not-a-motorbike', 'asset-a-bicycle'});
+
+      expect(harbour.query.base.assetId, 'asset-harbour');
+      expect(harbour.query.base.isRanked, isTrue);
+      expect(harbour.query.sort, SearchSort.ratingHighest);
+      expect(harbour.query.thenBy, SearchSort.takenOldest);
+      expect(
+        harbour.query.relevance,
+        const RelevanceSettings(preset: RelevancePreset.broad, candidateLimit: RelevanceSettings.unlimited),
+      );
+    });
+
+    test('and is written back exactly as it was', () async {
+      place(fixture('store_v1_release_4.0.1-002.json'));
+      final store = newStore();
+
+      await store.write(goldenAccount, (await store.read(goldenAccount)).collections);
+
+      expect(storeFile().readAsStringSync(), fixture('store_v1_release_4.0.1-002.json'));
+    });
+
+    test('an export file written by this release is imported with every setting', () {
+      final result = parseSmartCollectionImport(
+        fixture('export_v1_release_4.0.1-002.json'),
+        existingNames: const [],
+        now: now,
+      );
+
+      expect(result.error, isNull);
+      expect(result.problems, isEmpty);
+      expect(
+        [for (final collection in result.collections) collection.definition],
+        [for (final collection in goldenRelevanceCollections()) collection.definition],
+      );
+      expect(
+        jsonDecode(exportSmartCollections(goldenRelevanceCollections(), now: goldenRelevanceSaved)),
+        jsonDecode(fixture('export_v1_release_4.0.1-002.json')),
+      );
+    });
+
+    test('the names a stored setting uses mean what they meant', () {
+      expect(RelevancePreset.values.map((preset) => preset.name), [
+        'veryStrict',
+        'strict',
+        'balanced',
+        'broad',
+        'unrestricted',
+      ]);
+      expect(RelevanceSettings.candidateLimits, [null, 25, 50, 100, 250, 500, 1000, 2000, 0]);
+      expect(RelevanceSettings.unlimited, 0);
+      expect(const RelevanceSettings(preset: RelevancePreset.strict, candidateLimit: 250).toJson(), {
+        'preset': 'strict',
+        'candidates': 250,
+      });
+      expect(RelevanceSettings.standard.toJson(), {'preset': 'balanced'});
+    });
+
+    test('a setting a build does not know makes it leave that saved search alone, not run it with another', () async {
+      final file = jsonDecode(fixture('store_v1_release_4.0.1-002.json')) as Map<String, dynamic>;
+      final collections = ((file['accounts'] as Map)[goldenAccount] as Map)['collections'] as List;
+      (((collections[0] as Map)['query'] as Map)['relevance'] as Map)['preset'] = 'clairvoyant';
+      place(jsonEncode(file));
+      final store = newStore();
+
+      final stored = await store.read(goldenAccount);
+      expect(stored.collections.map((collection) => collection.name), ['Like the picture of the harbour']);
+      expect(stored.skipped, 1);
+
+      await store.write(goldenAccount, stored.collections);
+      final raw = jsonDecode(storeFile().readAsStringSync()) as Map<String, dynamic>;
+      final unreadable = ((raw['accounts'] as Map)[goldenAccount] as Map)['unreadable'] as List;
+      expect((((unreadable.single as Map)['query'] as Map)['relevance'] as Map)['preset'], 'clairvoyant');
     });
   });
 

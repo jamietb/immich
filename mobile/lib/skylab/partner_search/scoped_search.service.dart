@@ -291,6 +291,10 @@ class ScopedSearchStatus {
   /// for every other search, and for a ranked one that has no such setting.
   final RelevanceReport? relevance;
 
+  /// The picture a search by picture looks for the likes of is gone, or is not this account's
+  /// to see any more. Nothing was searched in its place.
+  final bool referenceUnavailable;
+
   const ScopedSearchStatus({
     this.lastStop,
     this.scanned = 0,
@@ -307,6 +311,7 @@ class ScopedSearchStatus {
     this.unavailableAlbumIds = const {},
     this.albumAssetsNotCovered = 0,
     this.relevance,
+    this.referenceUnavailable = false,
   });
 
   /// The scan stopped at its budget: more matches may exist further on.
@@ -345,6 +350,7 @@ class ScopedSearchStatus {
       other.whole == whole &&
       other.albumAssetsNotCovered == albumAssetsNotCovered &&
       other.relevance == relevance &&
+      other.referenceUnavailable == referenceUnavailable &&
       const SetEquality<String>().equals(other.unavailableAlbumIds, unavailableAlbumIds) &&
       const SetEquality<String>().equals(other.uncoveredOwnerIds, uncoveredOwnerIds);
 
@@ -363,6 +369,7 @@ class ScopedSearchStatus {
     whole,
     albumAssetsNotCovered,
     relevance,
+    referenceUnavailable,
     const SetEquality<String>().hash(unavailableAlbumIds),
     const SetEquality<String>().hash(uncoveredOwnerIds),
   );

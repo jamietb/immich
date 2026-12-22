@@ -617,6 +617,53 @@ void main() {
       expect(orderOf(SearchSort.ratingLowest), startsWith('rxe.rating ASC NULLS LAST, '));
     });
 
+    test('a second order comes after the first and before "newest first, then the ID"', () {
+      String orderWith(SearchSort sort, SearchSort? thenBy) {
+        final query = SkylabQuery.empty().copyWith(sort: sort, thenBy: () => thenBy);
+        final sql = searchPageSql(req(query), offset: 0, limit: 1)!.sql;
+        return sql.substring(sql.indexOf(' ORDER BY ') + ' ORDER BY '.length, sql.indexOf(' LIMIT '));
+      }
+
+      expect(
+        orderWith(SearchSort.durationLongest, SearchSort.fileName),
+        'NULLIF(rae.duration_ms, 0) DESC NULLS LAST, rae.name COLLATE NOCASE ASC, rae.created_at DESC, rae.id ASC',
+      );
+      expect(
+        orderWith(SearchSort.fileName, SearchSort.fileSizeLargest),
+        'rae.name COLLATE NOCASE ASC, rxe.file_size DESC NULLS LAST, rae.created_at DESC, rae.id ASC',
+      );
+      // By the same thing again, or after an order nobody chose: nothing is added.
+      expect(orderWith(SearchSort.durationLongest, SearchSort.durationShortest), orderOf(SearchSort.durationLongest));
+      expect(orderWith(SearchSort.automatic, SearchSort.fileName), orderOf(SearchSort.automatic));
+      for (final sort in SearchSort.values) {
+        for (final thenBy in SearchSort.values) {
+          expect(orderWith(sort, thenBy), endsWith('rae.created_at DESC, rae.id ASC'), reason: '$sort, $thenBy');
+        }
+      }
+    });
+
+    test('assets taken out by hand are one more condition, bound as one value however many they are', () {
+      final query = SkylabQuery.empty().copyWith(excluded: {'b', 'a', typed});
+      final statements = {
+        'page': searchPageSql(req(query), offset: 0, limit: 10)!,
+        'count': searchCountSql(req(query))!,
+        'filter': searchFilterIdsSql(req(query), ['a', 'c'])!,
+      };
+      for (final MapEntry(key: name, value: statement) in statements.entries) {
+        expect(statement.sql, contains('rae.id NOT IN (SELECT value FROM json_each(?'), reason: name);
+        expect(statement.sql, isNot(contains(typed)), reason: name);
+        expect(
+          statement.variables.map((variable) => variable.value),
+          contains(jsonEncode(['a', 'b', typed]..sort())),
+          reason: name,
+        );
+      }
+      expect(
+        searchPageSql(req(SkylabQuery.empty()), offset: 0, limit: 10)!.sql,
+        isNot(contains('NOT IN (SELECT value')),
+      );
+    });
+
     test('whichever way a field is ordered, assets without a value come last', () {
       for (final sort in SearchSort.values) {
         if (const {SortField.automatic, SortField.taken, SortField.fileName}.contains(sort.field)) {

@@ -7,6 +7,7 @@ import 'package:immich_mobile/domain/models/tag.model.dart';
 import 'package:immich_mobile/models/search/search_filter.model.dart';
 import 'package:immich_mobile/skylab/collections/smart_collection.model.dart';
 import 'package:immich_mobile/skylab/partner_search/library_scope.model.dart';
+import 'package:immich_mobile/skylab/relevance/relevance_settings.dart';
 import 'package:immich_mobile/skylab/search/advanced_criteria.dart';
 import 'package:immich_mobile/skylab/search/date_criterion.dart';
 import 'package:immich_mobile/skylab/search/skylab_query.dart';
@@ -149,5 +150,46 @@ List<SmartCollection> goldenCollections() => [
     libraries: const CollectionLibraries.fixed(LibraryScope.allPartners()),
     createdAt: goldenCreated,
     updatedAt: goldenCreated,
+  ),
+];
+
+final goldenRelevanceSaved = DateTime.utc(2026, 12, 22, 16, 45);
+
+/// A saved search as release 4.0.1-002 stores it, with everything that release added (SL-005):
+/// a smart text in one album, in the libraries of the partners, videos only, strict, at most
+/// the 250 best matches, longest first and then best match first, with two results taken out
+/// by hand. And a search by picture, with an order of two parts.
+List<SmartCollection> goldenRelevanceCollections() => [
+  SmartCollection(
+    id: '22222222-3333-4444-8555-666666666666',
+    name: 'Motorbike videos, longest first',
+    query: SkylabQuery(
+      base: emptySearchFilter().copyWith(context: 'a motorbike', language: 'en', mediaType: AssetType.video),
+      advanced: const AdvancedCriteria(
+        organisation: OrganisationCriteria(
+          albumsAny: [NamedRef(id: 'album-holiday', name: 'Holiday 2024')],
+        ),
+      ),
+      sort: SearchSort.durationLongest,
+      relevance: const RelevanceSettings(preset: RelevancePreset.strict, candidateLimit: 250),
+      excluded: const {'asset-not-a-motorbike', 'asset-a-bicycle'},
+    ).canonical,
+    libraries: const CollectionLibraries.fixed(LibraryScope.allPartners()),
+    pinned: true,
+    createdAt: goldenRelevanceSaved,
+    updatedAt: goldenRelevanceSaved,
+  ),
+  SmartCollection(
+    id: '77777777-8888-4999-8aaa-bbbbbbbbbbbb',
+    name: 'Like the picture of the harbour',
+    query: SkylabQuery(
+      base: emptySearchFilter().copyWith(assetId: 'asset-harbour'),
+      sort: SearchSort.ratingHighest,
+      thenBy: SearchSort.takenOldest,
+      relevance: const RelevanceSettings(preset: RelevancePreset.broad, candidateLimit: RelevanceSettings.unlimited),
+    ).canonical,
+    libraries: const CollectionLibraries.followApp(),
+    createdAt: goldenRelevanceSaved,
+    updatedAt: goldenRelevanceSaved,
   ),
 ];

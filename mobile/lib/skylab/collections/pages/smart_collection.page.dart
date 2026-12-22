@@ -459,6 +459,12 @@ class _NoResults extends StatelessWidget {
       );
       actionLabel = t.skylab_collection_edit_search;
       onAction = onEdit;
+    } else if (status.referenceUnavailable) {
+      messageKind = const Key('skylab_search_reference_gone');
+      icon = Icons.image_not_supported_outlined;
+      message = t.skylab_similar_unavailable;
+      actionLabel = t.skylab_collection_edit_search;
+      onAction = onEdit;
     } else if (status.nothingQualifies) {
       // The saved setting is not loosened by the app: changing it is an edit of the search.
       messageKind = const Key('skylab_search_none_qualify');

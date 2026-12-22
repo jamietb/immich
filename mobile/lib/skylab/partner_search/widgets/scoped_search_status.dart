@@ -273,6 +273,12 @@ class ScopedSearchEmptyState extends ConsumerWidget {
         actionLabel: context.t.skylab_adv_title,
         onAction: () => unawaited(editSearchScreenFilters(context, ranked: status.smart)),
       );
+    } else if (status.referenceUnavailable) {
+      message = _StatusMessage(
+        key: const Key('skylab_search_reference_gone'),
+        icon: Icons.image_not_supported_outlined,
+        message: context.t.skylab_similar_unavailable,
+      );
     } else if (status.nothingQualifies && status.relevance!.settings.preset.broader != null) {
       // Not silently broadened: the person decides whether weaker matches are wanted.
       final broader = status.relevance!.settings.preset.broader!;

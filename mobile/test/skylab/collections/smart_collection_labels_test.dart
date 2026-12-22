@@ -7,6 +7,8 @@ import 'package:immich_mobile/models/search/search_filter.model.dart';
 import 'package:immich_mobile/skylab/collections/smart_collection.model.dart';
 import 'package:immich_mobile/skylab/collections/widgets/smart_collection_labels.dart';
 import 'package:immich_mobile/skylab/partner_search/library_scope.model.dart';
+import 'package:immich_mobile/skylab/relevance/relevance_labels.dart';
+import 'package:immich_mobile/skylab/relevance/relevance_settings.dart';
 import 'package:immich_mobile/skylab/search/advanced_criteria.dart';
 import 'package:immich_mobile/skylab/search/advanced_filter_labels.dart';
 import 'package:immich_mobile/skylab/search/skylab_query.dart';
@@ -284,6 +286,131 @@ void main() {
       ),
       'File size, smallest first',
     );
+  });
+
+  group('relevance, the second order and assets taken out (SL-005)', () {
+    const strict = RelevanceSettings(preset: RelevancePreset.strict, candidateLimit: 250);
+    SkylabQuery smart({
+      SearchSort sort = SearchSort.automatic,
+      SearchSort? thenBy,
+      RelevanceSettings? relevance = strict,
+      Set<String> excluded = const {},
+    }) => SkylabQuery(
+      base: emptySearchFilter().copyWith(context: 'a motorbike'),
+      sort: sort,
+      thenBy: thenBy,
+      relevance: relevance,
+      excluded: excluded,
+    );
+
+    testWidgets('a setting is said with its preset and, when one was chosen, its limit', (tester) async {
+      final context = await pumpContext(tester);
+
+      expect(describeRelevance(context, strict), 'Relevance: Strict, at most the 250 best matches');
+      expect(describeRelevance(context, RelevanceSettings.standard), 'Relevance: Balanced');
+      expect(
+        describeRelevance(
+          context,
+          const RelevanceSettings(preset: RelevancePreset.veryStrict, candidateLimit: RelevanceSettings.unlimited),
+        ),
+        'Relevance: Very strict',
+      );
+      expect(
+        describeRelevance(context, const RelevanceSettings(preset: RelevancePreset.broad, candidateLimit: 25)),
+        'Relevance: Broad, at most the 25 best matches',
+      );
+      expect(describeRelevance(context, null), 'Relevance: not limited (saved before relevance settings)');
+      expect(
+        [for (final preset in RelevancePreset.values) describePreset(context, preset)],
+        ['Very strict', 'Strict', 'Balanced', 'Broad', 'Unrestricted'],
+      );
+      final effects = {for (final preset in RelevancePreset.values) describePresetEffect(context, preset)};
+      expect(effects, hasLength(RelevancePreset.values.length), reason: 'each says something of its own');
+      expect(effects, everyElement(isNot(contains('%'))), reason: 'no percentage is claimed anywhere');
+    });
+
+    testWidgets('a search says its setting only where it has one to say', (tester) async {
+      final context = await pumpContext(tester);
+
+      expect(describeQueryRelevance(context, smart()), 'Relevance: Strict, at most the 250 best matches');
+      expect(
+        describeQueryRelevance(context, smart(relevance: null)),
+        'Relevance: not limited (saved before relevance settings)',
+      );
+      expect(describeQueryRelevance(context, fileNameQuery('receipt')), isNull, reason: 'not a ranked search');
+
+      expect(describeCollectionQuery(context, smart(sort: SearchSort.durationLongest, excluded: const {'a', 'b'})), [
+        'Smart search: “a motorbike”',
+        'Relevance: Strict, at most the 250 best matches',
+        'Order: Duration, longest first',
+        '2 assets taken out by hand',
+      ]);
+      expect(describeCollectionQuery(context, smart(relevance: null)), [
+        'Smart search: “a motorbike”',
+      ], reason: 'a search saved before reads as it always did');
+    });
+
+    testWidgets('the second order: the ranking for a search with a setting, one\'s own when chosen', (tester) async {
+      final context = await pumpContext(tester);
+
+      expect(describeQueryThenBy(context, smart()), isNull, reason: 'nothing to come second to');
+      expect(describeQueryThenBy(context, smart(sort: SearchSort.durationLongest)), 'Then by: Best match');
+      expect(
+        describeQueryThenBy(context, smart(sort: SearchSort.durationLongest, thenBy: SearchSort.fileName)),
+        'Then by: File name, A to Z',
+      );
+      expect(
+        describeQueryThenBy(context, smart(sort: SearchSort.durationLongest, thenBy: SearchSort.durationShortest)),
+        'Then by: Best match',
+        reason: 'the same field again says nothing',
+      );
+      // Without a setting there is no ranking to go by, and "newest first" goes without saying.
+      expect(describeQueryThenBy(context, smart(sort: SearchSort.durationLongest, relevance: null)), isNull);
+      expect(describeQueryThenBy(context, fileNameQuery('receipt').copyWith(sort: SearchSort.fileSizeLargest)), isNull);
+    });
+
+    testWidgets('what such a search can and cannot promise', (tester) async {
+      final context = await pumpContext(tester);
+      List<SearchLimit> limits(SkylabQuery query) => searchLimitsOf(query, allLibraries: true);
+
+      expect(limits(smart()), [SearchLimit.rankedRelevance]);
+      expect(limits(smart(sort: SearchSort.durationLongest)), [
+        SearchLimit.rankedRelevance,
+        SearchLimit.rankedRelevanceOrder,
+      ]);
+      expect(limits(smart(relevance: const RelevanceSettings(preset: RelevancePreset.unrestricted))), [
+        SearchLimit.rankedUnrestricted,
+      ]);
+      // A search saved before keeps the limits it always had.
+      expect(limits(smart(relevance: null, sort: SearchSort.durationLongest)), [
+        SearchLimit.ranked,
+        SearchLimit.rankedOrder,
+      ]);
+      expect(
+        limits(
+          smart().copyWith(
+            advanced: const AdvancedCriteria(
+              organisation: OrganisationCriteria(
+                albumsAny: [NamedRef(id: 'a1', name: 'Holiday')],
+              ),
+            ),
+          ),
+        ),
+        [SearchLimit.rankedRelevance],
+        reason: 'the server searches the albums itself: nothing is left out of them',
+      );
+
+      expect(
+        describeSearchLimit(context, SearchLimit.rankedRelevance),
+        'Smart search ranks the whole library and has no cut-off of its own. The results end where, by the '
+        'relevance setting, they stop fitting the search. That is an estimate: something that fits can be left '
+        'out, and something unrelated can get in.',
+      );
+      expect(
+        describeSearchLimit(context, SearchLimit.rankedRelevanceOrder),
+        'The order is applied to the results that qualify, and adds none.',
+      );
+    });
   });
 
   group('limits', () {

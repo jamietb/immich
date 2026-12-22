@@ -40,6 +40,7 @@ import 'package:immich_mobile/skylab/search/advanced_criteria.dart';
 import 'package:immich_mobile/skylab/search/local_search.dart';
 import 'package:immich_mobile/skylab/search/skylab_query.dart';
 import 'package:logging/logging.dart';
+import 'package:openapi/api.dart' as api;
 
 /// Who supplies the results of a search.
 enum SearchPlanKind {
@@ -131,6 +132,9 @@ class SearchBatch {
   /// The batch is the whole list of results so far, not what follows the batches before it.
   final bool replaces;
 
+  /// The picture a search by picture looks for the likes of cannot be read (any more).
+  final bool referenceUnavailable;
+
   /// Server results that were fetched as a whole, to be put in the order of the
   /// search on the device. What [next] leads to is more of the same search
   /// (further down a smart ranking, or past a budget) and belongs in among
@@ -155,6 +159,7 @@ class SearchBatch {
     this.ranks,
     this.relevance,
     this.replaces = false,
+    this.referenceUnavailable = false,
     this.whole = false,
     this.error,
   });
@@ -598,6 +603,29 @@ class SkylabSearchExecutor {
       isCancelled: isCancelled,
     );
 
+    // The server refuses a picture it does not have, or that is not this account's to see,
+    // before it searches anything. That is an answer, not a failure to try again: the search
+    // has nothing to look for, and nothing else is looked for in its place.
+    final refused = result.error;
+    if (result.stop == RankedStop.error &&
+        request.assetId != null &&
+        result.scanned == 0 &&
+        refused is api.ApiException &&
+        (refused.code == 400 || refused.code == 404)) {
+      return SearchBatch(
+        assets: const [],
+        next: null,
+        kind: SearchPlanKind.server,
+        stop: ScopedSearchStop.exhausted,
+        restricted: restricted,
+        uncoveredOwnerIds: uncovered,
+        unavailableAlbumIds: albums.unavailable,
+        replaces: true,
+        referenceUnavailable: true,
+        whole: !asItComes,
+      );
+    }
+
     Future<Map<String, num>?> valuesFor(SortField field) async {
       if (!sortNeedsDatabase(field)) {
         return null;
@@ -844,6 +872,7 @@ class SearchAccumulator {
           ? batch.albumAssetsNotCovered
           : (batch.replaces ? 0 : _status.albumAssetsNotCovered),
       relevance: batch.relevance,
+      referenceUnavailable: batch.referenceUnavailable,
     );
   }
 }
