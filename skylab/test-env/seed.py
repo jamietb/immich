@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Seed the disposable Immich v3.4.2 test server with synthetic users, partner
+"""Seed the disposable Immich test server with synthetic users, partner
 shares and assets, then write .state/manifest.json.
 
 Usage:  python3 seed.py [--skip-wait] [--no-videos] [--drain-timeout MIN]
@@ -60,6 +60,7 @@ import piexif  # noqa: E402
 from PIL import Image, ImageDraw, ImageFont  # noqa: E402
 
 from common import (  # noqa: E402
+    CLIP_MODEL,
     COMPOSE_PROJECT,
     DOCKER_CONTEXT,
     EXPECTED_VERSION,
@@ -445,6 +446,13 @@ def setup_users(base: str, previous: dict | None) -> dict:
             f"cannot log in as {email_for('owner')} ({e}). This server was not created by this tooling; refusing to touch it."
         ) from None
     admin = Api(base, token=owner_login["accessToken"])
+
+    # Before anything is uploaded, so that every asset is embedded once, with this model.
+    system = admin.get("/admin/config")
+    if system["machineLearning"]["clip"]["modelName"] != CLIP_MODEL:
+        print(f">> CLIP model: {system['machineLearning']['clip']['modelName']} -> {CLIP_MODEL}")
+        system["machineLearning"]["clip"]["modelName"] = CLIP_MODEL
+        admin.put("/admin/config", system)
 
     existing = {u["email"]: u for u in admin.get("/admin/users")}
     users: dict[str, dict] = {}

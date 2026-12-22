@@ -220,7 +220,10 @@ Finder fieldIn(Type inputType) => find.descendant(of: find.byType(inputType), ma
 
 /// Signs in through the normal login screen and waits for the main screen.
 /// Also checks that a fresh sign-in leaves backup switched off.
-Future<void> signIn(WidgetTester tester) async {
+///
+/// [email] and [password] are for a test that needs another account of the test server than
+/// the usual one.
+Future<void> signIn(WidgetTester tester, {String email = e2eEmail, String password = e2ePassword}) async {
   expect(e2eServer, isNotEmpty, reason: 'run with --dart-define-from-file (see skylab/test-env/e2e-defines.py)');
 
   await waitForFinder(tester, find.byType(ImmichURLInput));
@@ -230,8 +233,8 @@ Future<void> signIn(WidgetTester tester) async {
   await tester.testTextInput.receiveAction(TextInputAction.next);
 
   await waitForFinder(tester, find.byType(ImmichPasswordInput));
-  await tester.enterText(fieldIn(ImmichEmailInput), e2eEmail);
-  await tester.enterText(fieldIn(ImmichPasswordInput), e2ePassword);
+  await tester.enterText(fieldIn(ImmichEmailInput), email);
+  await tester.enterText(fieldIn(ImmichPasswordInput), password);
   await tester.pump();
   await checkpoint(tester, '02-login-credentials');
   await tester.testTextInput.receiveAction(TextInputAction.go);

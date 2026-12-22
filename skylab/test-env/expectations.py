@@ -315,7 +315,7 @@ def collect(manifest: dict, base: str) -> dict:
             if owner_api.get(f"/assets/{item['id']}")["isFavorite"]:
                 leaked.append(item["originalFileName"])
     if leaked:
-        raise SystemExit(f"the server shows partners' favourites to owner, which v3.4.2 should not do: {leaked}")
+        raise SystemExit(f"the server shows partners' favourites to owner, which Immich should not do: {leaked}")
 
     stacks = []
     stack_of: dict[str, dict] = {}

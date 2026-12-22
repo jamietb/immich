@@ -8,9 +8,16 @@ import 'package:immich_mobile/domain/models/asset/base_asset.model.dart';
 import 'package:immich_mobile/extensions/build_context_extensions.dart';
 import 'package:immich_mobile/generated/translations.g.dart';
 import 'package:immich_mobile/models/search/search_filter.model.dart';
+import 'package:immich_mobile/presentation/actions/action.widget.dart';
 import 'package:immich_mobile/skylab/search/search_session.provider.dart';
 import 'package:immich_mobile/skylab/search/skylab_query.dart';
+import 'package:immich_mobile/skylab/search/widgets/exclude_from_search.action.dart';
 import 'package:immich_mobile/utils/option.dart';
+
+/// What the search screen adds to the actions on a selection of results (SL-005).
+const skylabSearchSelectionActions = <ActionColumnButton>[
+  ActionColumnButton(action: ExcludeFromSearchAction(source: ActionSource.timeline)),
+];
 
 /// Whether there is anything to search for: upstream's filter, or advanced
 /// conditions on their own ("videos larger than 500 MB" needs no search text).

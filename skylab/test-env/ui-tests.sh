@@ -22,7 +22,7 @@ SIMULATOR="${SKYLAB_SIMULATOR:-SkyLab Photos Test}"
 
 tests=("$@")
 if [[ ${#tests[@]} -eq 0 ]]; then
-  tests=(features saved_search signout partner_search regression regression regression)
+  tests=(features saved_search relevance signout partner_search regression regression regression)
 fi
 for name in "${tests[@]}"; do
   if [[ ! -f "${MOBILE_DIR}/integration_test/skylab/${name}_ui_test.dart" ]]; then

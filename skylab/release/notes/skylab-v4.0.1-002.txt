@@ -1,0 +1,29 @@
+SkyLab Photos 4.0.1 (40001002) - Search relevance
+
+THE FAULT THIS FIXES
+- A smart search in an order of your own (for example videos only, longest first) showed unrelated results first. Cause: smart search has no cut-off, and the app sorted its 1,500 best matches, which for the videos of a library is every video there is. A smart search now ends where its results stop fitting the search, and the order is applied to those only.
+
+WHAT IS NEW
+- Advanced filters, Search relevance: Very strict, Strict, Balanced (the default), Broad, Unrestricted. "Use for new searches" makes a setting your default.
+- "Look at, at most": how far down the server's ranking a search looks (Automatic, 25 to 2,000). It is a limit, not a number of results.
+- The screen says what it did: "Relevance: Strict - 12 results of 12 candidates looked at". If nothing fits it says so and offers to broaden; it never broadens by itself.
+- Order, "Then by": a second order for results the first leaves equal. For a smart search the usual one is best match first.
+- Select results, "Take out of this search": leaves them out of this search (and of the saved search). Nothing is deleted.
+- "View similar photos" in the viewer takes all of this too: libraries, albums, filters, relevance, orders, saving.
+
+YOUR SAVED SEARCHES
+- Nothing changes for them. A smart search saved before this build keeps working as it was saved (its details say "Relevance: not limited"). To give it a setting: open it, Edit search, Advanced, Search relevance, then Update.
+
+PLEASE TEST ON THE IPHONE
+1. Search by text for something you have videos of. Advanced: Media type Videos, Order Duration longest first. Expect only videos that show it, longest first.
+2. Same search: Advanced, Search relevance, try Very strict and Broad. Fewer, then more.
+3. Search for something you certainly have no photo of. Expect no results or very few, and an offer to broaden.
+4. Save one of these, open it from Albums: same results.
+5. Open a photo, View similar photos. Expect similar pictures, without the photo itself.
+6. Open an older saved search: same results as before this build.
+
+GOOD TO KNOW
+- Relevance is an estimate. Something that fits can be left out and something unrelated can get in; Broad and Strict move the line.
+- Videos are judged by one frame, as before.
+
+Nothing was changed on the Immich server by this build or its tests.

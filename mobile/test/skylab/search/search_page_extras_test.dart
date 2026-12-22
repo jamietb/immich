@@ -356,7 +356,10 @@ void main() {
       await pumpBar(tester, byName);
       tester.container
           .read(skylabSearchExtrasProvider.notifier)
-          .edit(collectionId: 'c-1', criteria: videos, sort: SearchSort.automatic);
+          .edit(
+            collectionId: 'c-1',
+            query: SkylabQuery(base: emptySearchFilter(), advanced: videos, sort: SearchSort.automatic),
+          );
       await tester.pumpAndSettle();
       expect(tester.widget<Text>(find.byKey(const Key('skylab_search_editing'))).data, 'Editing: Receipts');
       expect(find.descendant(of: saveButton, matching: find.text('Save changes')), findsOneWidget);
@@ -381,7 +384,10 @@ void main() {
       await pumpBar(tester, byName);
       tester.container
           .read(skylabSearchExtrasProvider.notifier)
-          .edit(collectionId: 'c-1', criteria: videos, sort: SearchSort.durationLongest);
+          .edit(
+            collectionId: 'c-1',
+            query: SkylabQuery(base: emptySearchFilter(), advanced: videos, sort: SearchSort.durationLongest),
+          );
       await tester.pumpAndSettle();
 
       await tester.tap(saveButton);
@@ -412,7 +418,10 @@ void main() {
       await pumpBar(tester, byName);
       tester.container
           .read(skylabSearchExtrasProvider.notifier)
-          .edit(collectionId: 'c-1', criteria: videos, sort: SearchSort.automatic);
+          .edit(
+            collectionId: 'c-1',
+            query: SkylabQuery(base: emptySearchFilter(), advanced: videos, sort: SearchSort.automatic),
+          );
       await tester.pumpAndSettle();
 
       await tester.tap(saveButton);

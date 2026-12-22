@@ -23,7 +23,21 @@ class ActiveFilterChips extends StatelessWidget {
     this.sort = SearchSort.automatic,
     this.onSortCleared,
     this.albums,
+    this.relevanceLabel,
+    this.onRelevanceTap,
+    this.excludedCount = 0,
+    this.onExcludedRestored,
   });
+
+  /// For a ranked search: its relevance setting in words, shown as the first chip.
+  /// It cannot be removed, only changed: [onRelevanceTap] opens where that is done.
+  final String? relevanceLabel;
+  final VoidCallback? onRelevanceTap;
+
+  /// How many assets were taken out of the results by hand: one more chip, at the end,
+  /// whose removal ([onExcludedRestored]) puts them back.
+  final int excludedCount;
+  final VoidCallback? onExcludedRestored;
 
   final AdvancedCriteria criteria;
 
@@ -50,13 +64,16 @@ class ActiveFilterChips extends StatelessWidget {
   );
 
   static const sortChipKey = Key('skylab_adv_chip_sort');
+  static const relevanceChipKey = Key('skylab_adv_chip_relevance');
+  static const excludedChipKey = Key('skylab_adv_chip_excluded');
 
   @override
   Widget build(BuildContext context) {
     final filters = criteria.active;
-    if (filters.isEmpty && sort == SearchSort.automatic) {
+    if (filters.isEmpty && sort == SearchSort.automatic && relevanceLabel == null && excludedCount == 0) {
       return const SizedBox.shrink();
     }
+    final scheme = context.colorScheme;
 
     return Semantics(
       container: true,
@@ -67,6 +84,25 @@ class ActiveFilterChips extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 16),
         child: Row(
           children: [
+            if (relevanceLabel != null)
+              Padding(
+                padding: const EdgeInsetsDirectional.only(end: 8),
+                child: ActionChip(
+                  key: relevanceChipKey,
+                  avatar: Icon(Icons.track_changes_rounded, size: 18, color: scheme.onSecondaryContainer),
+                  backgroundColor: scheme.secondaryContainer,
+                  tooltip: relevanceLabel,
+                  label: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: _maxChipLabelWidth),
+                    child: Text(
+                      relevanceLabel!,
+                      overflow: TextOverflow.ellipsis,
+                      style: context.textTheme.labelLarge?.copyWith(color: scheme.onSecondaryContainer),
+                    ),
+                  ),
+                  onPressed: onRelevanceTap,
+                ),
+              ),
             for (final filter in filters)
               _RemovableChip(
                 chipKey: chipKey(filter),
@@ -79,6 +115,13 @@ class ActiveFilterChips extends StatelessWidget {
                 label: describeSort(context, sort),
                 removeTooltip: context.t.skylab_adv_chip_sort_remove,
                 onDeleted: onSortCleared,
+              ),
+            if (excludedCount > 0)
+              _RemovableChip(
+                chipKey: excludedChipKey,
+                label: context.t.skylab_excluded_note(count: excludedCount),
+                removeTooltip: context.t.skylab_excluded_restore,
+                onDeleted: onExcludedRestored,
               ),
           ],
         ),

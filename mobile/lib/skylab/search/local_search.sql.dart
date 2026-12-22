@@ -71,7 +71,9 @@ SearchStatement? searchPageSql(LocalSearchRequest request, {required int offset,
   }
   final sql = _Builder();
   final where = sql.all(sql.conditions(request));
-  final order = sql.orderBy(request.query.effectiveSort);
+  // A second order belongs to an order that was chosen; after the default one it says nothing.
+  final thenBy = request.query.sort == SearchSort.automatic ? null : request.query.thenBy;
+  final order = sql.orderBy(request.query.effectiveSort, thenBy: thenBy);
   return sql.statement(
     'SELECT rae.* ${sql.from()} WHERE $where ORDER BY $order LIMIT ${sql.integer(limit)} OFFSET ${sql.integer(offset)}',
   );
@@ -497,6 +499,9 @@ class _Builder {
       ..._media(advanced.media),
       ..._camera(advanced.camera),
       ..._organisation(advanced.organisation),
+      // Taken out of the search by hand (SL-005). One JSON array however many there are.
+      if (request.query.excluded.isNotEmpty)
+        'rae.id NOT IN (SELECT value FROM json_each(${text(jsonEncode(request.query.excluded.toList()..sort()))}))',
     ];
   }
 
@@ -759,20 +764,30 @@ class _Builder {
   /// Date-times are ordered as they are stored, exactly as the main timeline
   /// orders them: the sync stores them all in UTC, which sorts correctly as
   /// text, and an index can then supply the order.
-  String orderBy(SearchSort sort) {
-    final direction = sort.descending ? 'DESC' : 'ASC';
-    final first = switch (sort.field) {
-      SortField.automatic => 'rae.group_date DESC',
-      SortField.taken => sort.descending ? 'rae.group_date DESC' : 'rae.group_date ASC NULLS LAST, rae.created_at ASC',
-      SortField.uploaded => 'rae.uploaded_at $direction NULLS LAST',
-      SortField.modified => 'rae.updated_at $direction NULLS LAST',
-      SortField.fileName => 'rae.name COLLATE NOCASE $direction',
-      SortField.fileSize => '${exif('file_size')} $direction NULLS LAST',
-      SortField.resolution => 'rae.width * rae.height $direction NULLS LAST',
-      // A photo has no duration; the sync stores that as 0 or as nothing.
-      SortField.duration => 'NULLIF(rae.duration_ms, 0) $direction NULLS LAST',
-      SortField.rating => '${exif('rating')} $direction NULLS LAST',
-    };
-    return '$first, rae.created_at DESC, rae.id ASC';
+  ///
+  /// [thenBy] orders what [sort] leaves equal (SL-005). It says nothing after the automatic
+  /// order or when it names the field of [sort].
+  String orderBy(SearchSort sort, {SearchSort? thenBy}) {
+    String by(SearchSort order) {
+      final direction = order.descending ? 'DESC' : 'ASC';
+      return switch (order.field) {
+        SortField.automatic => 'rae.group_date DESC',
+        SortField.taken =>
+          order.descending ? 'rae.group_date DESC' : 'rae.group_date ASC NULLS LAST, rae.created_at ASC',
+        SortField.uploaded => 'rae.uploaded_at $direction NULLS LAST',
+        SortField.modified => 'rae.updated_at $direction NULLS LAST',
+        SortField.fileName => 'rae.name COLLATE NOCASE $direction',
+        SortField.fileSize => '${exif('file_size')} $direction NULLS LAST',
+        SortField.resolution => 'rae.width * rae.height $direction NULLS LAST',
+        // A photo has no duration; the sync stores that as 0 or as nothing.
+        SortField.duration => 'NULLIF(rae.duration_ms, 0) $direction NULLS LAST',
+        SortField.rating => '${exif('rating')} $direction NULLS LAST',
+      };
+    }
+
+    final second = thenBy == null || sort.field == SortField.automatic || thenBy.field == sort.field
+        ? null
+        : by(thenBy);
+    return [by(sort), ?second, 'rae.created_at DESC', 'rae.id ASC'].join(', ');
   }
 }

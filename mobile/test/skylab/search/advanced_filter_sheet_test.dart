@@ -9,6 +9,9 @@ import 'package:immich_mobile/constants/locales.dart';
 import 'package:immich_mobile/data/store.dart';
 import 'package:immich_mobile/domain/models/person.model.dart';
 import 'package:immich_mobile/generated/codegen_loader.g.dart';
+import 'package:immich_mobile/skylab/partner_search/library_scope.provider.dart';
+import 'package:immich_mobile/skylab/relevance/relevance_default.dart';
+import 'package:immich_mobile/skylab/relevance/relevance_settings.dart';
 import 'package:immich_mobile/skylab/search/advanced_criteria.dart';
 import 'package:immich_mobile/skylab/search/advanced_filter_labels.dart';
 import 'package:immich_mobile/skylab/search/date_criterion.dart';
@@ -141,8 +144,14 @@ const unavailableRows = {
   'flash': 'Not available with Immich v4.0.1',
   'exposureCompensation': 'Not available with Immich v4.0.1',
   'tags': 'Not available here. Use the Tags filter on the search screen.',
-  'minRelevance': 'Immich v4.0.1 reports no relevance score, so a minimum relevance cannot be offered.',
 };
+
+/// The sections that hold conditions and the order. "Search relevance" is the other one: it says
+/// something for a ranked search only, and is tested in test/skylab/relevance/relevance_sheet_test.dart.
+final conditionSections = [
+  for (final section in AdvancedSection.values)
+    if (section != AdvancedSection.relevance) section,
+];
 
 Finder byName(String name) => find.byKey(Key(name));
 
@@ -239,6 +248,8 @@ void main() {
     AdvancedCriteria criteria = AdvancedCriteria.none,
     SearchSort sort = SearchSort.automatic,
     bool ranked = false,
+    SearchSort? thenBy,
+    RelevanceSettings? relevance = RelevanceSettings.standard,
     List<Widget> leadingSections = const [],
     List<Override>? extra,
     ThemeData? theme,
@@ -250,6 +261,8 @@ void main() {
     AdvancedFilterSheet(
       criteria: criteria,
       sort: sort,
+      thenBy: thenBy,
+      relevance: relevance,
       ranked: ranked,
       leadingSections: leadingSections,
       onApply: applied.add,
@@ -381,6 +394,7 @@ void main() {
 
       final titles = [
         'Libraries',
+        'Search relevance',
         'Words',
         'People',
         'Date and time',
@@ -391,7 +405,7 @@ void main() {
         'File properties',
         'Camera and EXIF',
         'Albums and organisation',
-        'Order and relevance',
+        'Order',
       ];
       final tops = [for (final title in titles) tester.getTopLeft(find.text(title)).dy];
       expect(tops, [...tops]..sort(), reason: 'top to bottom');
@@ -414,10 +428,13 @@ void main() {
         AdvancedSection.organisation: '7',
         AdvancedSection.order: '1',
       };
-      for (final section in AdvancedSection.values) {
+      for (final section in conditionSections) {
         expect(sectionBody(section), findsOneWidget, reason: '${section.name} is in use, so it is open');
         expect(countOf(tester, section), counts[section], reason: section.name);
       }
+      // Not a ranked search: where its results end is not a question.
+      expect(sectionBody(AdvancedSection.relevance), findsNothing);
+      expect(byName('skylab_adv_count_relevance'), findsNothing);
       expect(find.descendant(of: applyButton, matching: find.text('Apply (${full.activeCount})')), findsOneWidget);
       expect(full.activeCount, 41);
 
@@ -796,7 +813,7 @@ void main() {
       expect(
         find.text(
           'With smart search the default is best match first. '
-          'Any other order is applied to the best matches looked at so far, not to everything.',
+          'Any other order puts the results that qualify under "Search relevance" in that order; it adds none.',
         ),
         findsOneWidget,
       );
@@ -838,7 +855,7 @@ void main() {
       await pumpSheet(tester, criteria: full, sort: SearchSort.fileSizeLargest);
 
       var remaining = full;
-      for (final section in AdvancedSection.values) {
+      for (final section in conditionSections) {
         await tapOn(tester, byName('skylab_adv_clear_${section.name}'));
         final result = await apply(tester);
 
@@ -1798,7 +1815,7 @@ void main() {
       String titleOf(String id) => (tester.widget<ListTile>(byName('skylab_adv_unavailable_$id')).title! as Text).data!;
       expect(
         [for (final id in unavailableRows.keys) titleOf(id)],
-        ['Frame rate', 'Codec', 'HDR', 'Flash', 'Exposure compensation', 'Has tags or no tags', 'Minimum relevance'],
+        ['Frame rate', 'Codec', 'HDR', 'Flash', 'Exposure compensation', 'Has tags or no tags'],
       );
 
       // Tapping one does nothing.
@@ -1904,7 +1921,7 @@ void main() {
     /// Opens the pickers and the date editor too, so that their layout is checked as well.
     Future<void> walkThrough(WidgetTester tester) async {
       expect(tester.takeException(), isNull);
-      for (final section in AdvancedSection.values) {
+      for (final section in conditionSections) {
         await tester.ensureVisible(sectionBody(section));
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull, reason: section.name);
@@ -2036,6 +2053,249 @@ void main() {
     });
   });
 
+  group('search relevance', () {
+    const account = 'https://photos.skylab.test|user-1';
+    Finder preset(RelevancePreset? value) => byName('skylab_rel_preset_${value?.name ?? 'asSaved'}');
+    Finder limit(String name) => byName('skylab_rel_limit_$name');
+    final makeDefault = byName('skylab_rel_default');
+
+    testWidgets('for a ranked search the section comes first, is open, and shows the setting in force', (tester) async {
+      await pumpSheet(tester, ranked: true);
+
+      expect(sectionBody(AdvancedSection.relevance), findsOneWidget);
+      expect(countOf(tester, AdvancedSection.relevance), '1');
+      expect(
+        tester.getTopLeft(sectionHeader(AdvancedSection.relevance)).dy,
+        lessThan(tester.getTopLeft(sectionHeader(AdvancedSection.words)).dy),
+      );
+      expect(
+        [for (final value in RelevancePreset.values) isSelected(tester, 'skylab_rel_preset_${value.name}')],
+        [false, false, true, false, false],
+        reason: 'Balanced is what a new search starts with',
+      );
+      expect(isSelected(tester, 'skylab_rel_limit_auto'), isTrue);
+      expect(preset(null), findsNothing, reason: 'only a search that was saved without a setting can have none');
+      expect(find.text('Between precision and the number of results.'), findsOneWidget);
+      // Counted as a condition of the section, not among the filters on the Apply button.
+      expect(find.descendant(of: applyButton, matching: find.text('Apply')), findsOneWidget);
+    });
+
+    testWidgets('a preset and a limit are chosen independently, and Apply hands back exactly those', (tester) async {
+      await pumpSheet(tester, ranked: true);
+
+      await tapOn(tester, preset(RelevancePreset.veryStrict));
+      expect(find.text('Only what clearly fits. Fewer results, and next to nothing unrelated.'), findsOneWidget);
+      await tapOn(tester, limit('250'));
+      expect(isSelected(tester, 'skylab_rel_preset_veryStrict'), isTrue, reason: 'the limit leaves the preset alone');
+
+      expect(
+        await apply(tester),
+        const AdvancedFilterResult(
+          criteria: AdvancedCriteria.none,
+          sort: SearchSort.automatic,
+          relevance: RelevanceSettings(preset: RelevancePreset.veryStrict, candidateLimit: 250),
+        ),
+      );
+
+      await tapOn(tester, preset(RelevancePreset.broad));
+      await tapOn(tester, limit('none'));
+      expect(
+        (await apply(tester)).relevance,
+        const RelevanceSettings(preset: RelevancePreset.broad, candidateLimit: RelevanceSettings.unlimited),
+      );
+    });
+
+    testWidgets('every limit there is can be chosen, and no other', (tester) async {
+      await pumpSheet(tester, ranked: true);
+
+      expect(
+        [
+          for (final name in ['auto', '25', '50', '100', '250', '500', '1000', '2000', 'none'])
+            tester.widget<ChoiceChip>(limit(name)).label,
+        ].map((label) => (label as Text).data),
+        [
+          'Automatic',
+          'The 25 best matches',
+          'The 50 best matches',
+          'The 100 best matches',
+          'The 250 best matches',
+          'The 500 best matches',
+          'The 1,000 best matches',
+          'The 2,000 best matches',
+          'No limit of my own',
+        ],
+      );
+      expect(find.byType(TextField), findsNothing, reason: 'no limit of one\'s own making');
+    });
+
+    testWidgets('"Unrestricted" cuts nothing, so the section does not count as in use', (tester) async {
+      await pumpSheet(tester, ranked: true, relevance: const RelevanceSettings(preset: RelevancePreset.unrestricted));
+
+      expect(byName('skylab_adv_count_relevance'), findsNothing);
+      await open(tester, AdvancedSection.relevance);
+      expect(isSelected(tester, 'skylab_rel_preset_unrestricted'), isTrue);
+      expect(find.textContaining('Most of it will be unrelated.'), findsOneWidget);
+    });
+
+    testWidgets('a search that is not ranked: the section says so and offers nothing to choose', (tester) async {
+      await pumpSheet(tester, relevance: const RelevanceSettings(preset: RelevancePreset.strict));
+      await open(tester, AdvancedSection.relevance);
+
+      expect(byName('skylab_rel_not_ranked'), findsOneWidget);
+      expect(find.byType(ChoiceChip), findsNothing);
+      expect(makeDefault, findsNothing);
+      // What the search screen holds for the day the search gets a text is handed back untouched.
+      expect((await apply(tester)).relevance, const RelevanceSettings(preset: RelevancePreset.strict));
+    });
+
+    testWidgets('a search saved before there were settings stays without one until one is chosen', (tester) async {
+      await pumpSheet(tester, ranked: true, relevance: null);
+      await open(tester, AdvancedSection.relevance);
+
+      expect(isSelected(tester, 'skylab_rel_preset_asSaved'), isTrue);
+      expect(find.textContaining('This search was saved before relevance settings existed.'), findsOneWidget);
+      expect(limit('auto'), findsNothing, reason: 'no setting, so no limit of a setting');
+      expect(makeDefault, findsNothing);
+      expect(byName('skylab_adv_count_relevance'), findsNothing);
+      expect((await apply(tester)).relevance, isNull, reason: 'opening and applying changes nothing');
+
+      await tapOn(tester, preset(RelevancePreset.strict));
+      expect(limit('auto'), findsOneWidget);
+      expect((await apply(tester)).relevance, const RelevanceSettings(preset: RelevancePreset.strict));
+
+      // And back, as long as the sheet is open.
+      await tapOn(tester, preset(null));
+      expect((await apply(tester)).relevance, isNull);
+    });
+
+    testWidgets('"Use for new searches" stores the setting for this account, and only when asked', (tester) async {
+      final store = MemoryRelevanceDefaultStore();
+      await pumpSheet(
+        tester,
+        ranked: true,
+        extra: [
+          ...overrides(),
+          skylabAccountKeyProvider.overrideWithValue(account),
+          skylabRelevanceDefaultStoreProvider.overrideWithValue(store),
+        ],
+      );
+
+      expect(tester.widget<TextButton>(makeDefault).onPressed, isNull, reason: 'already what new searches start with');
+      await tapOn(tester, preset(RelevancePreset.strict));
+      await tapOn(tester, limit('500'));
+      expect(await store.read(account), isNull, reason: 'choosing is not making it the default');
+
+      await tapOn(tester, makeDefault);
+      const chosen = RelevanceSettings(preset: RelevancePreset.strict, candidateLimit: 500);
+      expect(await store.read(account), chosen);
+      expect(tester.widget<TextButton>(makeDefault).onPressed, isNull);
+      expect(
+        ProviderScope.containerOf(
+          tester.element(find.byType(AdvancedFilterSheet)),
+        ).read(skylabRelevanceDefaultProvider),
+        chosen,
+      );
+    });
+
+    testWidgets('"Reset all" and "Clear" put the relevance back to what new searches start with', (tester) async {
+      const own = RelevanceSettings(preset: RelevancePreset.veryStrict, candidateLimit: 100);
+      final store = MemoryRelevanceDefaultStore();
+      await store.write(account, own);
+      await pumpSheet(
+        tester,
+        ranked: true,
+        relevance: const RelevanceSettings(preset: RelevancePreset.broad),
+        extra: [
+          ...overrides(),
+          skylabAccountKeyProvider.overrideWithValue(account),
+          skylabRelevanceDefaultStoreProvider.overrideWithValue(store),
+        ],
+      );
+      expect(isSelected(tester, 'skylab_rel_preset_broad'), isTrue);
+
+      await tapOn(tester, byName('skylab_adv_reset_all'));
+      expect((await apply(tester)).relevance, own);
+
+      await tapOn(tester, preset(RelevancePreset.balanced));
+      await tapOn(tester, byName('skylab_adv_clear_relevance'));
+      expect((await apply(tester)).relevance, own);
+    });
+
+    testWidgets('lays out on a small phone at the largest text size', (tester) async {
+      await pumpSheet(
+        tester,
+        ranked: true,
+        sort: SearchSort.durationLongest,
+        thenBy: SearchSort.fileName,
+        textScale: 2.5,
+        size: const Size(320, 568),
+      );
+      expect(tester.takeException(), isNull);
+      for (final section in [AdvancedSection.relevance, AdvancedSection.order]) {
+        await tester.ensureVisible(sectionBody(section));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull, reason: section.name);
+      }
+      await tapOn(tester, preset(RelevancePreset.unrestricted));
+      await tapOn(tester, limit('2000'));
+      expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('the second order', () {
+    Finder thenField(SortField? field) => byName('skylab_adv_then_field_${field?.name ?? 'usual'}');
+    String labelOf(WidgetTester tester, Finder chip) => (tester.widget<ChoiceChip>(chip).label as Text).data!;
+
+    testWidgets('there is none to choose while the order is the default', (tester) async {
+      await pumpSheet(tester, ranked: true);
+      await open(tester, AdvancedSection.order);
+
+      expect(thenField(null), findsNothing);
+      expect(byName('skylab_adv_then'), findsNothing);
+    });
+
+    testWidgets('the usual one is the ranking for a ranked search and newest first otherwise', (tester) async {
+      await pumpSheet(tester, ranked: true, sort: SearchSort.durationLongest);
+      expect(labelOf(tester, thenField(null)), 'Best match');
+      expect(isSelected(tester, 'skylab_adv_then_field_usual'), isTrue);
+      expect(thenField(SortField.duration), findsNothing, reason: 'not the field of the first order again');
+      expect(thenField(SortField.automatic), findsNothing);
+
+      await pumpSheet(tester, sort: SearchSort.durationLongest);
+      expect(labelOf(tester, thenField(null)), 'Newest first');
+    });
+
+    testWidgets('a field and its direction are chosen like the first order, and Apply hands them back', (tester) async {
+      await pumpSheet(tester, ranked: true, sort: SearchSort.durationLongest);
+
+      await tapOn(tester, thenField(SortField.fileName));
+      expect(tester.widget<SegmentedButton<bool>>(byName('skylab_adv_then')).selected.single, isFalse);
+      expect((await apply(tester)).thenBy, SearchSort.fileName);
+
+      await tapOn(tester, byName('skylab_adv_then_desc'));
+      final result = await apply(tester);
+      expect(result.sort, SearchSort.durationLongest);
+      expect(result.thenBy, SearchSort.fileNameDescending);
+
+      await tapOn(tester, thenField(null));
+      expect((await apply(tester)).thenBy, isNull);
+    });
+
+    testWidgets('a first order by the same thing, or none, takes the second away', (tester) async {
+      await pumpSheet(tester, sort: SearchSort.durationLongest, thenBy: SearchSort.fileSizeLargest);
+      expect(isSelected(tester, 'skylab_adv_then_field_fileSize'), isTrue);
+
+      await chooseOrder(tester, SearchSort.fileSizeSmallest);
+      expect((await apply(tester)).thenBy, isNull);
+
+      await tapOn(tester, thenField(SortField.rating));
+      await chooseOrder(tester, SearchSort.automatic);
+      final result = await apply(tester);
+      expect(result.sort, SearchSort.automatic);
+      expect(result.thenBy, isNull);
+    });
+  });
+
   group('the form', () {
     test('every condition has a section, and every range belongs to the section of its condition', () {
       for (final key in AdvancedFilterKey.values) {
@@ -2043,7 +2303,7 @@ void main() {
       }
       expect({
         for (final key in AdvancedFilterKey.values) sectionOf(key),
-      }, {...AdvancedSection.values}..remove(AdvancedSection.order));
+      }, {...conditionSections}..remove(AdvancedSection.order));
       for (final input in RangeInput.values) {
         expect(input.section, sectionOf(input.filterKey));
       }
@@ -2061,7 +2321,8 @@ void main() {
       expect(reading.sort, SearchSort.takenOldest);
       expect(
         [for (final section in AdvancedSection.values) reading.activeIn(section)],
-        [2, 4, 2, 5, 4, 5, 1, 3, 8, 7, 1],
+        // "Search relevance" first: nothing, because this is not a ranked search.
+        [0, 2, 4, 2, 5, 4, 5, 1, 3, 8, 7, 1],
       );
     });
 

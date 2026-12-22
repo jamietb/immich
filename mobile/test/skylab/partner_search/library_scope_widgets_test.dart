@@ -1280,6 +1280,9 @@ void main() {
               limits: const ScopedSearchLimits(minMatches: 5, maxMetadataPages: 2, maxSmartPages: 2),
             ),
           ),
+          // The search as it was before SL-005, which a search saved then still is. The search
+          // screen with a relevance setting: test/skylab/relevance/relevance_search_page_test.dart.
+          skylabRankedSearchServiceProvider.overrideWithValue(null),
         ]),
       );
       if (smartSearch) {
@@ -1299,7 +1302,12 @@ void main() {
       await pumpInOneScope(
         tester,
         const SizedBox.shrink(),
-        fixture.overrides([skylabScopedSearchServiceProvider.overrideWithValue(ScopedSearchService(server.fetch))]),
+        fixture.overrides([
+          skylabScopedSearchServiceProvider.overrideWithValue(ScopedSearchService(server.fetch)),
+          // The search as it was before SL-005, which a search saved then still is. The search
+          // screen with a relevance setting: test/skylab/relevance/relevance_search_page_test.dart.
+          skylabRankedSearchServiceProvider.overrideWithValue(null),
+        ]),
       );
     }
 

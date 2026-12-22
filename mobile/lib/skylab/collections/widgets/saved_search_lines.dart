@@ -43,7 +43,9 @@ class _Section {
 /// The definition ([query] and [libraries]) as sections of plain lines.
 ///
 /// Sections: `search`, `libraries`, `albums` (only when albums are named),
-/// `filters` (only when there are advanced filters), `order` and `limits`.
+/// `filters` (only when there are advanced filters), `relevance` (only for a
+/// search the server ranks), `order`, `excluded` (only when assets were taken
+/// out by hand) and `limits`.
 /// [trailing] sections are put after them, in the same style.
 class SavedSearchLines extends ConsumerWidget {
   const SavedSearchLines({super.key, required this.query, required this.libraries, this.trailing = const {}});
@@ -105,7 +107,20 @@ class SavedSearchLines extends ConsumerWidget {
         _Section('filters', t.skylab_lines_filters(count: filters.length), [
           for (final filter in filters) _Line(filter),
         ]),
-      _Section('order', t.skylab_lines_order, [_Line(describeQueryOrder(context, query))]),
+      if (describeQueryRelevance(context, query) case final relevance?)
+        _Section('relevance', t.skylab_rel_section, [
+          _Line(relevance),
+          if (query.relevance == null) _Line(t.skylab_rel_legacy_note, indented: true),
+        ]),
+      _Section('order', t.skylab_lines_order, [
+        _Line(describeQueryOrder(context, query)),
+        if (describeQueryThenBy(context, query) case final thenBy?) _Line(thenBy),
+      ]),
+      if (query.excluded.isNotEmpty)
+        _Section('excluded', t.skylab_exclude_from_search, [
+          _Line(t.skylab_summary_excluded(count: query.excluded.length)),
+          _Line(t.skylab_exclude_from_search_note, indented: true),
+        ]),
       if (limits.isNotEmpty) _Section('limits', t.skylab_lines_limits, [for (final limit in limits) _Line(limit)]),
       for (final (index, MapEntry(key: title, value: line)) in trailing.entries.indexed)
         _Section('extra_$index', title, [_Line(line)]),

@@ -9,13 +9,13 @@ other, and the whole search can be saved as a smart collection
 ## What the user sees
 
 - **Advanced chip** in the filter row. It shows the number of active filters.
-- **Advanced filters sheet**: collapsible sections (Words, People, Date and time, Location, Media
-  type, Image properties, Video properties, File properties, Camera and EXIF, Albums and
-  organisation, Order and relevance), each with *Clear*; *Reset all* and *Apply* at the bottom.
+- **Advanced filters sheet**: collapsible sections (Search relevance, Words, People, Date and
+  time, Location, Media type, Image properties, Video properties, File properties, Camera and
+  EXIF, Albums and organisation, Order), each with *Clear*; *Reset all* and *Apply* at the bottom.
   Things Immich v4.0.1 cannot do are listed as disabled rows with the reason, never as controls.
 - **Active filter chips** under the filter row, each removable on its own.
 - **Result count** when it is exact, and plain notes when it is not: "not everything was checked
-  yet", "sorted among the 1,500 best matches", "not included: ‹library›".
+  yet", "Relevance: Balanced · 31 results of 31 candidates looked at", "not included: ‹library›".
 - **Save search** next to the count.
 
 A simple search needs none of this: with no advanced filter and all libraries the app sends
@@ -50,6 +50,7 @@ One place, `SkylabSearchExecutor`, plans every search (search screen and smart c
 | **Server, as upstream** | No fork feature in use: all libraries, no advanced filter, default order | The request upstream sends, one page at a time. Nothing is filtered on the device. |
 | **Device** | The search has no part that needs the server, and a fork feature is in use | One SQL query on the app's database with every condition and the allowed owners. Exact count. Pages of 500. Works offline. |
 | **Server candidates, checked on the device** | Smart text, "similar photos", text recognition or tags are part of the search | The server is asked page by page, in its own order; when the search is limited to one album, about that album only. Each page is filtered by owner and, when there are advanced filters, checked against the database in one query. Scanning continues until a screenful is found, the server runs out, or the budget is spent (4 smart pages of 500, or 5 other pages of 1,000). The screen then says how many results were checked and offers *Keep searching*. A search with an order of its own is not shown page by page: it is fetched as a whole first (see "Order and relevance"). |
+| **The server's ranking, cut by relevance** (SL-005) | Smart text or "similar photos", with a relevance setting: every new search, and every search saved since release 4.0.1-002 | The server ranks the assets the search covers (albums, type, place, camera, people, dates and rating are part of the request); the app reads the ranking best match first, checks owners and the remaining conditions against the database, and ends the results where the relevance setting says they stop fitting the search, or at the candidate limit. An order then orders exactly those. See [search-relevance.md](search-relevance.md). |
 
 Rules the code enforces:
 
@@ -194,13 +195,14 @@ Searching never changes an album, a tag, a rating or any other data.
   want assets that are in *all* of them, so it is asked about everything and the albums are
   checked on the device, within the usual scan budget.
 
-### Order and relevance
+### Order
 
-An order is a field and a direction:
+An order is a field and a direction, and optionally a second one (*Then by*) for results the
+first leaves equal:
 
 | Field | Directions | Notes |
 |---|---|---|
-| Default | – | Best match first for a smart search, newest first otherwise. |
+| Default | – | Best match first for a smart search, newest first otherwise. As a second order: best match first for a smart search with a relevance setting, newest first otherwise. |
 | Date taken | newest / oldest first | By the day the timeline shows, then by the moment. |
 | Date uploaded | newest / oldest first | |
 | Date modified | newest / oldest first | The file's own modification time (see "Date and time"). |
@@ -214,20 +216,25 @@ Rules that hold for every field:
 
 - An asset that has **no value** for the field (no rating, unknown size, a photo when ordering by
   duration) comes **after all assets that have one, in both directions**.
-- Equal assets go newest first, then by ID. The order is therefore total: paging never repeats or
-  drops an asset.
+- Equal assets go by the second order when one was chosen, then (for a smart search with a
+  relevance setting) best match first, then newest first, then by ID. The order is therefore
+  total: paging never repeats or drops an asset.
 
 | Search | Support | What the order covers |
 |---|---|---|
 | Answered by the device (no smart text, text in pictures or tags) | Full | **Everything that matches.** The database returns the results in that order, page by page, so the longest video is first even when it is the oldest asset of the library. |
 | Text in pictures, tags | Full, up to a limit | **Everything that matches.** The server returns these in its own order (newest first), so the app fetches all of them first (pages of 1,000), puts them in order once and only then shows them. A result of more than 20,000 stops there; the screen says so and *Keep searching* goes on. File size, rating and modification time, which a search result does not carry, are read from the device's database. |
-| Smart search, "similar photos" | Limited | **The 1,500 best matches.** The server ranks every asset for a text and returns no score, so "all matches" does not exist. The app fetches the 1,500 best matches (counted after the libraries and the advanced filters; three requests of 500), puts them in order once and shows them, with the note "Sorted among the 1,500 best matches, not among everything". Scrolling never fetches more. At the end of the list *Include more matches* fetches the next 1,500 and orders the whole again, because it was asked for. |
-| Minimum relevance | No | Immich v4.0.1 never returns a relevance score: the distance is used for ordering inside the server only. The app does not invent one. |
+| Smart search, "similar photos", with a relevance setting (SL-005) | Full, for what qualifies | **The results that qualify, and no others.** The search is cut where its results stop being relevant (or at its candidate limit) before the order is applied; the order then covers exactly what is shown, with the note "Sorted among these results only: the order added none". Changing the order asks the server nothing. [search-relevance.md](search-relevance.md). |
+| Smart search, "similar photos", saved before release 4.0.1-002 (no relevance setting) | Limited | **The 1,500 best matches.** The server ranks every asset for a text and returns no score, so "all matches" does not exist. The app fetches the 1,500 best matches (counted after the libraries and the advanced filters; three requests of 500), puts them in order once and shows them, with the note "Sorted among the 1,500 best matches, not among everything". Scrolling never fetches more. At the end of the list *Include more matches* fetches the next 1,500 and orders the whole again, because it was asked for. |
+| Relevance | Presets, not a number | Immich v4.0.1 returns no score with a result. The app does not show or ask for one; it places the cut by comparing distances with the bulk of the same query (Very strict, Strict, Balanced, Broad, Unrestricted). [search-relevance.md](search-relevance.md). |
 
-Why smart search cannot do better: it ranks *every* asset and has no cut-off. "The longest of the
-cat videos" therefore has no exact meaning; what the app can give is "the longest among the N
-best matches". N is 1,500 until the user asks for more (the owner's choice, 11 December 2026). Limiting the search to one album makes
-those the best matches of the album.
+Smart search ranks *every* asset and has no cut-off of its own, so "the longest of the cat
+videos" has no exact meaning. Until release 4.0.1-001 the app gave "the longest among the 1,500
+best matches", which for a small set (the videos of a library, say) is everything there is,
+whatever it shows: the fault SL-005 fixes. A search now ends where its results stop being
+relevant, and the order is an order of those. The 1,500 remain for a search that was saved
+before and has no relevance setting (*Include more matches* then fetches the next 1,500);
+it keeps behaving as it was saved until it is edited.
 
 **Never piece by piece.** An order is only right over everything it is applied to. Release 003
 fetched a screenful of a server search, ordered it, and sorted every further page in as the list

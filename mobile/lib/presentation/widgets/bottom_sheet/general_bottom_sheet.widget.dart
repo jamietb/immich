@@ -24,7 +24,10 @@ import 'package:immich_mobile/widgets/common/immich_toast.dart';
 
 class GeneralBottomSheet extends ConsumerStatefulWidget {
   final double? minChildSize;
-  const GeneralBottomSheet({super.key, this.minChildSize});
+
+  // SKYLAB(SL-005): actions of the screen the sheet is on; they come before upstream's own
+  final List<ActionColumnButton> skylabActions;
+  const GeneralBottomSheet({super.key, this.minChildSize, this.skylabActions = const []});
 
   @override
   ConsumerState<GeneralBottomSheet> createState() => _GeneralBottomSheetState();
@@ -43,6 +46,12 @@ class _GeneralBottomSheetState extends ConsumerState<GeneralBottomSheet> {
     sheetController.dispose();
     super.dispose();
   }
+
+  // SKYLAB(SL-005)
+  List<ActionColumnButton> _withSkylabActions(List<ActionColumnButton> actions) => [
+    ...widget.skylabActions,
+    ...actions,
+  ];
 
   @override
   Widget build(BuildContext context) {
@@ -75,7 +84,7 @@ class _GeneralBottomSheetState extends ConsumerState<GeneralBottomSheet> {
       minChildSize: widget.minChildSize,
       maxChildSize: 0.85,
       shouldCloseOnMinExtent: false,
-      actions: const <ActionColumnButton>[
+      actions: _withSkylabActions(const <ActionColumnButton>[
         .new(action: AssetDebugAction(source: .timeline)),
         .new(action: ShareAction(source: .timeline)),
         .new(action: ShareLinkAction(source: .timeline)),
@@ -90,7 +99,7 @@ class _GeneralBottomSheetState extends ConsumerState<GeneralBottomSheet> {
         .new(action: StackAction(source: .timeline)),
         .new(action: CleanupLocalAction(source: .timeline)),
         .new(action: UploadAction(source: .timeline)),
-      ],
+      ]),
       slivers: [
         const AddToAlbumHeader(),
         AlbumSelector(onAlbumSelected: addToAlbum, onKeyboardExpanded: onKeyboardExpand),

@@ -23,6 +23,7 @@ mobile/lib/presentation/pages/recently_taken.page.dart
 mobile/lib/presentation/pages/search/paginated_search.provider.dart
 mobile/lib/presentation/pages/search/search.page.dart
 mobile/lib/presentation/pages/video.page.dart
+mobile/lib/presentation/widgets/bottom_sheet/general_bottom_sheet.widget.dart
 mobile/lib/presentation/widgets/bottom_sheet/map_bottom_sheet.widget.dart
 mobile/lib/presentation/widgets/images/thumbnail_tile.widget.dart
 mobile/lib/providers/auth.provider.dart

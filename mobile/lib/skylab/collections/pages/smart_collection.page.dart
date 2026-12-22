@@ -30,6 +30,7 @@ import 'package:immich_mobile/skylab/partner_search/library_scope.model.dart';
 import 'package:immich_mobile/skylab/partner_search/library_scope.provider.dart';
 import 'package:immich_mobile/skylab/partner_search/widgets/library_scope_picker.dart';
 import 'package:immich_mobile/skylab/partner_search/widgets/scoped_search_status.dart';
+import 'package:immich_mobile/skylab/relevance/relevance_labels.dart';
 import 'package:immich_mobile/skylab/search/advanced_filter_labels.dart';
 import 'package:immich_mobile/skylab/search/search.providers.dart';
 import 'package:immich_mobile/skylab/search/search_results.controller.dart';
@@ -288,7 +289,10 @@ class _Header extends ConsumerWidget {
             ? t.skylab_collection_status_no_libraries_app
             : t.skylab_collection_status_no_libraries_fixed,
       if (status.hasFailed) t.skylab_collection_status_failed,
-      if (status.isIncomplete) t.skylab_collection_status_partial(count: status.scanned),
+      if (status.isAtCandidateLimit)
+        t.skylab_rel_limit_reached(count: status.relevance!.candidates)
+      else if (status.isIncomplete)
+        t.skylab_collection_status_partial(count: status.scanned),
       if (status.uncoveredOwnerIds.isNotEmpty)
         t.skylab_collection_status_uncovered(
           libraries: libraryNames(context, status.uncoveredOwnerIds, directory: directory),
@@ -299,6 +303,8 @@ class _Header extends ConsumerWidget {
     final notCovered = status.albumAssetsNotCovered;
     // Not problems, but things to know about how the results came about.
     final remarks = [
+      if (relevanceSummary(context, status) case final summary?) ('relevance', summary),
+      if (status.relevance?.approximateBoundary ?? false) ('relevance_approximate', t.skylab_rel_approximate),
       if (sortedCoverageNote(context, status) case final coverage?) ('sorted', coverage),
       // With nothing found there is nothing that could be in the wrong order.
       if (status.sortUnavailable && results.assets.isNotEmpty) ('sort_unavailable', t.skylab_search_sort_unavailable),
@@ -453,10 +459,25 @@ class _NoResults extends StatelessWidget {
       );
       actionLabel = t.skylab_collection_edit_search;
       onAction = onEdit;
+    } else if (status.referenceUnavailable) {
+      messageKind = const Key('skylab_search_reference_gone');
+      icon = Icons.image_not_supported_outlined;
+      message = t.skylab_similar_unavailable;
+      actionLabel = t.skylab_collection_edit_search;
+      onAction = onEdit;
+    } else if (status.nothingQualifies) {
+      // The saved setting is not loosened by the app: changing it is an edit of the search.
+      messageKind = const Key('skylab_search_none_qualify');
+      icon = Icons.track_changes_rounded;
+      message = t.skylab_rel_none_qualify(preset: describePreset(context, status.relevance!.settings.preset));
+      actionLabel = t.skylab_collection_edit_search;
+      onAction = onEdit;
     } else if (status.isIncomplete) {
       icon = Icons.manage_search_rounded;
-      message = t.skylab_collection_empty_partial;
-      actionLabel = t.skylab_collection_keep_searching;
+      message = status.isAtCandidateLimit
+          ? t.skylab_rel_limit_reached(count: status.relevance!.candidates)
+          : t.skylab_collection_empty_partial;
+      actionLabel = status.isAtCandidateLimit ? t.skylab_rel_look_further : t.skylab_collection_keep_searching;
       onAction = onContinue;
     } else {
       icon = Icons.search_off_rounded;

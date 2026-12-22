@@ -9,10 +9,13 @@ import 'package:immich_mobile/presentation/widgets/timeline/timeline.widget.dart
 import 'package:immich_mobile/skylab/collections/pages/smart_collection.page.dart';
 import 'package:immich_mobile/skylab/collections/pages/smart_collections.page.dart';
 import 'package:immich_mobile/skylab/collections/smart_collection.model.dart';
+import 'package:immich_mobile/skylab/collections/smart_collections.provider.dart';
 import 'package:immich_mobile/skylab/partner_search/library_scope.model.dart';
 import 'package:immich_mobile/skylab/partner_search/library_scope.provider.dart';
 import 'package:immich_mobile/skylab/partner_search/scoped_search.service.dart';
 import 'package:immich_mobile/skylab/partner_search/widgets/library_scope_picker.dart';
+import 'package:immich_mobile/skylab/relevance/ranked_search.service.dart';
+import 'package:immich_mobile/skylab/relevance/relevance_settings.dart';
 import 'package:immich_mobile/skylab/search/advanced_criteria.dart';
 import 'package:immich_mobile/skylab/search/search_executor.dart';
 import 'package:immich_mobile/skylab/search/skylab_query.dart';
@@ -682,6 +685,145 @@ void main() {
 
       expect(tester.takeException(), isNull);
       expect(albumNote, findsOneWidget);
+    });
+  });
+
+  group('a smart search with a relevance setting (SL-005)', () {
+    const strict = RelevanceSettings(preset: RelevancePreset.strict, candidateLimit: 25);
+    final motorbikes = collection(
+      id: 'c-1',
+      name: 'Motorbike videos',
+      query: SkylabQuery(
+        base: emptySearchFilter().copyWith(context: 'a motorbike'),
+        sort: SearchSort.durationLongest,
+        relevance: strict,
+      ),
+    );
+
+    /// What the relevance engine answers: [assets], and how the search was cut.
+    SearchBatch ranked(
+      List<RemoteAsset> assets, {
+      RankedStop stop = RankedStop.boundary,
+      int? candidates,
+      bool bestMatchTooWeak = false,
+      SearchCursor? next,
+    }) => SearchBatch(
+      assets: assets,
+      next: next,
+      kind: SearchPlanKind.server,
+      stop: stop == RankedStop.limit ? ScopedSearchStop.budget : ScopedSearchStop.exhausted,
+      scanned: candidates ?? assets.length,
+      replaces: true,
+      whole: true,
+      ranks: {for (final (index, asset) in assets.indexed) asset.id: index + 1},
+      relevance: RelevanceReport(
+        settings: strict,
+        evidence: RelevanceEvidence.distance,
+        stop: stop,
+        scanned: candidates ?? assets.length,
+        candidates: candidates ?? assets.length,
+        limit: 25,
+        bestMatchTooWeak: bestMatchTooWeak,
+      ),
+    );
+
+    testWidgets('says its setting, how many qualified, and that the order added none', (tester) async {
+      await app.seed([motorbikes]);
+      app.executor.answer = (_) => ranked(remoteAssets(3));
+
+      await pumpPage(tester);
+
+      expect(find.byType(ThumbnailTile), findsNWidgets(3));
+      expect(find.textContaining('Relevance: Strict, at most the 25 best matches'), findsOneWidget);
+      expect(
+        find.textContaining('Relevance: Strict · 3 results of 3 candidates looked at · Weaker matches follow'),
+        findsOneWidget,
+      );
+      expect(find.text('Sorted among these results only: the order added none.'), findsOneWidget);
+      expect(find.byKey(const Key('skylab_search_incomplete')), findsNothing);
+      expect(find.byKey(const Key('skylab_search_best_matches')), findsNothing, reason: 'not "the 1,500 best matches"');
+    });
+
+    testWidgets('stopped at its candidate limit: says so, and looks further only when asked', (tester) async {
+      await app.seed([motorbikes]);
+      app.executor.answer = (call) => call.cursor == null
+          ? ranked(
+              remoteAssets(25),
+              stop: RankedStop.limit,
+              next: const SearchCursor(SearchPlanKind.server, 1, limit: 50),
+            )
+          : ranked(remoteAssets(30));
+
+      await pumpPage(tester);
+
+      expect(tester.widget<Text>(status).data, contains('25 candidates were looked at, which is the limit'));
+      await tester.drag(grid, const Offset(0, -300));
+      await settle(tester);
+      expect(app.executor.calls, hasLength(1), reason: 'the end of the list is not a request for more');
+
+      final more = find.byKey(const Key('skylab_search_status_action'), skipOffstage: false);
+      expect(find.descendant(of: more, matching: find.text('Look at more', skipOffstage: false)), findsOneWidget);
+      tester.widget<FilledButton>(more).onPressed!();
+      await settle(tester);
+
+      expect(app.executor.calls.last.cursor, const SearchCursor(SearchPlanKind.server, 1, limit: 50));
+      expect(tester.container.read(smartCollectionResultsProvider('c-1')).assets, hasLength(30));
+      expect(status, findsNothing);
+    });
+
+    testWidgets('nothing fits closely enough: says so; changing the setting is an edit of the search', (tester) async {
+      await app.seed([motorbikes]);
+      app.executor.answer = (_) => ranked(const [], bestMatchTooWeak: true);
+
+      await pumpPage(tester);
+
+      expect(find.byKey(const Key('skylab_search_none_qualify')), findsOneWidget);
+      expect(textOf(tester, 'skylab_collection_empty_message'), contains('Nothing fits closely enough for "Strict"'));
+      expect(find.descendant(of: emptyAction, matching: find.text('Edit search')), findsOneWidget);
+      expect(app.executor.calls, hasLength(1), reason: 'not broadened by the app');
+      expect((await app.stored()).single.query.relevance, strict, reason: 'the saved setting is untouched');
+    });
+
+    testWidgets('pulling down asks the server again; opening the page does not insist on it', (tester) async {
+      await app.seed([motorbikes]);
+      app.executor.answer = (_) => ranked(remoteAssets(3));
+      await pumpPage(tester);
+      expect(app.executor.calls.single.fresh, isFalse);
+
+      await tester.fling(grid, const Offset(0, 400), 1000);
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      await settle(tester);
+
+      expect(app.executor.calls, hasLength(2));
+      expect(app.executor.calls.last.fresh, isTrue);
+    });
+
+    testWidgets('a picture that is gone is said to be gone', (tester) async {
+      await app.seed([
+        collection(
+          id: 'c-1',
+          name: 'Like the harbour',
+          query: SkylabQuery(
+            base: emptySearchFilter().copyWith(assetId: 'gone'),
+            relevance: strict,
+          ),
+        ),
+      ]);
+      app.executor.answer = (_) => const SearchBatch(
+        assets: [],
+        next: null,
+        kind: SearchPlanKind.server,
+        stop: ScopedSearchStop.exhausted,
+        replaces: true,
+        whole: true,
+        referenceUnavailable: true,
+      );
+
+      await pumpPage(tester);
+
+      expect(find.byKey(const Key('skylab_search_reference_gone')), findsOneWidget);
+      expect(textOf(tester, 'skylab_collection_empty_message'), contains('is no longer available'));
     });
   });
 

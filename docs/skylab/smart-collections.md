@@ -48,7 +48,9 @@ One definition, the same one the search screen works with (`SkylabQuery` plus th
 | Search text and how it is matched (smart search, file name, description, text in pictures), and upstream's own filters (people, place, camera, date, type, rating, display) | Yes | – |
 | Libraries | Optional | The saved search follows whatever libraries the app shows when it is opened. |
 | Advanced filters: every filter of the Advanced sheet, with its exact meaning (any / all / none, ranges, relative dates as rules, albums by ID) | Optional; ticked when the search has any | The saved search has no advanced filter. |
-| Order: field and direction | Optional; ticked when an order was chosen | The default of that kind of search: best match first for smart search, newest first otherwise. |
+| Order: field and direction, and the second order (*Then by*) when one was chosen | Optional; ticked when an order was chosen | The default of that kind of search: best match first for smart search, newest first otherwise. |
+| Relevance of a smart search or a search by picture (SL-005): the preset and the candidate limit | Yes, for a search the server ranks | A search that is not ranked has none. A search saved before release 4.0.1-002 has none either, and keeps none until it is edited: see [search-relevance.md](search-relevance.md#saved-searches). |
+| Assets taken out of the results by hand (SL-005), by ID, at most 500 | Yes, when there are any | – |
 
 - A part that is left out is not stored at all. Opening the saved search later takes nothing
   from whatever search was on screen before: no stray filter, no leftover order.
@@ -76,13 +78,16 @@ album. The rules are those of every search ([advanced-search.md](advanced-search
 
 ### Order
 
-Any field in either direction (the table is in
-[advanced-search.md](advanced-search.md#order-and-relevance)). For a search the device answers,
-the order covers everything that matches, across all pages: "videos of this album, longest
-first" starts with the longest video even when it is the oldest asset of the library. For a
-smart search the order covers its 1,500 best matches, which are all fetched before anything is
-shown; more are included when the user asks at the end of the list, never by scrolling. The
-screen says so.
+Any field in either direction, and a second one for results the first leaves equal (the table
+is in [advanced-search.md](advanced-search.md#order)). For a search the device answers, the
+order covers everything that matches, across all pages: "videos of this album, longest first"
+starts with the longest video even when it is the oldest asset of the library. For a smart
+search with a relevance setting the order covers exactly the results that qualify: "motorbike
+videos, longest first" is the motorbike videos by length, and no other video
+([search-relevance.md](search-relevance.md)). A smart search saved before release 4.0.1-002 has
+no setting; its order covers its 1,500 best matches, which are all fetched before anything is
+shown, and more are included when the user asks at the end of the list, never by scrolling.
+The screen says which of the two it is.
 
 ### The save dialog
 
@@ -111,10 +116,13 @@ Shown under *Details* and in the save dialog's full list, from the search itself
 |---|---|
 | Filters and an order only, or file name / description text, within chosen libraries or with any advanced filter or order | Answered from this device: complete, with an exact count, and also offline. |
 | The same with all libraries and no advanced filter or order | The server answers it page by page, as in the official app; it needs a connection. |
-| Smart search | It ranks everything and has no cut-off: the results are the best matches, not a complete list. |
-| Smart search with an order | The order is applied to the 1,500 best matches, not to everything. They are all fetched before anything is shown; more can be included from the results. |
-| Smart search in one album | It covers the user's library and the partners shown in the timeline; what other members added is not searched, and the screen says how much that is. |
-| Smart search in several albums | The server is asked about everything and the albums are checked on the device, within a limit. |
+| Smart search with a relevance setting | It ranks the whole library and has no cut-off of its own; the results end where, by the setting, they stop fitting the search. That is an estimate: something that fits can be left out, and something unrelated can get in. |
+| The same with an order | The order is applied to the results that qualify, and adds none. |
+| Smart search set to "Unrestricted" | These are its best matches as far as the limit goes, whatever they show. |
+| Smart search saved before release 4.0.1-002 (no setting) | It ranks everything and has no cut-off: the results are the best matches, not a complete list. |
+| The same with an order | The order is applied to the 1,500 best matches, not to everything. They are all fetched before anything is shown; more can be included from the results. |
+| The same in one album | It covers the user's library and the partners shown in the timeline; what other members added is not searched, and the screen says how much that is. |
+| The same in several albums | The server is asked about everything and the albums are checked on the device, within a limit. |
 | Text in pictures, tags | Searched by the server page by page, within a limit. With an order, the results are fetched completely before they are shown; a very large result stops at a limit and says so. |
 
 ## What can be saved
@@ -203,6 +211,16 @@ smart and text-recognition searches cannot cover them (a server rule) and the co
   as release 002 wrote it, and a test reads it and writes it back unchanged. A build that does
   not know an order leaves that one saved search alone (see "Strictness") instead of showing it
   in another order.
+- **Release 4.0.1-002 added three optional parts to `query`** and changed nothing else:
+  `"relevance": {"preset": "strict", "candidates": 250}` (presets `veryStrict`, `strict`,
+  `balanced`, `broad`, `unrestricted`; `candidates` one of 25, 50, 100, 250, 500, 1000, 2000,
+  0 for "no limit of my own", absent for automatic), `"thenBy": "<an order>"` and
+  `"excluded": ["<asset id>", …]`. A search without them is stored exactly as before and the
+  file version is still 1: the fixtures of release 002 are still read and written back
+  unchanged, and `fixtures/store_v1_release_4.0.1-002.json` and
+  `fixtures/export_v1_release_4.0.1-002.json` are files as this release writes them. A build
+  from before leaves a search that has one of these parts alone, as it does with an order it
+  does not know.
 - **Versioning.** The file carries a version. A file from a newer version of the app is left
   exactly as it is and nothing is written until the app is updated. A file that is not valid is
   renamed to `smart_collections.json.corrupt-<timestamp>` and a fresh one is started. One invalid

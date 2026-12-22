@@ -161,7 +161,7 @@ SearchBatch failedBatch() => SearchBatch(
   error: Exception('offline'),
 );
 
-typedef ExecutorCall = ({SkylabQuery query, ResolvedLibraryScope scope, SearchCursor? cursor});
+typedef ExecutorCall = ({SkylabQuery query, ResolvedLibraryScope scope, SearchCursor? cursor, bool fresh});
 
 /// Stands in for the search engine: records what it was asked and answers with
 /// whatever the test decides.
@@ -181,13 +181,17 @@ class FakeSearchExecutor implements SkylabSearchExecutor {
   SearchPlanKind planFor(SkylabQuery query, ResolvedLibraryScope scope) => SearchPlanKind.local;
 
   @override
+  bool usesRelevance(SkylabQuery query) => query.effectiveRelevance != null;
+
+  @override
   Future<SearchBatch> fetch({
     required SkylabQuery query,
     required ResolvedLibraryScope scope,
     SearchCursor? cursor,
     bool Function()? isCancelled,
+    bool fresh = false,
   }) async {
-    final call = (query: query, scope: scope, cursor: cursor);
+    final call = (query: query, scope: scope, cursor: cursor, fresh: fresh);
     calls.add(call);
     await gate?.future;
     if (isCancelled?.call() ?? false) {

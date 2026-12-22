@@ -24,6 +24,19 @@ def timeline_total(**query) -> int:
 
 outgoing = [share["sharedWith"] for share in manifest["partners"] if share["sharedBy"] == "owner"]
 
+# The labelled photographs of seed_relevance.py, for relevance_ui_test.dart: which asset shows
+# what, and how long each video is. Written next to the expectations; the app reads it there.
+relevance = manifest.get("relevance")
+relevance_path = common.STATE_DIR / "relevance.json"
+if relevance:
+    relevance_path.write_text(json.dumps({
+        "clipModel": relevance["clipModel"],
+        "assets": {
+            asset["id"]: {key: asset[key] for key in ("name", "category", "kind", "durationMs")}
+            for asset in relevance["assets"]
+        },
+    }))
+
 print(json.dumps({
     "SKYLAB_E2E_SERVER": manifest["server"]["url"],
     "SKYLAB_E2E_EMAIL": users["owner"]["email"],
@@ -45,4 +58,10 @@ print(json.dumps({
     "SKYLAB_E2E_ALEX_API_KEY": users["alex"]["apiKey"],
     # The user's own key, for a change the user makes somewhere else (upgrade_ui_test.dart).
     "SKYLAB_E2E_OWNER_API_KEY": users["owner"]["apiKey"],
+    # The account that holds the labelled photographs (relevance_ui_test.dart), when it was seeded.
+    **({
+        "SKYLAB_E2E_RELEVANCE": str(relevance_path),
+        "SKYLAB_E2E_RELEVANCE_EMAIL": users[relevance["user"]]["email"],
+        "SKYLAB_E2E_RELEVANCE_PASSWORD": users[relevance["user"]]["password"],
+    } if relevance else {}),
 }, indent=2))

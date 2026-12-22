@@ -10,12 +10,26 @@
 // [InputError], which the sheet puts into words.
 
 import 'package:flutter/widgets.dart';
+import 'package:immich_mobile/skylab/relevance/relevance_settings.dart';
 import 'package:immich_mobile/skylab/search/advanced_criteria.dart';
 import 'package:immich_mobile/skylab/search/advanced_filter_labels.dart';
 import 'package:immich_mobile/skylab/search/skylab_query.dart';
 
 /// The sections of the filter sheet, in the order they are shown.
-enum AdvancedSection { words, people, dates, location, mediaType, image, video, file, camera, organisation, order }
+enum AdvancedSection {
+  relevance,
+  words,
+  people,
+  dates,
+  location,
+  mediaType,
+  image,
+  video,
+  file,
+  camera,
+  organisation,
+  order,
+}
 
 /// The section a condition is edited in. Exhaustive on purpose: a new
 /// [AdvancedFilterKey] does not compile until it has a home.
@@ -214,10 +228,27 @@ class AdvancedFormReading {
   /// Every condition that can be used. Fields that cannot be read are left out.
   final AdvancedCriteria criteria;
   final SearchSort sort;
+
+  /// The order among results [sort] leaves equal. Null: the usual one.
+  final SearchSort? thenBy;
+
+  /// Where the results of a ranked search end. Null: nowhere (a search saved before SL-005).
+  final RelevanceSettings? relevance;
   final Map<RangeInput, RangeReading> ranges;
   final NearReading near;
 
-  const AdvancedFormReading({required this.criteria, required this.sort, required this.ranges, required this.near});
+  const AdvancedFormReading({
+    required this.criteria,
+    required this.sort,
+    required this.ranges,
+    required this.near,
+    this.thenBy,
+    this.relevance,
+    this.ranked = false,
+  });
+
+  /// The server ranks the results of the search: only then does [relevance] say anything.
+  final bool ranked;
 
   Set<AdvancedSection> get invalidSections => {
     for (final entry in ranges.entries)
@@ -227,10 +258,14 @@ class AdvancedFormReading {
 
   bool get isValid => invalidSections.isEmpty;
 
-  /// How many conditions of [section] are switched on. The order counts as one when it is not the default.
-  int activeIn(AdvancedSection section) => section == AdvancedSection.order
-      ? (sort == SearchSort.automatic ? 0 : 1)
-      : criteria.active.where((filter) => sectionOf(filter.key) == section).length;
+  /// How many conditions of [section] are switched on. The order counts as one when it is not
+  /// the default, and so does the relevance setting of a ranked search when it cuts anything.
+  int activeIn(AdvancedSection section) => switch (section) {
+    AdvancedSection.order => sort == SearchSort.automatic ? 0 : 1,
+    AdvancedSection.relevance =>
+      !ranked || relevance == null || relevance!.preset == RelevancePreset.unrestricted ? 0 : 1,
+    _ => criteria.active.where((filter) => sectionOf(filter.key) == section).length,
+  };
 }
 
 final _digits = RegExp(r'^(?:\d+[.,]?\d*|[.,]\d+)$');
@@ -272,7 +307,14 @@ double? _parse(String text, NumberSyntax syntax) {
 double _tidy(double value) => (value * 1e6).round() / 1e6;
 
 class AdvancedFilterForm extends ChangeNotifier {
-  AdvancedFilterForm({required AdvancedCriteria criteria, required this._sort}) : _choices = criteria {
+  AdvancedFilterForm({
+    required AdvancedCriteria criteria,
+    required this._sort,
+    this._thenBy,
+    this._relevance,
+    this._relevanceWhenReset,
+    this.ranked = false,
+  }) : _choices = criteria {
     includeText.addListener(notifyListeners);
     excludeText.addListener(notifyListeners);
     _show(criteria);
@@ -282,6 +324,15 @@ class AdvancedFilterForm extends ChangeNotifier {
   /// opened with; the fields hold their current state.
   AdvancedCriteria _choices;
   SearchSort _sort;
+  SearchSort? _thenBy;
+  RelevanceSettings? _relevance;
+
+  /// What "reset" puts the relevance back to: the person's default for new searches, as it is
+  /// at that moment. Without it a reset leaves the relevance alone.
+  final RelevanceSettings Function()? _relevanceWhenReset;
+
+  /// The server ranks the results of the search the form is for.
+  final bool ranked;
   DurationUnit _durationUnit = DurationUnit.seconds;
 
   /// A word that is typed but not yet added to the list. It counts: pressing
@@ -306,6 +357,24 @@ class AdvancedFilterForm extends ChangeNotifier {
 
   set sort(SearchSort value) {
     _sort = value;
+    // A second order by the same field, or after "automatic", says nothing.
+    if (value == SearchSort.automatic || _thenBy?.field == value.field) {
+      _thenBy = null;
+    }
+    notifyListeners();
+  }
+
+  SearchSort? get thenBy => _thenBy;
+
+  set thenBy(SearchSort? value) {
+    _thenBy = value == null || value.field == _sort.field || value == SearchSort.automatic ? null : value;
+    notifyListeners();
+  }
+
+  RelevanceSettings? get relevance => _relevance;
+
+  set relevance(RelevanceSettings? value) {
+    _relevance = value;
     notifyListeners();
   }
 
@@ -374,6 +443,10 @@ class AdvancedFilterForm extends ChangeNotifier {
   void clearSection(AdvancedSection section) {
     if (section == AdvancedSection.order) {
       _sort = SearchSort.automatic;
+      _thenBy = null;
+    }
+    if (section == AdvancedSection.relevance) {
+      _relevance = _relevanceWhenReset?.call() ?? _relevance;
     }
     var next = _choices;
     for (final key in AdvancedFilterKey.values.where((key) => sectionOf(key) == section)) {
@@ -400,6 +473,8 @@ class AdvancedFilterForm extends ChangeNotifier {
   void resetAll() {
     _choices = AdvancedCriteria.none;
     _sort = SearchSort.automatic;
+    _thenBy = null;
+    _relevance = _relevanceWhenReset?.call() ?? _relevance;
     includeText.clear();
     excludeText.clear();
     _show(AdvancedCriteria.none);
@@ -423,7 +498,15 @@ class AdvancedFilterForm extends ChangeNotifier {
     }
     final near = _readNear();
     criteria = criteria.copyWith(location: criteria.location.copyWith(near: () => near.near));
-    return AdvancedFormReading(criteria: criteria, sort: _sort, ranges: ranges, near: near);
+    return AdvancedFormReading(
+      criteria: criteria,
+      sort: _sort,
+      ranges: ranges,
+      near: near,
+      thenBy: _thenBy,
+      relevance: _relevance,
+      ranked: ranked,
+    );
   }
 
   @override

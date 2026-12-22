@@ -18,6 +18,9 @@ import 'package:immich_mobile/domain/models/person.model.dart';
 import 'package:immich_mobile/extensions/build_context_extensions.dart';
 import 'package:immich_mobile/generated/translations.g.dart';
 import 'package:immich_mobile/presentation/widgets/images/remote_image_provider.dart';
+import 'package:immich_mobile/skylab/relevance/relevance_default.dart';
+import 'package:immich_mobile/skylab/relevance/relevance_labels.dart';
+import 'package:immich_mobile/skylab/relevance/relevance_settings.dart';
 import 'package:immich_mobile/skylab/search/advanced_criteria.dart';
 import 'package:immich_mobile/skylab/search/advanced_filter_labels.dart';
 import 'package:immich_mobile/skylab/search/local_search.dart';
@@ -40,29 +43,51 @@ class AdvancedFilterResult {
   final AdvancedCriteria criteria;
   final SearchSort sort;
 
-  const AdvancedFilterResult({required this.criteria, required this.sort});
+  /// The order among results [sort] leaves equal. Null: the usual one.
+  final SearchSort? thenBy;
+
+  /// Where the results of a ranked search end. Null: nowhere, which only a search saved
+  /// before there were relevance settings can still say.
+  final RelevanceSettings? relevance;
+
+  const AdvancedFilterResult({
+    required this.criteria,
+    required this.sort,
+    this.thenBy,
+    this.relevance = RelevanceSettings.standard,
+  });
 
   @override
-  bool operator ==(Object other) => other is AdvancedFilterResult && other.criteria == criteria && other.sort == sort;
+  bool operator ==(Object other) =>
+      other is AdvancedFilterResult &&
+      other.criteria == criteria &&
+      other.sort == sort &&
+      other.thenBy == thenBy &&
+      other.relevance == relevance;
 
   @override
-  int get hashCode => Object.hash(criteria, sort);
+  int get hashCode => Object.hash(criteria, sort, thenBy, relevance);
 
   @override
-  String toString() => 'AdvancedFilterResult(${criteria.activeCount} filters, ${sort.name})';
+  String toString() =>
+      'AdvancedFilterResult(${criteria.activeCount} filters, ${sort.name}'
+      '${thenBy == null ? '' : ' then ${thenBy!.name}'}, relevance: ${relevance ?? 'as saved'})';
 }
 
-/// Opens the sheet on [criteria] and [sort]. Returns what was applied, or null
-/// when the sheet was closed without "Apply".
+/// Opens the sheet on [criteria], [sort], [thenBy] and [relevance]. Returns what was
+/// applied, or null when the sheet was closed without "Apply".
 ///
-/// [ranked] says that the search has smart-search text, so the server decides
-/// the default order. [leadingSections] are put before the sheet's own sections
-/// (build them with [AdvancedFilterSection] so that they look the same).
+/// [ranked] says that the search has smart-search text or a reference picture, so the server
+/// ranks the results: the default order is the ranking, and [relevance] says where the results
+/// end. [leadingSections] are put before the sheet's own sections (build them with
+/// [AdvancedFilterSection] so that they look the same).
 Future<AdvancedFilterResult?> showAdvancedFilterSheet(
   BuildContext context, {
   required AdvancedCriteria criteria,
   required SearchSort sort,
   required bool ranked,
+  SearchSort? thenBy,
+  RelevanceSettings? relevance = RelevanceSettings.standard,
   List<Widget> leadingSections = const [],
 }) => showFilterBottomSheet<AdvancedFilterResult?>(
   context: context,
@@ -76,6 +101,8 @@ Future<AdvancedFilterResult?> showAdvancedFilterSheet(
         child: AdvancedFilterSheet(
           criteria: criteria,
           sort: sort,
+          thenBy: thenBy,
+          relevance: relevance,
           ranked: ranked,
           leadingSections: leadingSections,
           onApply: (result) => Navigator.of(sheetContext).pop(result),
@@ -91,9 +118,18 @@ Future<void> editSearchScreenFilters(BuildContext context, {required bool ranked
   // The widget that asked may be gone by the time the sheet closes; the search screen's state is not.
   final container = ProviderScope.containerOf(context, listen: false);
   final extras = container.read(skylabSearchExtrasProvider);
-  final result = await showAdvancedFilterSheet(context, criteria: extras.criteria, sort: extras.sort, ranked: ranked);
+  final result = await showAdvancedFilterSheet(
+    context,
+    criteria: extras.criteria,
+    sort: extras.sort,
+    thenBy: extras.thenBy,
+    relevance: extras.relevance,
+    ranked: ranked,
+  );
   if (result != null) {
-    container.read(skylabSearchExtrasProvider.notifier).set(criteria: result.criteria, sort: result.sort);
+    container
+        .read(skylabSearchExtrasProvider.notifier)
+        .set(criteria: result.criteria, sort: result.sort, thenBy: result.thenBy, relevance: () => result.relevance);
   }
 }
 
@@ -104,14 +140,20 @@ class AdvancedFilterSheet extends ConsumerStatefulWidget {
     required this.criteria,
     required this.sort,
     required this.ranked,
+    this.thenBy,
+    this.relevance = RelevanceSettings.standard,
     this.leadingSections = const [],
     required this.onApply,
   });
 
   final AdvancedCriteria criteria;
   final SearchSort sort;
+  final SearchSort? thenBy;
 
-  /// The search has smart-search text: results are ranked by the server.
+  /// Where the results of a ranked search end. Null: a search that was saved without one.
+  final RelevanceSettings? relevance;
+
+  /// The search has smart-search text or a reference picture: results are ranked by the server.
   final bool ranked;
   final List<Widget> leadingSections;
 
@@ -128,7 +170,15 @@ class _AdvancedFilterSheetState extends ConsumerState<AdvancedFilterSheet> {
   @override
   void initState() {
     super.initState();
-    _form = AdvancedFilterForm(criteria: widget.criteria, sort: widget.sort)..addListener(_formChanged);
+    _form = AdvancedFilterForm(
+      criteria: widget.criteria,
+      sort: widget.sort,
+      thenBy: widget.thenBy,
+      relevance: widget.relevance,
+      // "Reset" is "as a new search": with the person's own default.
+      relevanceWhenReset: () => ref.read(skylabRelevanceDefaultProvider),
+      ranked: widget.ranked,
+    )..addListener(_formChanged);
   }
 
   @override
@@ -306,11 +356,79 @@ class _AdvancedFilterSheetState extends ConsumerState<AdvancedFilterSheet> {
     final sortField = form.sort.field;
     // The direction a field starts with comes first: "Newest first", but "A to Z".
     final startsDescending = SearchSort.startingWith(sortField).descending;
+    final thenField = form.thenBy?.field;
+    final thenStartsDescending = thenField == null ? true : SearchSort.startingWith(thenField).descending;
+
+    final relevance = form.relevance;
+    final relevanceDefault = ref.watch(skylabRelevanceDefaultProvider);
 
     final ratio = AspectRatioPreset.matching(reading.ranges[RangeInput.aspectRatio]!.range);
     final activeCount = reading.criteria.activeCount;
 
     final sections = [
+      // ---- Search relevance ---------------------------------------------------------------------
+      // First, because it decides what the results are before any other order is applied.
+      section(
+        AdvancedSection.relevance,
+        title: t.skylab_rel_section,
+        icon: Icons.track_changes_rounded,
+        children: [
+          if (!widget.ranked)
+            AdvancedNote(t.skylab_rel_not_ranked, key: const Key('skylab_rel_not_ranked'))
+          else ...[
+            AdvancedNote(t.skylab_rel_note),
+            AdvancedChipChoice<RelevancePreset?>(
+              keyPrefix: 'skylab_rel_preset',
+              options: [
+                // Only a search that was saved without a setting can be left without one.
+                if (widget.relevance == null) ChipOption(null, t.skylab_rel_legacy),
+                for (final preset in RelevancePreset.values) ChipOption(preset, describePreset(context, preset)),
+              ],
+              selected: relevance?.preset,
+              onSelected: (preset) => form.relevance = preset == null
+                  ? null
+                  : (relevance ?? RelevanceSettings.standard).copyWith(preset: preset),
+              nameOf: (preset) => preset?.name ?? 'asSaved',
+            ),
+            AdvancedNote(
+              relevance == null ? t.skylab_rel_legacy_note : describePresetEffect(context, relevance.preset),
+              key: const Key('skylab_rel_preset_note'),
+            ),
+            if (relevance != null) ...[
+              AdvancedFieldLabel(t.skylab_rel_limit_title),
+              AdvancedChipChoice<int?>(
+                keyPrefix: 'skylab_rel_limit',
+                options: [
+                  for (final limit in RelevanceSettings.candidateLimits)
+                    ChipOption(limit, describeCandidateLimit(context, limit)),
+                ],
+                selected: relevance.candidateLimit,
+                onSelected: (limit) => form.relevance = relevance.copyWith(candidateLimit: () => limit),
+                nameOf: (limit) => switch (limit) {
+                  null => 'auto',
+                  RelevanceSettings.unlimited => 'none',
+                  _ => '$limit',
+                },
+              ),
+              AdvancedNote(t.skylab_rel_limit_note),
+              Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: TextButton.icon(
+                  key: const Key('skylab_rel_default'),
+                  // Nothing to do when new searches already start like this.
+                  onPressed: relevance == relevanceDefault
+                      ? null
+                      : () => unawaited(ref.read(skylabRelevanceDefaultProvider.notifier).set(relevance)),
+                  icon: Icon(relevance == relevanceDefault ? Icons.check_rounded : Icons.push_pin_outlined, size: 18),
+                  label: Text(t.skylab_rel_default_toggle),
+                ),
+              ),
+              AdvancedNote(t.skylab_rel_default_note),
+            ],
+          ],
+        ],
+      ),
+
       // ---- Words --------------------------------------------------------------------------------
       section(
         AdvancedSection.words,
@@ -775,12 +893,35 @@ class _AdvancedFilterSheetState extends ConsumerState<AdvancedFilterSheet> {
             ),
           if (sortField == SortField.duration || sortField == SortField.rating)
             AdvancedNote(t.skylab_adv_order_note_missing),
-          const SizedBox(height: 8),
-          unavailable(
-            'minRelevance',
-            t.skylab_adv_min_relevance,
-            reason: t.skylab_adv_min_relevance_reason(version: advancedFiltersServerVersion),
-          ),
+          // The second order: what decides between results the first one leaves equal.
+          if (sortField != SortField.automatic) ...[
+            AdvancedFieldLabel(t.skylab_adv_then_by),
+            AdvancedChipChoice<SortField?>(
+              keyPrefix: 'skylab_adv_then_field',
+              options: [
+                ChipOption(null, widget.ranked ? t.skylab_adv_then_by_default_ranked : t.skylab_adv_then_by_default),
+                for (final field in SortField.values)
+                  if (field != SortField.automatic && field != sortField)
+                    ChipOption(field, describeSortField(context, field)),
+              ],
+              selected: thenField,
+              onSelected: (field) => form.thenBy = field == null ? null : SearchSort.startingWith(field),
+              nameOf: (field) => field?.name ?? 'usual',
+            ),
+            if (thenField != null)
+              AdvancedSegmented<bool>(
+                keyName: 'skylab_adv_then',
+                label: t.skylab_adv_sort_direction,
+                options: [
+                  for (final descending in [thenStartsDescending, !thenStartsDescending])
+                    ChipOption(descending, describeSortDirection(context, thenField, descending: descending)),
+                ],
+                selected: form.thenBy!.descending,
+                onSelected: (descending) => form.thenBy = SearchSort.of(thenField, descending: descending),
+                nameOf: (descending) => descending ? 'desc' : 'asc',
+              ),
+            AdvancedNote(t.skylab_adv_then_by_note),
+          ],
         ],
       ),
     ];
@@ -834,7 +975,14 @@ class _AdvancedFilterSheetState extends ConsumerState<AdvancedFilterSheet> {
                   ElevatedButton(
                     key: const Key('skylab_adv_apply'),
                     onPressed: reading.isValid
-                        ? () => widget.onApply(AdvancedFilterResult(criteria: reading.criteria, sort: reading.sort))
+                        ? () => widget.onApply(
+                            AdvancedFilterResult(
+                              criteria: reading.criteria,
+                              sort: reading.sort,
+                              thenBy: reading.thenBy,
+                              relevance: reading.relevance,
+                            ),
+                          )
                         : null,
                     child: Text(
                       t.skylab_adv_apply(count: activeCount),

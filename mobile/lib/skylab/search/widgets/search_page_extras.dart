@@ -23,6 +23,7 @@ import 'package:immich_mobile/skylab/collections/widgets/save_search_dialog.dart
 import 'package:immich_mobile/skylab/partner_search/library_scope.provider.dart';
 import 'package:immich_mobile/skylab/partner_search/widgets/library_scope_picker.dart';
 import 'package:immich_mobile/skylab/partner_search/widgets/scoped_search_status.dart';
+import 'package:immich_mobile/skylab/relevance/relevance_labels.dart';
 import 'package:immich_mobile/skylab/search/advanced_filter_labels.dart';
 import 'package:immich_mobile/skylab/search/search.providers.dart';
 import 'package:immich_mobile/skylab/search/search_session.provider.dart';
@@ -68,9 +69,7 @@ void editCollectionOnSearchScreen(BuildContext context, SmartCollection collecti
   final container = ProviderScope.containerOf(context, listen: false);
   final router = context.router;
 
-  container
-      .read(skylabSearchExtrasProvider.notifier)
-      .edit(collectionId: collection.id, criteria: collection.query.advanced, sort: collection.query.sort);
+  container.read(skylabSearchExtrasProvider.notifier).edit(collectionId: collection.id, query: collection.query);
   container.read(skylabEditedSearchScopeProvider.notifier).state = EditedSearchScope(collection.libraries.fixedScope);
   container.read(searchPreFilterProvider.notifier).setFilter(collection.query.base);
 
@@ -145,7 +144,7 @@ class SearchExtrasBar extends HookConsumerWidget {
       final edited = ref.read(skylabEditedSearchScopeProvider);
       final saved = await showSaveSearchDialog(
         context,
-        query: SkylabQuery(base: filter, advanced: extras.criteria, sort: extras.sort),
+        query: extras.queryFor(filter),
         searchScope: searchScopeOf(prefs, edited),
         searchScopeIsOwnChoice: edited == null ? prefs.searchOverride != null : edited.fixed != null,
         editing: editing,
@@ -212,6 +211,16 @@ class SearchExtrasBar extends HookConsumerWidget {
             albums: albums,
             onChanged: (criteria) => ref.read(skylabSearchExtrasProvider.notifier).setCriteria(criteria),
             onSortCleared: () => ref.read(skylabSearchExtrasProvider.notifier).setSort(SearchSort.automatic),
+            // Where a ranked search ends is part of what it is: always on show, one tap from changing it.
+            relevanceLabel: !filter.isRanked
+                ? null
+                : extras.relevance == null
+                // A search saved before there were settings, being edited: said in a chip's length.
+                ? context.t.skylab_rel_legacy
+                : describeRelevance(context, extras.relevance),
+            onRelevanceTap: () => unawaited(editSearchScreenFilters(context, ranked: filter.isRanked)),
+            excludedCount: extras.excluded.length,
+            onExcludedRestored: () => ref.read(skylabSearchExtrasProvider.notifier).restoreExcluded(),
           ),
           if (hasSearch)
             Padding(
@@ -238,7 +247,8 @@ class SearchExtrasBar extends HookConsumerWidget {
 /// What the search found, beyond the results themselves. Only built while there
 /// is a search, because looking at the results is what starts the search machinery.
 ///
-/// Each note has a key of its own: `skylab_search_note_total`, `…_sorted`,
+/// Each note has a key of its own: `skylab_search_note_total`, `…_relevance`,
+/// `…_relevance_approximate`, `…_excluded` (with the button `…_excluded_restore`), `…_sorted`,
 /// `…_sort_unavailable`, `…_uncovered`, `…_album_unavailable` (with the button
 /// `…_album_unavailable_action`) and `…_album_members`.
 class _SearchNotes extends ConsumerWidget {
@@ -268,7 +278,19 @@ class _SearchNotes extends ConsumerWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         if (!isLoading && status.total != null) note('total', t.skylab_search_total(count: status.total!)),
+        if (!isLoading)
+          if (relevanceSummary(context, status) case final summary?) note('relevance', summary),
+        if (!isLoading && (status.relevance?.approximateBoundary ?? false))
+          note('relevance_approximate', t.skylab_rel_approximate),
         if (sortedCoverageNote(context, status) case final coverage?) note('sorted', coverage),
+        // Back to the ranking itself, without opening the filters.
+        if (!isLoading && status.relevance != null && status.sortedOnDevice)
+          TextButton(
+            key: const Key('skylab_search_note_relevance_order'),
+            style: TextButton.styleFrom(padding: EdgeInsets.zero, alignment: AlignmentDirectional.centerStart),
+            onPressed: () => ref.read(skylabSearchExtrasProvider.notifier).setSort(SearchSort.automatic),
+            child: Text(t.skylab_rel_restore_order),
+          ),
         // With nothing found there is nothing that could be in the wrong order.
         if (status.sortUnavailable && hasResults) note('sort_unavailable', t.skylab_search_sort_unavailable),
         if (status.uncoveredOwnerIds.isNotEmpty)

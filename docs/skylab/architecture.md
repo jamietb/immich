@@ -32,13 +32,14 @@ Keep the fork's changes small, separate and easy to find, so that upstream relea
 | `mobile/lib/skylab/library/` | SL-002: what each scoped screen shows, the "Showing: …" line, the owner badge |
 | `mobile/lib/skylab/search/` | SL-004: conditions, database search, planner and executor, advanced filter sheet, search-screen glue |
 | `mobile/lib/skylab/collections/` | SL-003: smart collections (definition, storage, export/import, screens) |
+| `mobile/lib/skylab/relevance/` | SL-005: where a ranked search ends (settings, the structured smart-search request, cursors, the bulk of a query's distances, the engine, the stored default, labels) |
 | `mobile/ios/Runner/Core/SkylabFilesApi.swift` | SL-003: native file picker for importing (channel `skylab/files`) |
 | `mobile/test/skylab/` | Unit and widget tests, plus `e2e/` tests against a real test server and `perf/` (a database benchmark, off by default) |
 | `mobile/integration_test/skylab/` | Simulator/device tests of the real app against the test server, and the performance probe |
 | `mobile/ios/fastlane/SkylabFastfile` | Release lanes (`skylab_build`, `skylab_beta`, …) |
 | `skylab/release/` | Release scripts, pinned `Gemfile`, version and release-note rules |
 | `skylab/upstream/` | Compatibility baseline, hook list, upstream report and integration scripts |
-| `skylab/test-env/` | Disposable Immich server with synthetic users, partners and assets (built on v3.4.2; `rehearse.sh` runs a newer Immich, today v4.0.1, on a copy of its data) |
+| `skylab/test-env/` | Disposable Immich server with synthetic users, partners and assets, built on v4.0.1 (`rehearse.sh` runs a newer Immich on a copy of its data), and an account of labelled photographs for measuring search relevance (`seed_relevance.py`, `clip-model.py`) |
 | `.github/workflows/skylab-*.yml` | CI, release and upstream watch (upstream's workflows are removed on `skylab/*` branches) |
 
 ## Hooks into upstream files
@@ -63,8 +64,9 @@ Keep the fork's changes small, separate and easy to find, so that upstream relea
 | `mobile/lib/presentation/pages/album.page.dart` | Smart collections section above the albums |
 | `mobile/lib/providers/auth.provider.dart` | Two lines around sign-out: the timelines the fork wraps are taken down before the database is emptied under them |
 | `mobile/lib/presentation/widgets/images/thumbnail_tile.widget.dart` | Owner badge on other people's assets |
+| `mobile/lib/presentation/widgets/bottom_sheet/general_bottom_sheet.widget.dart` | The sheet of actions on a selection takes actions of the screen it is on (the search screen adds "Take out of this search") |
 | `mobile/lib/widgets/settings/asset_list_settings/asset_list_settings.dart` | Switch for the owner badge |
-| `i18n/en.json` | About 460 strings, all prefixed `skylab_` (they sort together) |
+| `i18n/en.json` | About 580 strings, all prefixed `skylab_` (they sort together) |
 
 ## How the features share code
 

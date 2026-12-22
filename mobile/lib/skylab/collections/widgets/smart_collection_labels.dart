@@ -15,6 +15,8 @@ import 'package:immich_mobile/skylab/collections/smart_collection.model.dart';
 import 'package:immich_mobile/skylab/partner_search/library_scope.model.dart';
 import 'package:immich_mobile/skylab/partner_search/scoped_search.service.dart';
 import 'package:immich_mobile/skylab/partner_search/widgets/library_scope_picker.dart';
+import 'package:immich_mobile/skylab/relevance/relevance_labels.dart';
+import 'package:immich_mobile/skylab/relevance/relevance_settings.dart';
 import 'package:immich_mobile/skylab/search/advanced_criteria.dart';
 import 'package:immich_mobile/skylab/search/advanced_filter_labels.dart';
 import 'package:immich_mobile/skylab/search/skylab_query.dart';
@@ -162,7 +164,10 @@ List<String> describeCollectionQuery(BuildContext context, SkylabQuery query, {M
   ?describeSearchText(context, query.base),
   ...describeBaseFilters(context, query.base),
   ...describeCriteria(context, query.advanced, albums: albums),
+  // Only a setting that cuts is a condition; a search saved without one reads as it always did.
+  if (query.effectiveRelevance case final relevance?) describeRelevance(context, relevance),
   if (query.sort != SearchSort.automatic) context.t.skylab_collection_order(order: describeSort(context, query.sort)),
+  if (query.excluded.isNotEmpty) context.t.skylab_summary_excluded(count: query.excluded.length),
 ];
 
 /// The order results come in, in words: the chosen one, or what the default is
@@ -175,6 +180,29 @@ String describeQueryOrder(BuildContext context, SkylabQuery query) {
       ? context.t.skylab_lines_order_default_ranked
       : context.t.skylab_lines_order_default_newest;
 }
+
+/// The second order of [query] in words: what decides between results the first order leaves
+/// equal. Null when there is no first order, and when the second is the long-standing usual
+/// one (newest first), which goes without saying.
+String? describeQueryThenBy(BuildContext context, SkylabQuery query) {
+  if (query.sort == SearchSort.automatic) {
+    return null;
+  }
+  final thenBy = query.thenBy;
+  if (thenBy != null && thenBy.field != query.sort.field) {
+    return context.t.skylab_summary_then_by(order: describeSort(context, thenBy));
+  }
+  // A search that is cut by relevance knows the place of every result in the ranking, and
+  // goes by that.
+  return query.effectiveRelevance != null
+      ? context.t.skylab_summary_then_by(order: context.t.skylab_adv_then_by_default_ranked)
+      : null;
+}
+
+/// The relevance setting of [query] on one line, or null for a search the server does not
+/// rank, where there is nothing to cut.
+String? describeQueryRelevance(BuildContext context, SkylabQuery query) =>
+    query.base.isRanked ? describeRelevance(context, query.relevance) : null;
 
 /// The conditions of [query] on one line, for a row in a list.
 ///
@@ -221,6 +249,16 @@ enum SearchLimit {
   /// A chosen order sorts the best matches looked at so far, not everything.
   rankedOrder,
 
+  /// Smart search with a relevance setting (SL-005): the results end where they stop
+  /// fitting the search. Matching is approximate.
+  rankedRelevance,
+
+  /// A chosen order puts what qualified in order, and adds nothing.
+  rankedRelevanceOrder,
+
+  /// Smart search with "Unrestricted": the server's ranking as far as the limit goes.
+  rankedUnrestricted,
+
   /// Limited to one album: the server searches that album, but only the user's
   /// own assets and the partners' in it.
   rankedOneAlbum,
@@ -256,6 +294,13 @@ List<SearchLimit> searchLimitsOf(SkylabQuery query, {required bool allLibraries,
   }
   final base = query.base;
   final ordered = query.sort != SearchSort.automatic;
+  if (query.effectiveRelevance case final relevance?) {
+    // The server limits such a search to the albums itself: nothing to say about them here.
+    return [
+      relevance.preset == RelevancePreset.unrestricted ? SearchLimit.rankedUnrestricted : SearchLimit.rankedRelevance,
+      if (ordered) SearchLimit.rankedRelevanceOrder,
+    ];
+  }
   if (base.isRanked) {
     final included = query.advanced.organisation.albumsAny.where((album) => !isAlbumUnavailable(album, albums)).length;
     return [
@@ -277,6 +322,9 @@ List<SearchLimit> searchLimitsOf(SkylabQuery query, {required bool allLibraries,
 String describeSearchLimit(BuildContext context, SearchLimit limit) => switch (limit) {
   SearchLimit.ranked => context.t.skylab_limit_ranked,
   SearchLimit.rankedOrder => context.t.skylab_limit_ranked_order(count: const ScopedSearchLimits().wholeSmartMatches),
+  SearchLimit.rankedRelevance => context.t.skylab_limit_ranked_relevance,
+  SearchLimit.rankedRelevanceOrder => context.t.skylab_limit_ranked_relevance_order,
+  SearchLimit.rankedUnrestricted => context.t.skylab_limit_ranked_unrestricted,
   SearchLimit.rankedOneAlbum => context.t.skylab_limit_ranked_one_album,
   SearchLimit.rankedSeveralAlbums => context.t.skylab_limit_ranked_albums,
   SearchLimit.serverPaged => context.t.skylab_limit_server_paged,

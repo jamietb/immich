@@ -224,6 +224,73 @@ void main() {
     expect(reported, isEmpty, reason: 'clearing the order does not touch the filters');
   });
 
+  testWidgets('the relevance of a ranked search is the first chip: it opens the filters and cannot be removed', (
+    tester,
+  ) async {
+    var opened = 0;
+    await pumpChips(
+      tester,
+      ActiveFilterChips(
+        criteria: const AdvancedCriteria(location: LocationCriteria(hasGps: true)),
+        onChanged: (_) {},
+        sort: SearchSort.durationLongest,
+        onSortCleared: () {},
+        relevanceLabel: 'Relevance: Strict',
+        onRelevanceTap: () => opened++,
+      ),
+    );
+
+    final relevance = find.byKey(ActiveFilterChips.relevanceChipKey);
+    expect(tester.widget(relevance), isA<ActionChip>(), reason: 'not a chip with a remove button');
+    expect(find.descendant(of: relevance, matching: find.text('Relevance: Strict')), findsOneWidget);
+    expect(
+      tester.getTopLeft(relevance).dx,
+      lessThan(tester.getTopLeft(find.byKey(const Key('skylab_adv_chip_hasGps'))).dx),
+      reason: 'before the filters: it decides what the results are',
+    );
+
+    await tester.tap(relevance);
+    expect(opened, 1);
+  });
+
+  testWidgets('the relevance chip is shown on its own, for a search with nothing else set', (tester) async {
+    await pumpChips(
+      tester,
+      ActiveFilterChips(criteria: AdvancedCriteria.none, onChanged: (_) {}, relevanceLabel: 'Relevance: Balanced'),
+    );
+
+    expect(find.byKey(const Key('skylab_adv_chips')), findsOneWidget);
+    expect(find.text('Relevance: Balanced'), findsOneWidget);
+    expect(find.byType(InputChip), findsNothing);
+  });
+
+  testWidgets('assets taken out by hand are the last chip, and removing it puts them back', (tester) async {
+    var restored = 0;
+    await pumpChips(
+      tester,
+      ActiveFilterChips(
+        criteria: AdvancedCriteria.none,
+        onChanged: (_) {},
+        sort: SearchSort.fileSizeLargest,
+        onSortCleared: () {},
+        excludedCount: 3,
+        onExcludedRestored: () => restored++,
+      ),
+    );
+
+    expect(
+      [for (final chip in chips(tester)) chip.key],
+      const [ActiveFilterChips.sortChipKey, ActiveFilterChips.excludedChipKey],
+    );
+    expect(find.text('3 assets taken out by hand'), findsOneWidget);
+
+    await remove(tester, 'Put back what was taken out');
+    expect(restored, 1);
+
+    await pumpChips(tester, ActiveFilterChips(criteria: AdvancedCriteria.none, onChanged: (_) {}, excludedCount: 1));
+    expect(find.text('1 asset taken out by hand'), findsOneWidget);
+  });
+
   testWidgets('the order chip is shown on its own, and cannot be removed without a handler', (tester) async {
     await pumpChips(
       tester,

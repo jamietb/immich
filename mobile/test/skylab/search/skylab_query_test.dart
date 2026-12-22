@@ -5,6 +5,7 @@ import 'package:immich_mobile/domain/models/asset/base_asset.model.dart';
 import 'package:immich_mobile/domain/models/person.model.dart';
 import 'package:immich_mobile/domain/models/tag.model.dart';
 import 'package:immich_mobile/models/search/search_filter.model.dart';
+import 'package:immich_mobile/skylab/relevance/relevance_settings.dart';
 import 'package:immich_mobile/skylab/search/advanced_criteria.dart';
 import 'package:immich_mobile/skylab/search/date_criterion.dart';
 import 'package:immich_mobile/skylab/search/skylab_query.dart';
@@ -541,6 +542,108 @@ void main() {
             }
           }
         }
+      });
+
+      group('relevance, the second order and assets taken out (SL-005)', () {
+        const strict = RelevanceSettings(preset: RelevancePreset.strict, candidateLimit: 250);
+        final smart = textFilter(context: 'a motorbike');
+
+        test('are written only where they say something', () {
+          final query = SkylabQuery(
+            base: smart,
+            sort: SearchSort.durationLongest,
+            thenBy: SearchSort.fileName,
+            relevance: strict,
+            excluded: const {'b', 'a'},
+          );
+          expect(query.toJson(), {
+            'base': {'context': 'a motorbike'},
+            'sort': 'durationLongest',
+            'thenBy': 'fileName',
+            'relevance': {'preset': 'strict', 'candidates': 250},
+            'excluded': ['a', 'b'],
+          });
+          expect(SkylabQuery.fromJson(throughText(query.toJson())), query);
+
+          // A search the server does not rank has nothing to cut: no setting is stored for it.
+          final onDevice = SkylabQuery(
+            base: textFilter(filename: 'IMG'),
+            relevance: strict,
+          );
+          expect(onDevice.toJson().keys, ['base']);
+          expect(onDevice.canonical.relevance, isNull);
+          // A second order after the default order, or by the field of the first, says nothing.
+          expect(SkylabQuery(base: smart, thenBy: SearchSort.fileName).toJson().keys, ['base']);
+          expect(
+            SkylabQuery(base: smart, sort: SearchSort.fileName, thenBy: SearchSort.fileNameDescending).toJson().keys,
+            ['base', 'sort'],
+          );
+        });
+
+        test('a search without them is stored exactly as before, and reads back without them', () {
+          final before = SkylabQuery(base: smart, advanced: advanced, sort: SearchSort.durationLongest);
+
+          expect(before.toJson().keys, ['base', 'advanced', 'sort']);
+          final read = SkylabQuery.fromJson(before.toJson())!;
+          expect(read.relevance, isNull, reason: 'no setting is not "the standard setting"');
+          expect(read.effectiveRelevance, isNull);
+          expect(read.thenBy, isNull);
+          expect(read.excluded, isEmpty);
+        });
+
+        test('every preset and every limit survives', () {
+          for (final preset in RelevancePreset.values) {
+            for (final limit in RelevanceSettings.candidateLimits) {
+              final query = SkylabQuery(
+                base: smart,
+                relevance: RelevanceSettings(preset: preset, candidateLimit: limit),
+              );
+              expect(SkylabQuery.fromJson(throughText(query.toJson())), query, reason: '$preset, $limit');
+            }
+          }
+        });
+
+        test('equality and copies take them into account', () {
+          final query = SkylabQuery(base: smart, sort: SearchSort.fileName, relevance: strict);
+
+          expect(query, SkylabQuery(base: smart, sort: SearchSort.fileName, relevance: strict));
+          expect(query, isNot(query.copyWith(relevance: () => null)));
+          expect(query, isNot(query.copyWith(relevance: () => RelevanceSettings.standard)));
+          expect(query, isNot(query.copyWith(thenBy: () => SearchSort.takenOldest)));
+          expect(query, isNot(query.copyWith(excluded: const {'a'})));
+          expect(query.copyWith(sort: SearchSort.takenNewest).relevance, strict, reason: 'kept unless named');
+          expect(query.copyWith(excluded: const {'a'}).hashCode, query.copyWith(excluded: const {'a'}).hashCode);
+        });
+
+        test('rejects what this version would not have written', () {
+          Map<String, Object?> stored(String key, Object? value) => {
+            'base': {'context': 'a motorbike'},
+            'sort': 'durationLongest',
+            key: value,
+          };
+          final invalid = <String, Map<String, Object?>>{
+            'a preset that does not exist': stored('relevance', {'preset': 'psychic'}),
+            'no preset': stored('relevance', {'candidates': 250}),
+            'a limit that cannot be chosen': stored('relevance', {'preset': 'strict', 'candidates': 123}),
+            'a limit that is not a number': stored('relevance', {'preset': 'strict', 'candidates': '250'}),
+            'a threshold of somebody else\'s making': stored('relevance', {'preset': 'strict', 'maxDistance': 0.7}),
+            'a setting that is not a map': stored('relevance', 'strict'),
+            'an order that does not exist': stored('thenBy', 'byColour'),
+            'excluded that is not a list': stored('excluded', 'asset-1'),
+            'an excluded ID that is not text': stored('excluded', [1]),
+            'an empty excluded ID': stored('excluded', ['']),
+            'more excluded than a search holds': stored('excluded', [
+              for (var i = 0; i <= maxExcludedAssets; i++) 'asset-$i',
+            ]),
+            'a part of a later version': stored('minimumScore', 0.4),
+          };
+          invalid.forEach((what, json) => expect(SkylabQuery.fromJson(json), isNull, reason: what));
+          expect(
+            SkylabQuery.fromJson(stored('excluded', [for (var i = 0; i < maxExcludedAssets; i++) 'asset-$i'])),
+            isNotNull,
+            reason: 'the limit itself is accepted',
+          );
+        });
       });
 
       test('absent parts read as their defaults', () {
