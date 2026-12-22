@@ -129,9 +129,10 @@ against a real Immich v4.0.1 server, with two models (`clip-model.py` switches t
   100 showed what was searched for.
 - Balanced finds about nine in ten of what there is and is right about 97 times in 100, with
   both models. That is why it is the default.
-- A search for something the library does not hold returns nothing or a handful (the "snowy
-  mountain" finds a few photographs that do look like one). A rule relative to the best match
-  ("within 10 % of the best") cannot do that: there is always a best match.
+- A search for something the library does not hold returns nothing or a handful ("a snowy
+  mountain" returns the most: 5 results with one model and 13 with the other at Balanced;
+  what those show was not looked at). A rule relative to the best match ("within 10 % of the
+  best") cannot do that: there is always a best match.
 - The weakest single search at Balanced has a recall of 0.42 (ViT-B-32): categories whose
   pictures vary a lot lose their odd ones. Broad, or Unrestricted, is there for that.
 

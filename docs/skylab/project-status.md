@@ -17,6 +17,11 @@ of the test server before the real server was touched. **The real server should 
 v4 only after build 005 is on the phone.** The owner did both and confirmed on 22 December
 2026 that the server runs v4.0.1. **Release 4.0.1-001** (on TestFlight since 22 December 2026) moves the app itself
 to upstream's v4.0.1 app code, with every SkyLab feature on top.
+**Release 4.0.1-002** (merged; TestFlight upload pending when this was written) is "Advanced Search and Relevance 2.0": a smart search
+is cut where its results stop fitting the search before any order is applied, which fixes the
+fault the owner reported (a smart search for something, videos only, longest first, showed
+unrelated videos first), and adds relevance presets, candidate limits, a second order, assets
+taken out of a search by hand, and all of it for "View similar photos" and saved searches (SL-005).
 Releases from GitHub still need one credential from the account owner (see "Waiting for the
 account owner").
 
@@ -29,10 +34,11 @@ account owner").
 | SL-002 global library filtering | Done and tested. [library-scope.md](library-scope.md) |
 | SL-003 smart collections | Done and tested. [smart-collections.md](smart-collections.md) |
 | SL-004 advanced search filters | Done and tested. [advanced-search.md](advanced-search.md) |
+| SL-005 search relevance | Done and tested. [search-relevance.md](search-relevance.md) |
 | Analysis and format | Clean (`dart analyze --fatal-infos`, `dart format`) |
-| Unit and widget tests | 3,453 passed on the v4.0.1 base (1,667 of them the fork's own; release 005 had 3,309 and 1,673 on v3.4.2) |
-| Real-server tests | 81 passed against Immich v4.0.1 (the test data upgraded from v3.4.2, as the real server was): every kind of answer the app reads, sign-in, the whole sync stream, and what the fork relies on in searches |
-| Simulator tests of the real app | 11 passed against Immich v4.0.1 with the v4-based app (7 runs, the regression pass three times in a row). In 5 files: the features of release 002 (330 filter results by asset ID, then the UI), saved searches with albums and an order (50 ordered results, then the whole way through the UI with the album changing on the server), a choice of libraries across sign-out and sign-in (the timeline refills), SL-001, and the screens the fork did not change |
+| Unit and widget tests | 3,579 passed (1,793 of them the fork's own; release 4.0.1-001 had 3,453 and 1,667) |
+| Real-server tests | 87 passed against the test server, which is now built on Immich v4.0.1 itself (Postgres 19, VectorChord 1.5.0): every kind of answer the app reads, sign-in, the whole sync stream, what the fork relies on in searches, and search relevance on 1,097 labelled photographs (precision and recall of every preset with two CLIP models) |
+| Simulator tests of the real app | 8 runs passed (9 tests) against Immich v4.0.1, in 6 files: the five of release 4.0.1-001 and `relevance_ui_test.dart` (the reported case through the app's screens). The whole release set was run on 22 December 2026: features, saved searches, relevance, sign-out, partner search, and the regression pass three times in a row. One run of the saved-search test failed first, on the test itself: its last part expected the 500 best matches from a new search, which is what SL-005 changes; it now sets up a search without a relevance setting, and passes. |
 | Performance against release 001 | No measurable regression; searches within chosen libraries need no server request any more. [performance.md](performance.md) |
 | CI (`SkyLab CI`) | On the v4.0.1 base the Linux job passes (analysis, format, 3,453 tests; pull request 4 and the release commit). The macOS job (unsigned Release build) was not assigned a runner by GitHub at any attempt on 22 December 2026 (seven runs; see "Open items"); the unsigned build passed on the Mac for release 005 and the releases built their signed archives. |
 | TestFlight, release 001 | 3.4.2 (30402001), tag `skylab-v3.4.2-001`, in internal testing since 4 December 2026 |
@@ -46,6 +52,27 @@ account owner").
 | Server compatibility | Immich v4.0.1 (the baseline since 22 December 2026). Releases up to 004 need v3.4.2; release 005 works with both. [upstream-maintenance.md](upstream-maintenance.md) |
 | Upstream watch | Runs daily. It reported v4.0.0 (issue 3, 19 December 2026). For v3.4.3 it pushed the integration branch and then failed, because the repository does not let workflows open pull requests; since 22 December 2026 it files an issue in that case. |
 | Production server | Never contacted. No change of any kind. |
+
+## Release 4.0.1-002 in short: search relevance (SL-005)
+
+Asked by the owner on 22 December 2026 ("Advanced Search and Relevance 2.0"): "Find genuinely
+relevant assets first, then sort those qualifying assets by my selected sorting criteria."
+
+| | |
+|---|---|
+| The fault | A smart search for something, videos only, longest first, showed unrelated videos first. |
+| Cause | Smart search has no cut-off. The "whole" of an ordered smart search was its 1,500 best matches; for the videos of a library that is every video there is, sorted by length. The text was sent correctly; it never decided how many results were relevant. Reproduced on the test server before anything was changed (17 videos, three of motorbikes: an hour of a piano came first, the longest motorbike video eighth). |
+| Fix | A ranked search ends where its results stop fitting the search, before any order (`mobile/lib/skylab/relevance/`). The same search returns the three motorbike videos, longest first. |
+| How relevance is decided | Results carry no score, but a v4 cursor is a distance and the server takes one the app made. The app measures where the distances of a query lie over the whole library (the unrelated bulk) and keeps what lies far enough below it, in the bulk's own spread. Five presets: Very strict, Strict, Balanced (default), Broad, Unrestricted. No fixed distance (the models differ by 0.2), no percentages. Without readable cursors a preset is a number of best matches, and the screen says so. |
+| Measured | 23 searches with answers and 4 without, on 1,097 labelled photographs, the app's engine against the real server. Balanced: precision 0.98, recall 0.89 (ViT-B-32); 0.97 and 0.91 (SigLIP2). Before: 0.07. Searches for something the library does not hold return 0 to 5 results at Balanced (0 to 13 with SigLIP2). Search by picture: precision 0.94 at Balanced. |
+| Also new | Candidate limits (Automatic, 25 to 2,000, independent of the preset); what the screen says (results of candidates, limit reached with *Look at more*, nothing fits with *Broaden*, never by itself); a second order (*Then by*, best match first as the usual one for a smart search); *Take out of this search* on selected results; a default of one's own for new searches; the server applies more of a search itself (albums, any of several; type, place, camera, people, dates, rating). |
+| Saved searches | Store the setting, the second order and what was taken out; exported and imported with them. **A search saved before has no setting and gets none**: it behaves as it was saved until it is edited. File formats and versions unchanged; fixtures of this release added. |
+| Found on the way | The save dialog rebuilt a search from three of its parts and would have dropped the new ones (found while writing the simulator test, before any release). |
+| Cost | About 30 small requests for a new text instead of one to three; the same time on the test server; another order of the same search asks nothing. Not measured on a real network. |
+| Not built, and why | A query builder for several texts (the server cannot combine two texts; merging rankings on the device needs its own validation), search history and named presets, a separate list of weaker matches, a picture that is not in the library, cursor paging for searches saved without a setting. Video analysis was out of scope by decision. [search-relevance.md](search-relevance.md#not-in-this-release) |
+| Hooks | 32, one more: the sheet of actions on a selection takes an action of the screen it is on. |
+| Tests | 3,579 unit and widget tests (1,793 the fork's own, 126 more than release 4.0.1-001); 87 server tests; a sixth simulator test. |
+| Test server | Rebuilt on Immich v4.0.1 itself (was v3.4.2 data upgraded on a copy), with an account of labelled photographs (`seed_relevance.py`) and a script that switches the CLIP model (`clip-model.py`). |
 
 ## Release 4.0.1-001 in short: the app on upstream's v4.0.1 code
 
@@ -316,14 +343,19 @@ background tasks and notifications. Those need a real iPhone.
   build runs upstream's database migrations, which no test here runs on a device); saved
   searches and the choice of libraries are as before; backup of a new photo; and, not tested
   here at all, passkey sign-in and AVIF pictures.
-- **The test server is still built on v3.4.2.** The v4.0.1 server the tests ran against is its
-  data upgraded on a copy (`rehearse.sh up v4.0.1`), as the real server was. To do: raise
-  `IMMICH_VERSION` in `skylab/test-env/.env` and `EXPECTED_VERSION` in `common.py`, check the
-  seed scripts against the v4 API, rebuild the data, and take the v3.4.2 images away (the Mac's
-  disk is nearly full: 13 GB of it is this test VM).
-- **Exact paging of a smart search on v4**: the fork's own work (the cursor comes only with the
-  structured `filter` request, which the fork's search would have to build). Until then a long
-  smart search can leave out a result near a page border; nothing is shown twice.
+- **Acceptance on a real iPhone, release 4.0.1-002** (the list is in the TestFlight notes): the
+  reported case on the real library (a text, videos only, longest first: only videos that show
+  it); Very strict against Broad; a search for something the library does not hold; an older
+  saved search unchanged; *View similar photos*. The real library is where the presets meet
+  100 times as many assets, another mix of subjects and the real server's speed for the first
+  time: how long a new text takes (about 30 small requests) and whether Balanced is the right
+  default there are the two things to watch.
+- **The presets were chosen on 1,097 photographs of single subjects.** If Balanced proves too
+  loose or too strict on the real library, the scores are four numbers in `RelevanceRules`;
+  change them only with the measurements in [search-relevance.md](search-relevance.md).
+- **Searches saved without a relevance setting still page by number**, so on a v4 server a long
+  one can leave out a result near a page border (nothing is shown twice). Editing one and
+  choosing a preset moves it to the new path.
 - The integration branch `skylab/upstream/v3.4.3` that the watch pushed on 17 December 2026 is
   obsolete (the app is on v4.0.1) and can be deleted.
 - One sign-in in a simulator run against v4.0.1 did not reach the main screen within 120

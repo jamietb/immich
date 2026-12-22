@@ -49,6 +49,12 @@ What each part finds:
   rejects a whole answer when one required field is missing.
 - The other server tests pin what the fork relies on without the API documentation saying so
   (who a search covers, what an album does to it, how a smart search is paged).
+- `test/skylab/e2e/relevance_server_test.dart` pins what search relevance (SL-005) relies on:
+  that a smart-search cursor is a distance and that the server takes one the app made. Against
+  a server where that no longer holds its assertions on "evidence: distance" fail; the app
+  itself would still work, with presets as numbers of best matches
+  ([search-relevance.md](search-relevance.md#cursors)). It needs the labelled photographs
+  (`seed_relevance.py`), which a copy of the test data brings along.
 - The simulator tests run the real app: sign-in, sync, timeline, viewer, albums, sharing,
   330 filter results compared with the server by asset ID, saved searches, sign-out.
 - `rehearse-signed-in.sh` is what a phone in use goes through: the app signs in and syncs on

@@ -735,9 +735,12 @@ void main() async {
     _allowUpstreamHeroCollision(tester);
     await tapWhenReady(tester, _tab(Icons.search_rounded));
     await waitForFinder(tester, find.byKey(const Key('search_text_field')));
+    // A search without a relevance setting, as one that was saved before SL-005 is when it is
+    // edited here: it takes its best matches, whatever they show. (A new search ends where its
+    // results stop being relevant: relevance_ui_test.dart.)
     root.read(skylabSearchExtrasProvider.notifier)
       ..stopEditing()
-      ..set(criteria: AdvancedCriteria.none, sort: SearchSort.durationLongest);
+      ..set(criteria: AdvancedCriteria.none, sort: SearchSort.durationLongest, relevance: () => null);
     await tester.pump(const Duration(milliseconds: 300));
     final field = tester.widget<SearchField>(find.byKey(const Key('search_text_field')));
     field.controller!.text = smart['query'] as String;
