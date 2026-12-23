@@ -407,7 +407,7 @@ void main() {
         base: emptySearchFilter().copyWith(assetId: 'deleted-asset'),
         relevance: strict,
       );
-      ranking.failNext = api.ApiException(400, '{"message":"Not found or no asset.read access"}');
+      ranking.failAlways = api.ApiException(400, '{"message":"Not found or no asset.read access"}');
       final accumulator = SearchAccumulator()
         ..apply(
           await executor.fetch(query: query, scope: allLibraries),
@@ -418,7 +418,11 @@ void main() {
       expect(accumulator.status.hasFailed, isFalse, reason: 'trying again would give the same answer');
       expect(accumulator.results, isEmpty);
       expect(accumulator.hasMore, isFalse);
-      expect(ranking.requests, hasLength(1));
+      expect(
+        ranking.requests.length,
+        lessThanOrEqualTo(5),
+        reason: 'the requests that go out together, and none after the refusal',
+      );
     });
 
     test('the same refusal of a search by text is a failure like any other', () async {

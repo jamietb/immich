@@ -108,6 +108,10 @@ class FakeRankingServer {
 
   /// Thrown by the next request.
   Exception? failNext;
+
+  /// Thrown by every request: a server that refuses the search itself (a picture to search by
+  /// that is gone), whatever else is asked about it.
+  Exception? failAlways;
   final Set<String> _issued = {};
 
   FakeRankingServer(List<Ranked> ranking) : ranking = [...ranking]..sort((a, b) => a.distance.compareTo(b.distance));
@@ -271,7 +275,7 @@ class FakeRankingServer {
   Future<RankedPage> fetch(RankedRequest request, {required int size, String? cursor, Future<void>? abort}) async {
     requests.add((cursor: cursor, size: size));
     asked.add(request);
-    final failure = failNext;
+    final failure = failAlways ?? failNext;
     if (failure != null) {
       failNext = null;
       throw failure;
@@ -287,6 +291,9 @@ class FakeRankingServer {
 
   Future<int> count(RankedRequest request, {Future<void>? abort}) async {
     counts++;
+    if (failAlways case final failure?) {
+      throw failure;
+    }
     if (refuseCounts) {
       throw api.ApiException(403, 'Missing permission');
     }

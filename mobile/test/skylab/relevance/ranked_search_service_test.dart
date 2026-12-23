@@ -503,7 +503,11 @@ void main() {
       expect(strict.assets, hasLength(25));
       expect(strict.report.rankCap, 25);
       expect(strict.report.warnings, contains(RelevanceWarning.cursorUnreadable));
-      expect(sampleRequests(server), 0, reason: 'nothing to read off a sample either');
+      expect(sampleRequests(server), 3, reason: 'asked beside the first results, before the cursors were seen');
+
+      // The next text does not ask again: this server's cursors say nothing.
+      await search(service, server, request: const RankedRequest(text: 'a sunflower'));
+      expect(sampleRequests(server), 3);
 
       Future<int> count(RelevanceSettings settings) async =>
           (await search(service, server, settings: settings)).assets.length;
@@ -611,7 +615,7 @@ void main() {
       expect(result.report.warnings, contains(RelevanceWarning.cutRefused));
       expect(result.report.reachesFarSide, isNull, reason: 'not found out: that question needs such a cursor');
       // The page that holds the end was read again in halves, six times at most.
-      expect(server.requests.length, lessThanOrEqualTo(16));
+      expect(server.requests.length, lessThanOrEqualTo(18));
 
       // A looser setting goes on from there, and a stricter one finds its end the same way.
       final service = serviceFor(server);

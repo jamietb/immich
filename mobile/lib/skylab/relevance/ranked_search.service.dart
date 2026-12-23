@@ -425,6 +425,9 @@ class _Library {
   /// The server did not take a cursor made here.
   bool cutRefused = false;
 
+  /// The server's cursors are not distances: nothing is to be learnt from a sample either.
+  bool noDistances = false;
+
   _Library(this.read);
 }
 
@@ -440,6 +443,18 @@ class _Session {
   final Set<String> _seen = {};
 
   void add(Iterable<api.AssetResponseDto> page) => items.addAll(page.where((item) => _seen.add(item.id)));
+
+  /// Takes in the page that follows what was read.
+  void take(RankedPage page) {
+    add(page.items);
+    cursor = page.nextCursor;
+    exhausted = page.nextCursor == null || page.items.isEmpty;
+    pageEnds.add((
+      count: items.length,
+      distance: exhausted ? null : smartCursorDistance(page.nextCursor),
+      cursor: page.nextCursor,
+    ));
+  }
 
   /// Forgets everything from the result at [index] on, as if the pages that brought it had
   /// not been read. [index] must be where a page begins.
@@ -726,31 +741,51 @@ class RankedSearchService {
     }
 
     try {
+      final level = settings.strictness;
+      // Where the distances of the search lie is asked at the same time as its first
+      // results: neither waits for the other, and a person waits for one answer less.
+      final measuring = level != null && preset != RelevancePreset.bestMatches && !library.noDistances
+          ? _bulkOf(session, text, library, run, sample)
+          : null;
+      // (Awaited below. Should the first requests fail before that, its own failure is not
+      // left for nobody to hear.)
+      measuring?.ignore();
       if (!session.begun) {
-        // The best match alone: its cursor says how far away the best is, if cursors say that.
-        await _readPage(session, run, 1);
+        // The best match alone: its cursor says how far away the best is, if cursors say
+        // that. It is asked for apart from the pages of the results, which start from the
+        // top: the server's index returns assets a little out of order, and a page that
+        // begins after a cursor never brings what should have come before it. A page
+        // boundary right after the best match would lose some of the very best.
+        final asked = await Future.wait([
+          _get(run, session.request, size: 1),
+          _get(run, session.request, size: _pageSize(0)),
+        ]);
+        final best = asked[0];
+        final page = asked[1];
         session.begun = true;
-        session.best = session.pageEnds.first.distance;
-        session.cursorUnreadable = !session.exhausted && session.best == null;
+        session.best = smartCursorDistance(best.nextCursor);
+        session.cursorUnreadable = best.nextCursor != null && session.best == null;
+        session.take(page);
       }
       if (session.cursorUnreadable) {
+        // Not asked again for the next text: this server's cursors say nothing.
+        library.noDistances = true;
         warnings.add(RelevanceWarning.cursorUnreadable);
       }
+      final measurement = await measuring;
       if (run.cancelled) {
         return result(RankedStop.cancelled);
       }
 
       // Where the results end.
       List<String> beyond = const [];
-      final level = settings.strictness;
       if (preset == RelevancePreset.bestMatches) {
         rankCap = settings.best;
         rankReason = RankReason.chosen;
       } else if (level != null) {
-        if (session.cursorUnreadable) {
+        if (session.cursorUnreadable || measurement == null) {
           rankReason = RankReason.noDistances;
         } else {
-          final measurement = await _bulkOf(session, text, library, run, sample);
           final bulk = measurement.estimate;
           if (bulk != null) {
             evidence = RelevanceEvidence.distance;
@@ -899,14 +934,18 @@ class RankedSearchService {
     }
   }
 
-  /// Pages grow as a search goes deeper: the first results arrive quickly, a long ranking
-  /// needs few requests.
-  int _pageSize(int read) => read < 50
-      ? 50 - read
-      : read < 200
-      ? 50
-      : read < 1000
+  /// Pages grow as a search goes deeper, and start at a hundred: every page boundary costs
+  /// a few results (an asset the server's index returns after the boundary, but that lies
+  /// before it, is never returned), so there are few of them and none among the very best.
+  /// Measured on the test server over sixty searches: 1.5 % of what qualifies is lost this
+  /// way, and 0.5 % of each search's best thirty; with pages of 1, 49 and 50 it was 2.0 %
+  /// and 1.3 %.
+  int _pageSize(int read) => read < 200
+      ? 100
+      : read < 400
       ? 200
+      : read < 800
+      ? 400
       : 500;
 
   Future<RankedPage> _get(_Run run, RankedRequest request, {required int size, String? cursor}) {
@@ -914,17 +953,8 @@ class RankedSearchService {
     return _fetch(request, size: size, cursor: cursor, abort: run.abort);
   }
 
-  Future<void> _readPage(_Session session, _Run run, int size) async {
-    final page = await _get(run, session.request, size: size, cursor: session.cursor);
-    session.add(page.items);
-    session.cursor = page.nextCursor;
-    session.exhausted = page.nextCursor == null || page.items.isEmpty;
-    session.pageEnds.add((
-      count: session.items.length,
-      distance: session.exhausted ? null : smartCursorDistance(page.nextCursor),
-      cursor: page.nextCursor,
-    ));
-  }
+  Future<void> _readPage(_Session session, _Run run, int size) async =>
+      session.take(await _get(run, session.request, size: size, cursor: session.cursor));
 
   /// Finds where the results of [session] end for [threshold] inside the page that begins at
   /// [start] and ends beyond it, without anything but the server's own cursors.

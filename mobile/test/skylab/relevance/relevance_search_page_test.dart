@@ -417,7 +417,7 @@ void main() {
 
   testWidgets('a search by a picture that is gone says so, and searches nothing in its place', (tester) async {
     await pumpSearchPage(tester, FakeRankingServer.typical());
-    ranking.failNext = api.ApiException(400, '{"message":"Not found or no asset.read access"}');
+    ranking.failAlways = api.ApiException(400, '{"message":"Not found or no asset.read access"}');
 
     tester.container.read(searchPreFilterProvider.notifier).setFilter(emptySearchFilter().copyWith(assetId: 'gone'));
     await tester.pumpAndSettle();
@@ -425,7 +425,11 @@ void main() {
     expect(find.byKey(const Key('skylab_search_reference_gone')), findsOneWidget);
     expect(find.textContaining('is no longer available. Nothing else is searched in its place.'), findsOneWidget);
     expect(shown(tester), isEmpty);
-    expect(ranking.requests, hasLength(1));
+    expect(
+      ranking.requests.length,
+      lessThanOrEqualTo(5),
+      reason: 'the requests that go out together, and none after the refusal',
+    );
     expect(find.byKey(const Key('skylab_search_error')), findsNothing);
 
     await leaveSearchPage(tester);
