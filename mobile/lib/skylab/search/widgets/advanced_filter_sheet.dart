@@ -251,6 +251,7 @@ class _AdvancedFilterSheetState extends ConsumerState<AdvancedFilterSheet> {
       required String title,
       required IconData icon,
       required List<Widget> children,
+      bool? open,
     }) => AdvancedFilterSection(
       // Open or closed belongs to the section, wherever the caller's own sections put it in the list.
       key: ValueKey(section),
@@ -260,6 +261,7 @@ class _AdvancedFilterSheetState extends ConsumerState<AdvancedFilterSheet> {
       activeCount: reading.activeIn(section),
       hasError: reading.invalidSections.contains(section),
       onClear: () => form.clearSection(section),
+      initiallyExpanded: open,
       children: children,
     );
 
@@ -383,6 +385,9 @@ class _AdvancedFilterSheetState extends ConsumerState<AdvancedFilterSheet> {
         AdvancedSection.relevance,
         title: t.skylab_rel_section,
         icon: Icons.track_changes_rounded,
+        // Open for every ranked search, also for one that is "Unrestricted" and so has no
+        // condition to count: that is the search whose setting a person comes here to change.
+        open: widget.ranked ? true : null,
         children: [
           if (!widget.ranked)
             AdvancedNote(t.skylab_rel_not_ranked, key: const Key('skylab_rel_not_ranked'))

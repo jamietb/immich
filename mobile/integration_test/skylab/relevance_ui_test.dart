@@ -113,8 +113,12 @@ void main() async {
     // ignore: avoid_print
     print('SKYLAB_RELEVANCE_UI balanced: ${balanced.length} results, $motorbikes of them motorbikes');
     expect(balanced.length, inInclusiveRange(20, 60), reason: 'there are 33 motorbikes among 1,097 assets');
-    // The weakest of the 23 labelled searches at Balanced has a precision of 0.88 (search-relevance.md).
-    expect(motorbikes / balanced.length, greaterThan(0.85));
+    // Balanced lets in more than it did in release 4.0.1-002 (search-relevance.md): on this
+    // set it finds 0.95 of what there is and is right for 0.93 of its results on average,
+    // 0.71 for the weakest of the 23 labelled searches. This one: all 33 motorbikes and six
+    // other pictures (ViT-B-32).
+    expect(motorbikes / balanced.length, greaterThan(0.8));
+    expect(motorbikes, greaterThanOrEqualTo(30), reason: 'most of the 33 motorbikes there are');
     expect(balanced, containsAll(motorbikeVideos));
     expect(find.byKey(const Key('skylab_search_note_relevance')), findsOneWidget);
     expect(find.byKey(const Key('skylab_adv_chip_relevance')), findsOneWidget);

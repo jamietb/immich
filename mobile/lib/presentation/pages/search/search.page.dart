@@ -29,6 +29,7 @@ import 'package:immich_mobile/skylab/search/search_session.provider.dart';
 import 'package:immich_mobile/skylab/search/skylab_query.dart';
 import 'package:immich_mobile/skylab/search/widgets/search_page_extras.dart';
 import 'package:immich_mobile/skylab/search/widgets/search_page_support.dart';
+import 'package:immich_mobile/skylab/search/widgets/selection_sheet_fit.dart';
 import 'package:immich_mobile/widgets/common/feature_check.dart';
 import 'package:immich_mobile/widgets/common/search_field.dart';
 import 'package:immich_mobile/widgets/common/tag_picker.dart';
@@ -867,8 +868,11 @@ class _SearchResultGrid extends ConsumerWidget {
           child: Timeline(
             groupBy: GroupAssetsBy.none,
             appBar: null,
-            // SKYLAB(SL-005): a result that does not belong can be taken out of this search
-            bottomSheet: const GeneralBottomSheet(minChildSize: 0.20, skylabActions: skylabSearchSelectionActions),
+            // SKYLAB(SL-005): a result that does not belong can be taken out of this search; the
+            // sheet is as tall as its actions need under this screen's taller header
+            bottomSheet: SelectionSheetFit(
+              builder: (share) => GeneralBottomSheet(minChildSize: share, skylabActions: skylabSearchSelectionActions),
+            ),
             snapToMonth: false,
             loadingWidget: const SizedBox.shrink(),
             bottomSliverWidget:

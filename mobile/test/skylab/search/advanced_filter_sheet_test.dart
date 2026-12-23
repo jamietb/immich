@@ -2205,11 +2205,14 @@ void main() {
       expect(find.byType(TextField), findsNothing, reason: 'no limit of one\'s own making');
     });
 
-    testWidgets('"Unrestricted" cuts nothing, so the section does not count as in use', (tester) async {
+    testWidgets('"Unrestricted" cuts nothing: the section does not count as in use, and is open all the same', (
+      tester,
+    ) async {
       await pumpSheet(tester, ranked: true, relevance: const RelevanceSettings(preset: RelevancePreset.unrestricted));
 
       expect(byName('skylab_adv_count_relevance'), findsNothing);
-      await open(tester, AdvancedSection.relevance);
+      // The way back from "Unrestricted" is not behind a closed section.
+      expect(sectionBody(AdvancedSection.relevance), findsOneWidget);
       expect(isSelected(tester, 'skylab_rel_preset_unrestricted'), isTrue);
       expect(find.textContaining('Most of it will be unrelated.'), findsOneWidget);
     });
