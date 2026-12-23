@@ -49,12 +49,16 @@ What each part finds:
   rejects a whole answer when one required field is missing.
 - The other server tests pin what the fork relies on without the API documentation saying so
   (who a search covers, what an album does to it, how a smart search is paged).
-- `test/skylab/e2e/relevance_server_test.dart` pins what search relevance (SL-005) relies on:
-  that a smart-search cursor is a distance and that the server takes one the app made. Against
-  a server where that no longer holds its assertions on "evidence: distance" fail; the app
-  itself would still work, with presets as numbers of best matches
-  ([search-relevance.md](search-relevance.md#cursors)). It needs the labelled photographs
-  (`seed_relevance.py`), which a copy of the test data brings along.
+- `test/skylab/e2e/relevance_server_test.dart` and `relevance_quality_test.dart` pin what
+  search relevance (SL-005) relies on: that a smart-search cursor is a distance, that the
+  structured filter takes `or: [{id: {eq}}]` and ranks exactly those assets, and that
+  `POST /search/statistics` counts them. Against a server where one of these no longer holds
+  their assertions on "evidence: distance" fail; the app itself would still work, with a
+  strictness as a number of best matches and the reason on the screen
+  ([search-relevance.md](search-relevance.md#cursors-and-requests)). They need the labelled
+  photographs (`seed_relevance.py`, `seed_realworld.py`), which a copy of the test data
+  brings along. Run the quality test with `big-index.py up` as well: a newer server may build
+  or use its vector index differently, and that is what broke release 4.0.1-002.
 - The simulator tests run the real app: sign-in, sync, timeline, viewer, albums, sharing,
   330 filter results compared with the server by asset ID, saved searches, sign-out.
 - `rehearse-signed-in.sh` is what a phone in use goes through: the app signs in and syncs on

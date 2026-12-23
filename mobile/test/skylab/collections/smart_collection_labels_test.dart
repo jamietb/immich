@@ -322,8 +322,25 @@ void main() {
       expect(describeRelevance(context, null), 'Relevance: not limited (saved before relevance settings)');
       expect(
         [for (final preset in RelevancePreset.values) describePreset(context, preset)],
-        ['Very strict', 'Strict', 'Balanced', 'Broad', 'Unrestricted'],
+        ['Very strict', 'Strict', 'Balanced', 'Broad', 'Unrestricted', 'Custom', 'Best matches'],
       );
+      // A strictness of one's own is said by where it lies, never as a number of anything.
+      expect(
+        describeRelevance(context, const RelevanceSettings.custom(5)),
+        'Relevance: Custom (Between Broad and Balanced)',
+      );
+      expect(
+        describeRelevance(context, const RelevanceSettings.custom(7, candidateLimit: 100)),
+        'Relevance: Custom (As Balanced), at most the 100 best matches',
+      );
+      expect(describeStrictness(context, 0), 'Broader than Broad');
+      expect(describeStrictness(context, 20), 'Stricter than Very strict');
+      expect(describeStrictness(context, 11), 'Between Strict and Very strict');
+      for (var level = RelevanceSettings.minLevel; level <= RelevanceSettings.maxLevel; level++) {
+        expect(describeStrictness(context, level), isNot(matches(RegExp(r'[0-9%]'))), reason: 'level $level');
+      }
+      expect(describeRelevance(context, const RelevanceSettings.bestMatches(50)), 'Relevance: The 50 best matches');
+      expect(describeRelevance(context, const RelevanceSettings.bestMatches(1)), 'Relevance: The best match');
       final effects = {for (final preset in RelevancePreset.values) describePresetEffect(context, preset)};
       expect(effects, hasLength(RelevancePreset.values.length), reason: 'each says something of its own');
       expect(effects, everyElement(isNot(contains('%'))), reason: 'no percentage is claimed anywhere');

@@ -210,6 +210,28 @@ SearchStatement? searchPersonIdsSql(Set<String> ownerIds) {
   );
 }
 
+/// An even sample of the visible assets of [ownerIds] (of the archive when [archive] is set):
+/// every k-th in the order of their IDs, [count] of them, or all when there are no more than
+/// that. The same assets every time, until the library changes. Column: `id`.
+///
+/// "Even" and not "random" on purpose: an ID says nothing about what a picture shows, so
+/// every k-th is as good a sample as a draw, and a search that is asked twice measures the
+/// library on the same assets twice.
+SearchStatement? searchSampleIdsSql(Set<String> ownerIds, int count, {required bool archive}) {
+  if (ownerIds.isEmpty || count <= 0) {
+    return null;
+  }
+  final sql = _Builder();
+  final where = sql.all(sql.scope(ownerIds, archive: archive));
+  final take = sql.integer(count);
+  // Row n of `total` is taken when n * count / total passes a whole number: `count` rows, evenly.
+  return sql.statement(
+    'SELECT id FROM (SELECT rae.id AS id, ROW_NUMBER() OVER (ORDER BY rae.id) AS n, COUNT(*) OVER () AS total '
+    'FROM remote_asset_entity rae WHERE $where) '
+    'WHERE total <= $take OR (n * $take / total) > ((n - 1) * $take / total) ORDER BY id',
+  );
+}
+
 /// Every album the database holds. Columns: `id`, `name`.
 SearchStatement searchAlbumsSql() => const SearchStatement(
   sql: 'SELECT rale.id AS id, rale.name AS name FROM remote_album_entity rale',

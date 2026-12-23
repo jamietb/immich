@@ -105,6 +105,11 @@ abstract interface class LocalAssetSearch {
     bool collapseStacks = false,
   });
 
+  /// An even sample of the visible assets of [ownerIds] (of the archive when [archive] is
+  /// set): at most [count] IDs, the same ones every time until the library changes. Empty
+  /// when the database holds none of them.
+  Future<List<String>> sampleIds(Set<String> ownerIds, int count, {bool archive = false});
+
   /// The cities with photos among the timeline-visible assets of [ownerIds], by name.
   Future<List<ScopedPlace>> places(Set<String> ownerIds);
 

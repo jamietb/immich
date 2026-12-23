@@ -28,9 +28,10 @@ import 'package:immich_mobile/skylab/collections/widgets/smart_collection_dialog
 import 'package:immich_mobile/skylab/collections/widgets/smart_collection_labels.dart';
 import 'package:immich_mobile/skylab/partner_search/library_scope.model.dart';
 import 'package:immich_mobile/skylab/partner_search/library_scope.provider.dart';
+import 'package:immich_mobile/skylab/partner_search/scoped_search.service.dart';
 import 'package:immich_mobile/skylab/partner_search/widgets/library_scope_picker.dart';
 import 'package:immich_mobile/skylab/partner_search/widgets/scoped_search_status.dart';
-import 'package:immich_mobile/skylab/relevance/relevance_labels.dart';
+import 'package:immich_mobile/skylab/relevance/widgets/relevance_recovery.dart';
 import 'package:immich_mobile/skylab/search/advanced_filter_labels.dart';
 import 'package:immich_mobile/skylab/search/search.providers.dart';
 import 'package:immich_mobile/skylab/search/search_results.controller.dart';
@@ -233,6 +234,7 @@ class SmartCollectionPage extends ConsumerWidget {
                 results: results,
                 header: header,
                 onContinue: onContinue,
+                onEdit: edit,
                 onScrollEnd: () => unawaited(controller.loadMore()),
               ),
       ),
@@ -304,7 +306,7 @@ class _Header extends ConsumerWidget {
     // Not problems, but things to know about how the results came about.
     final remarks = [
       if (relevanceSummary(context, status) case final summary?) ('relevance', summary),
-      if (status.relevance?.approximateBoundary ?? false) ('relevance_approximate', t.skylab_rel_approximate),
+      if (status.relevance?.reachesFarSide == false) ('relevance_partial', t.skylab_rel_partial_ranking),
       if (sortedCoverageNote(context, status) case final coverage?) ('sorted', coverage),
       // With nothing found there is nothing that could be in the wrong order.
       if (status.sortUnavailable && results.assets.isNotEmpty) ('sort_unavailable', t.skylab_search_sort_unavailable),
@@ -465,11 +467,14 @@ class _NoResults extends StatelessWidget {
       message = t.skylab_similar_unavailable;
       actionLabel = t.skylab_collection_edit_search;
       onAction = onEdit;
-    } else if (status.nothingQualifies) {
-      // The saved setting is not loosened by the app: changing it is an edit of the search.
-      messageKind = const Key('skylab_search_none_qualify');
-      icon = Icons.track_changes_rounded;
-      message = t.skylab_rel_none_qualify(preset: describePreset(context, status.relevance!.settings.preset));
+    } else if (status.emptyReason != null && status.emptyReason != EmptyReason.stoppedEarly) {
+      // Said as what it is. The saved setting is not loosened by the app: changing it is an
+      // edit of the search.
+      messageKind = Key('skylab_search_empty_${status.emptyReason!.name}');
+      icon = status.emptyReason == EmptyReason.notRelevantEnough
+          ? Icons.track_changes_rounded
+          : Icons.search_off_rounded;
+      message = describeEmptyReason(context, status)!;
       actionLabel = t.skylab_collection_edit_search;
       onAction = onEdit;
     } else if (status.isIncomplete) {
@@ -518,6 +523,11 @@ class _NoResults extends StatelessWidget {
                           child: Text(actionLabel),
                         ),
                       ],
+                      // The closest of what did not qualify, to look at. Not results.
+                      if (status.emptyReason != null && status.weaker.isNotEmpty) ...[
+                        const SizedBox(height: 24),
+                        WeakerMatchesStrip(assets: status.weaker, closest: true),
+                      ],
                     ],
                   ),
           ),
@@ -536,6 +546,9 @@ class _ResultGrid extends StatelessWidget {
   /// The user asked to go on: retry, keep searching, more matches.
   final VoidCallback onContinue;
 
+  /// Opens the saved search for editing: the way its relevance setting is changed.
+  final VoidCallback onEdit;
+
   /// The list reached its end.
   final VoidCallback onScrollEnd;
 
@@ -545,6 +558,7 @@ class _ResultGrid extends StatelessWidget {
     required this.results,
     required this.header,
     required this.onContinue,
+    required this.onEdit,
     required this.onScrollEnd,
   });
 
@@ -572,7 +586,13 @@ class _ResultGrid extends StatelessWidget {
         ),
       );
     }
-    final attention = scopedSearchFooter(context, results.status, onContinue: onContinue);
+    // What a saved search left out is shown; having it is an edit of the search, not a tap here.
+    final attention = scopedSearchFooter(
+      context,
+      results.status,
+      onContinue: onContinue,
+      waysOut: RelevanceWaysOut(onAdjust: onEdit),
+    );
     if (attention != null || results.hasMore) {
       return attention;
     }

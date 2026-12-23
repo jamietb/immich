@@ -47,8 +47,8 @@ Checks before every commit (all run from `mobile/` with `mise exec --`):
 ```sh
 dart analyze --fatal-infos
 mise run format                         # dart format check
-flutter test                            # ~3,450 tests, 2 minutes
-flutter test test/skylab                # the fork's own tests only (~1,670)
+flutter test                            # ~3,640 tests, 2 minutes
+flutter test test/skylab                # the fork's own tests only (~1,860)
 ```
 
 After adding a translation key to `i18n/en.json` (prefix `skylab_`): `mise run //mobile:codegen:translation`.
@@ -59,13 +59,19 @@ Against the real test server (see `docs/skylab/partner-search.md`):
 cd skylab/test-env && ./up.sh           # Colima profile immich-test
 python3 seed.py && python3 seed_extras.py && python3 seed_saved.py   # on a fresh server only, in this order
 python3 -I -u seed_relevance.py         # labelled photographs for SL-005 (downloads 137 MB once), after the three
+.venv/bin/python -I -u seed_realworld.py   # 12,000 everyday photographs in four accounts (downloads 1.5 GB once, 15 minutes)
+python3 -I judge_realworld.py           # the answers of the test searches; again after a change of model
+python3 seed_extras.py                  # on a new day: moves the dates that are relative to today (uploads nothing again)
 python3 expectations.py                 # what each filter must find; again on a new day and after regression_ui_test
 SKYLAB_E2E_MANIFEST=$PWD/.state/manifest.json flutter test test/skylab/e2e   # from mobile/
 python3 e2e-defines.py > .state/e2e-defines.json                             # for the simulator tests
 flutter test integration_test/skylab/features_ui_test.dart -d <simulator> \
   --dart-define-from-file=../skylab/test-env/.state/e2e-defines.json         # from mobile/
 ./ui-tests.sh                           # all simulator tests, one at a time (./ui-tests.sh signout: one)
-python3 clip-model.py 'ViT-B-16-SigLIP2__webli'   # relevance with another model; then once without argument
+SKYLAB_E2E_REALWORLD=$PWD/.state/realworld-judged.json flutter test test/skylab/e2e/relevance_quality_test.dart   # from mobile/: precision, recall, empty results, beside release 4.0.1-002
+python3 big-index.py up                 # the search index of a 107,000-asset library; `down` before anything else is tested
+python3 delay-proxy.py --delay-ms 60    # the server at a distance (127.0.0.1:2291); SKYLAB_E2E_VIA=http://127.0.0.1:2291
+python3 clip-model.py 'ViT-B-16-SigLIP2__webli'   # relevance with another model (45 minutes); then once without argument
 ./down.sh --vm                          # frees 5 GB RAM when done
 ```
 
@@ -83,7 +89,8 @@ SL-004, 330 filter results compared with the server by asset ID), `saved_search_
 (saved searches with albums and an order: 50 ordered results, then the whole way through the UI,
 with the album changing on the server), `relevance_ui_test.dart` (SL-005 on the labelled
 photographs: "a motorbike", videos only, strict, longest first is the three motorbike videos,
-through the filter sheet, saved, with a result taken out, and by picture), `signout_ui_test.dart` (a choice of libraries across
+through the filter sheet, the diagnostics, a number of best matches, a strictness of one's
+own, saved, with a result taken out, and by picture), `signout_ui_test.dart` (a choice of libraries across
 sign-out and sign-in), `partner_search_ui_test.dart` (SL-001) and
 `regression_ui_test.dart` (the screens the fork did not change: timeline, viewer, albums, sharing,
 backup screens, sign-out; run it three times, its sign-out step is where races show). Speed against the released version:
@@ -106,15 +113,28 @@ hand-written TestFlight notes). See `docs/skylab/release-process.md`.
   stored choice. With all libraries shown, nothing the fork puts on the timeline may watch the
   partner list (`skylabAppRestricted`): it changes exactly while sign-out empties the database.
 - **Relevance before order.** A ranked search (smart text, or by picture) with a relevance
-  setting is cut where its results stop fitting the search, or at its candidate limit, before
-  any order is applied (`mobile/lib/skylab/relevance/`). An order never adds a result, and
-  nothing is broadened or looked at further unless the person asks. Whether a distance is small
-  is judged against the bulk of the same query, never against a fixed number (the models
-  differ), and no distance, score or rank is ever shown as a percentage. `relevance == null`
-  is a search saved before SL-005: it keeps the old path until it is edited, and nothing gives
-  it a setting by itself. Change a preset's score only with the precision and recall of
-  `test/skylab/e2e/relevance_server_test.dart` on both models in
-  `docs/skylab/search-relevance.md`.
+  setting is cut where its results stop fitting the search, at its number of best matches, or
+  at its candidate limit, before any order is applied (`mobile/lib/skylab/relevance/`). An
+  order never adds a result, and nothing is broadened or looked at further unless the person
+  asks. Whether a distance is small is judged against the bulk of the same query, never
+  against a fixed number (the models differ), and no distance, score, rank or position on the
+  strictness scale is ever shown as a percentage. `relevance == null` is a search saved before
+  SL-005: it keeps the old path until it is edited, and nothing gives it a setting by itself.
+- **The library is measured on a sample of itself, never on the server's ranking.** A server
+  with 128,000 assets or more shows a search only the part of the library nearest to it, and
+  release 4.0.1-002, which measured "the bulk of the library" on that ranking, returned
+  nothing for most searches. The engine asks the server to rank an even sample of asset IDs
+  from the app's own database (`or: [{id: {eq}}]`), reads the *far* side of it (what fits a
+  search is on the near side and must not move the yardstick), and falls back to a number of
+  best matches, saying why, when it has nothing to go by. Change a score, the sample or the
+  set-aside rule only with `test/skylab/e2e/relevance_quality_test.dart` on both models and
+  on both indexes (`big-index.py`), and put the numbers in `docs/skylab/search-relevance.md`.
+- **An empty result is never filled.** What did not qualify is shown apart (weaker matches),
+  in the server's order, and becomes a result only when the person changes the setting. An
+  empty result says which of its reasons it is (`ScopedSearchStatus.emptyReason`).
+- **Diagnostics hold numbers, not the library.** `search_diagnostics.dart` never writes a
+  server address, an account, an album or person name or an asset ID, and the search text
+  only when asked. Keep it that way when a field is added.
 - **One search path.** The search screen and smart collections both run through
   `SkylabSearchExecutor`. A new filter goes into `AdvancedCriteria` (strict JSON: unknown keys are
   refused, so old builds never run a saved search with a condition missing), the SQL builder, the
@@ -125,9 +145,12 @@ hand-written TestFlight notes). See `docs/skylab/release-process.md`.
   Whatever rebuilds a search from its parts copies it (`copyWith`), so that a part added later
   is not dropped (the save dialog once dropped the relevance setting that way).
 - **Stored names never change meaning.** `SearchSort` values, `RelevancePreset` names, the
+  positions of the strictness scale (4 Broad, 7 Balanced, 10 Strict, 13 Very strict), the
   candidate limits, filter keys and the JSON files are read by every later build. Add names;
-  never rename or reuse one. The fixtures under `mobile/test/skylab/collections/fixtures/` are
-  files as releases 002 and 4.0.1-002 wrote them and must keep loading unchanged.
+  never rename or reuse one. What a named strictness *does* may be measured better by a later
+  release; what it is called and where it stands may not move. The fixtures under
+  `mobile/test/skylab/collections/fixtures/` are files as releases 002, 4.0.1-002 and
+  4.0.1-003 wrote them and must keep loading unchanged.
 - **An album and a choice of libraries are two restrictions.** With chosen libraries a search
   returns what is in the album and belongs to them. With all libraries it returns everything in
   the album (the album gives access), and those other members' assets appear with the album
@@ -140,17 +163,23 @@ hand-written TestFlight notes). See `docs/skylab/release-process.md`.
   a page sorted in later moves what is already on screen (the fault of release 003). More
   comes only when the user asks (*Include more matches*, *Keep searching*, *Retry*).
 - **Smart-search cursors are read, not trusted.** A cursor of Immich v4.0.1 is the distance of
-  the last result of a page, and the server takes one the app made. Only a cursor of exactly
-  that form is read as a distance (`smart_cursor.dart`); anything else, or a server that
-  refuses the app's cursor, makes a preset a number of best matches, and the screen says so.
-  Paging always uses the server's own cursor unchanged.
+  the last result of a page. Only a cursor of exactly that form is read as a distance
+  (`smart_cursor.dart`); anything else makes a strictness a number of best matches, and the
+  screen says so. Paging always uses the server's own cursor unchanged. A cursor the app makes
+  itself is used for two things only (naming the first results beyond a threshold, and asking
+  how full the server's ranking is), and a server that refuses it loses neither results nor
+  the cut: the page that holds the end is then read again in halves.
 - **The app's API client is one Immich release's.** It is generated from the API of the
   upstream release the app is built from (v4.0.1) and fails on a whole answer when one required
   field is missing: that is how a v4 server broke every server-side search of the v3.4.2-based
   app. `test/skylab/e2e/server_answers_test.dart` asks a real server for every kind of answer
   the app reads; run it against a newer server before the real one moves. On Immich v4 the
   pages of a smart search are not cut from one ranking (a result can come twice or not at
-  all): the app drops repeats and must never assume the pages add up.
+  all, and two requests for the same ranking do not always see the same assets): the app
+  drops repeats and must never assume the pages add up, or that an asset one request named is
+  in the page another request returned. Every page boundary loses a few results that belong
+  before it: the relevance engine's pages start at a hundred and the best match is asked for
+  apart. Do not make the pages smaller.
 - **No change to upstream's database schema.** The fork stores its own data in three versioned
   JSON files (`library_scope.json`, `smart_collections.json`, `search_preferences.json`) per
   server and account.
@@ -229,7 +258,7 @@ hand-written TestFlight notes). See `docs/skylab/release-process.md`.
 | `docs/skylab/library-scope.md` | SL-002: choice of libraries for the whole app, the three levels, screens, storage |
 | `docs/skylab/smart-collections.md` | SL-003: saved searches, storage, export format |
 | `docs/skylab/advanced-search.md` | SL-004: filters, how a search is carried out, capability matrix |
-| `docs/skylab/search-relevance.md` | SL-005: the fault and its cause, how relevance is decided, cursors, measurements, limits |
+| `docs/skylab/search-relevance.md` | SL-005: the faults and their causes, how relevance is decided (a sample of the library), settings, diagnostics, measurements on everyday photographs, limits |
 | `docs/skylab/performance.md` | How speed is checked, results per release |
 | `docs/skylab/signing.md` | Identifiers, capabilities, signing, one-time Apple setup |
 | `docs/skylab/release-process.md` | Versioning, release from the Mac and on GitHub, CI |

@@ -3307,6 +3307,58 @@ void main() {
     });
   });
 
+  group('an even sample of a library, for measuring what a search is unrelated to (SL-005)', () {
+    Future<List<String>> everything(Set<String> owners) => sut.sampleIds(owners, 100000);
+
+    test('all there is when that is no more than asked for, and only what can be searched', () async {
+      final mine = await everything({me});
+      expect(mine, isNotEmpty);
+      expect(mine, containsAll(['me-beach', 'me-city', 'me-square']));
+      // Not the trash, the archive, the locked folder, or the hidden half of a live photo.
+      expect(mine.toSet().intersection({'me-trashed', 'me-archived', 'me-locked', 'me-live-motion'}), isEmpty);
+      expect(mine, [...mine]..sort(), reason: 'in the order of the IDs');
+      expect(mine.toSet(), hasLength(mine.length));
+
+      expect(await sut.sampleIds({me}, 100000, archive: true), ['me-archived']);
+    });
+
+    test('only of the owners it is asked about', () async {
+      final mine = (await everything({me})).toSet();
+      final partner = (await everything({pa})).toSet();
+      expect(partner, contains('pa-video'));
+      expect(partner.intersection(mine), isEmpty);
+      expect((await everything({me, pa})).toSet(), {...mine, ...partner});
+      expect(await everything({former}), isNot(contains('me-beach')));
+      expect(await sut.sampleIds(const {}, 10), isEmpty, reason: 'no owner, nothing');
+      expect(await sut.sampleIds({me}, 0), isEmpty);
+    });
+
+    test('every k-th asset: as many as asked for, spread over the whole, the same every time', () async {
+      for (var n = 0; n < 1000; n++) {
+        await ctx.newRemoteAsset(id: 'bulk-${n.toString().padLeft(4, '0')}', ownerId: me);
+      }
+      final all = await everything({me});
+      final sample = await sut.sampleIds({me}, 300);
+
+      expect(sample, hasLength(300));
+      expect(all, containsAll(sample));
+      expect(sample, [...sample]..sort());
+      expect(await sut.sampleIds({me}, 300), sample, reason: 'the library did not change, nor does the sample');
+      // Even: no stretch of the library is left out or taken twice as often as another.
+      final positions = [for (final id in sample) all.indexOf(id)];
+      final gaps = [for (var i = 1; i < positions.length; i++) positions[i] - positions[i - 1]];
+      expect(gaps.reduce((a, b) => a < b ? a : b), greaterThanOrEqualTo(all.length ~/ 300));
+      expect(gaps.reduce((a, b) => a > b ? a : b), lessThanOrEqualTo(all.length ~/ 300 + 1));
+      expect(positions.last, all.length - 1);
+
+      // One more asset moves it a little, and only a little.
+      await ctx.newRemoteAsset(id: 'bulk-0500a', ownerId: me);
+      final after = await sut.sampleIds({me}, 300);
+      expect(after, hasLength(300));
+      expect(after.toSet().intersection(sample.toSet()).length, greaterThan(100));
+    });
+  });
+
   group('filterIds', () {
     final apple = basic((f) => f.copyWith(camera: const SearchCameraFilter(make: 'Apple')));
 

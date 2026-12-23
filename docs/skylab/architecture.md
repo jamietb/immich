@@ -32,7 +32,7 @@ Keep the fork's changes small, separate and easy to find, so that upstream relea
 | `mobile/lib/skylab/library/` | SL-002: what each scoped screen shows, the "Showing: …" line, the owner badge |
 | `mobile/lib/skylab/search/` | SL-004: conditions, database search, planner and executor, advanced filter sheet, search-screen glue |
 | `mobile/lib/skylab/collections/` | SL-003: smart collections (definition, storage, export/import, screens) |
-| `mobile/lib/skylab/relevance/` | SL-005: where a ranked search ends (settings, the structured smart-search request, cursors, the bulk of a query's distances, the engine, the stored default, labels) |
+| `mobile/lib/skylab/relevance/` | SL-005: where a ranked search ends (settings, the structured smart-search request, cursors, the bulk of a query's distances measured on a sample of the library, the engine, the stored default, labels, diagnostics; `widgets/`: weaker matches and the ways out of an empty result, the diagnostics page) |
 | `mobile/ios/Runner/Core/SkylabFilesApi.swift` | SL-003: native file picker for importing (channel `skylab/files`) |
 | `mobile/test/skylab/` | Unit and widget tests, plus `e2e/` tests against a real test server and `perf/` (a database benchmark, off by default) |
 | `mobile/integration_test/skylab/` | Simulator/device tests of the real app against the test server, and the performance probe |
@@ -56,7 +56,7 @@ Keep the fork's changes small, separate and easy to find, so that upstream relea
 | `mobile/ios/Runner/AppDelegate.swift` | One line registering the file picker |
 | `mobile/lib/infrastructure/repositories/search_api.repository.dart` | Two optional values on the search request: a page size for scoped smart search, and an album to limit the search to |
 | `mobile/lib/presentation/pages/search/paginated_search.provider.dart` | Searches run through the fork's executor; stale results dropped; errors reported; an ordered server result does not grow by scrolling (`asked`) |
-| `mobile/lib/presentation/pages/search/search.page.dart` | Library chip, Advanced chip, active filters and Save, scope banner, status messages (their buttons ask for more; the end of the list does not), re-search on changes, loading a saved search |
+| `mobile/lib/presentation/pages/search/search.page.dart` | Library chip, Advanced chip, active filters and Save, scope banner, status messages (their buttons ask for more; the end of the list does not), re-search on changes, loading a saved search, the sheet of actions on a selection with this screen's own action and at the height its actions need |
 | `mobile/lib/providers/infrastructure/timeline.provider.dart` | The main timeline follows the app-wide choice of libraries |
 | `mobile/lib/presentation/pages/dev/main_timeline.page.dart` | Library button in the app bar, "Showing: …" line |
 | `mobile/lib/providers/infrastructure/{map,memory,asset}.provider.dart`, `…/bottom_sheet/map_bottom_sheet.widget.dart` | Map, memories and places follow the choice |

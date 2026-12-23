@@ -7,6 +7,8 @@
 // tests fail when a later change would stop an existing file from being read,
 // would read it as something else, or would write it differently.
 //
+// `fixtures/*_release_4.0.1-003.json` are the same for release 4.0.1-003 (a strictness of one's
+// own, a number of best matches).
 // `fixtures/store_v1_release_4.0.1-002.json` and `fixtures/export_v1_release_4.0.1-002.json`
 // are the same for release 4.0.1-002, which added the relevance setting, the second order and
 // the assets taken out by hand (SL-005). The file format and its version did not change: a
@@ -337,6 +339,9 @@ void main() {
         'balanced',
         'broad',
         'unrestricted',
+        // Added by release 4.0.1-003. Names are added; none is renamed or reused.
+        'custom',
+        'bestMatches',
       ]);
       expect(RelevanceSettings.candidateLimits, [null, 25, 50, 100, 250, 500, 1000, 2000, 0]);
       expect(RelevanceSettings.unlimited, 0);
@@ -345,6 +350,45 @@ void main() {
         'candidates': 250,
       });
       expect(RelevanceSettings.standard.toJson(), {'preset': 'balanced'});
+    });
+
+    test('the strictness scale keeps its positions: the named settings are where they were put', () {
+      // A stored custom strictness is a position on this scale. Whatever a later release
+      // measures relevance with, 7 stays "as Balanced" and 5 "between Broad and Balanced".
+      expect(RelevanceSettings.levels, {
+        RelevancePreset.broad: 4,
+        RelevancePreset.balanced: 7,
+        RelevancePreset.strict: 10,
+        RelevancePreset.veryStrict: 13,
+      });
+      expect((RelevanceSettings.minLevel, RelevanceSettings.maxLevel), (0, 20));
+      expect(const RelevanceSettings.custom(5, candidateLimit: 1000).toJson(), {
+        'preset': 'custom',
+        'candidates': 1000,
+        'level': 5,
+      });
+      expect(const RelevanceSettings.bestMatches(50).toJson(), {'preset': 'bestMatches', 'best': 50});
+      expect(RelevanceSettings.maxBest, 2000);
+    });
+
+    test('a setting that is not whole, or more than whole, is refused', () {
+      for (final stored in <Map<String, Object?>>[
+        {'preset': 'custom'},
+        {'preset': 'custom', 'level': 21},
+        {'preset': 'custom', 'level': -1},
+        {'preset': 'custom', 'level': 5.5},
+        {'preset': 'custom', 'level': 5, 'best': 10},
+        {'preset': 'bestMatches'},
+        {'preset': 'bestMatches', 'best': 0},
+        {'preset': 'bestMatches', 'best': 2001},
+        {'preset': 'bestMatches', 'best': 50, 'candidates': 100},
+        {'preset': 'bestMatches', 'best': 50, 'level': 7},
+        {'preset': 'strict', 'level': 10},
+        {'preset': 'strict', 'best': 10},
+        {'preset': 'strict', 'score': 4.0},
+      ]) {
+        expect(RelevanceSettings.fromJson(stored), isNull, reason: '$stored');
+      }
     });
 
     test('a setting a build does not know makes it leave that saved search alone, not run it with another', () async {
@@ -362,6 +406,59 @@ void main() {
       final raw = jsonDecode(storeFile().readAsStringSync()) as Map<String, dynamic>;
       final unreadable = ((raw['accounts'] as Map)[goldenAccount] as Map)['unreadable'] as List;
       expect((((unreadable.single as Map)['query'] as Map)['relevance'] as Map)['preset'], 'clairvoyant');
+    });
+  });
+
+  group('a strictness of one\'s own and a number of best matches (release 4.0.1-003)', () {
+    test('a store file written by this release is read as what was saved', () async {
+      place(fixture('store_v1_release_4.0.1-003.json'));
+
+      final stored = await newStore().read(goldenAccount);
+
+      expect(stored.skipped, 0);
+      expect(stored.collections, goldenStrictnessCollections());
+      final [dogs, sunsets] = stored.collections;
+      expect(dogs.query.relevance, const RelevanceSettings.custom(5, candidateLimit: 1000));
+      expect(dogs.query.relevance!.strictness, 5);
+      expect(sunsets.query.relevance, const RelevanceSettings.bestMatches(50));
+      expect(sunsets.query.relevance!.strictness, isNull, reason: 'a number is no judgement of fit');
+      expect(sunsets.query.excluded, {'asset-a-lamp'});
+    });
+
+    test('and is written back exactly as it was', () async {
+      place(fixture('store_v1_release_4.0.1-003.json'));
+      final store = newStore();
+
+      await store.write(goldenAccount, (await store.read(goldenAccount)).collections);
+
+      expect(storeFile().readAsStringSync(), fixture('store_v1_release_4.0.1-003.json'));
+    });
+
+    test('an export file written by this release is imported with every setting', () {
+      final result = parseSmartCollectionImport(
+        fixture('export_v1_release_4.0.1-003.json'),
+        existingNames: const [],
+        now: now,
+      );
+
+      expect(result.error, isNull);
+      expect(result.problems, isEmpty);
+      expect(
+        [for (final collection in result.collections) collection.definition],
+        [for (final collection in goldenStrictnessCollections()) collection.definition],
+      );
+      expect(
+        jsonDecode(exportSmartCollections(goldenStrictnessCollections(), now: goldenStrictnessSaved)),
+        jsonDecode(fixture('export_v1_release_4.0.1-003.json')),
+      );
+    });
+
+    test('the files of the release before still read as they did, next to these', () async {
+      // What release 4.0.1-002 saved keeps its setting by name: "strict" stays "strict".
+      place(fixture('store_v1_release_4.0.1-002.json'));
+      final stored = await newStore().read(goldenAccount);
+      expect(stored.collections, goldenRelevanceCollections());
+      expect(stored.collections.first.query.relevance!.strictness, RelevanceSettings.levels[RelevancePreset.strict]);
     });
   });
 

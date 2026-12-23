@@ -25,7 +25,8 @@ import 'package:immich_mobile/skylab/search/skylab_query.dart';
 /// cut: that is the path searches saved before SL-005 still take, and tests of it say so here.
 final skylabRankedSearchServiceProvider = Provider<RankedSearchService?>((ref) {
   ref.watch(skylabAccountKeyProvider);
-  return RankedSearchService(SmartSearchV4Api(ref.watch(apiServiceProvider).apiClient).fetch);
+  final server = SmartSearchV4Api(ref.watch(apiServiceProvider).apiClient);
+  return RankedSearchService(server.fetch, count: server.count);
 });
 
 final skylabSearchExecutorProvider = Provider<SkylabSearchExecutor>(

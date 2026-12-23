@@ -1,0 +1,45 @@
+{
+  "format": "skylab-smart-collections",
+  "version": 1,
+  "exportedAt": "2026-12-23T18:30:00.000Z",
+  "collections": [
+    {
+      "name": "Dogs, a little looser than balanced",
+      "query": {
+        "base": {
+          "context": "a dog",
+          "language": "en"
+        },
+        "sort": "takenNewest",
+        "relevance": {
+          "preset": "custom",
+          "candidates": 1000,
+          "level": 5
+        }
+      },
+      "scope": {
+        "follow": true
+      },
+      "pinned": false
+    },
+    {
+      "name": "The fifty best sunsets",
+      "query": {
+        "base": {
+          "context": "a sunset over the sea"
+        },
+        "relevance": {
+          "preset": "bestMatches",
+          "best": 50
+        },
+        "excluded": [
+          "asset-a-lamp"
+        ]
+      },
+      "scope": {
+        "follow": true
+      },
+      "pinned": true
+    }
+  ]
+}

@@ -113,12 +113,35 @@ void main() async {
     // ignore: avoid_print
     print('SKYLAB_RELEVANCE_UI balanced: ${balanced.length} results, $motorbikes of them motorbikes');
     expect(balanced.length, inInclusiveRange(20, 60), reason: 'there are 33 motorbikes among 1,097 assets');
-    // The weakest of the 23 labelled searches at Balanced has a precision of 0.88 (search-relevance.md).
-    expect(motorbikes / balanced.length, greaterThan(0.85));
+    // Balanced lets in more than it did in release 4.0.1-002 (search-relevance.md): on this
+    // set it finds 0.95 of what there is and is right for 0.93 of its results on average,
+    // 0.71 for the weakest of the 23 labelled searches. This one: all 33 motorbikes and six
+    // other pictures (ViT-B-32).
+    expect(motorbikes / balanced.length, greaterThan(0.8));
+    expect(motorbikes, greaterThanOrEqualTo(30), reason: 'most of the 33 motorbikes there are');
     expect(balanced, containsAll(motorbikeVideos));
     expect(find.byKey(const Key('skylab_search_note_relevance')), findsOneWidget);
     expect(find.byKey(const Key('skylab_adv_chip_relevance')), findsOneWidget);
     await checkpoint(tester, '60-relevance-balanced');
+
+    // --- Search diagnostics: how that search was carried out -----------------------------------------
+    await tapWhenReady(tester, find.byKey(const Key('skylab_search_note_diagnostics')));
+    await waitForFinder(tester, find.byKey(const Key('skylab_diag_list')));
+    expect(find.byKey(const Key('skylab_diag_copy')), findsOneWidget);
+    final report = state().skylab.relevance!;
+    // ignore: avoid_print
+    print(
+      'SKYLAB_RELEVANCE_UI diagnostics: ${report.requests} requests, ${report.elapsed.inMilliseconds} ms, '
+      'sample ${report.bulk?.sampleSize}, best score ${report.bestScore?.toStringAsFixed(2)}, '
+      'library ${report.libraryAssets}, covers the whole library: ${report.reachesFarSide}',
+    );
+    expect(report.bulk!.sampleSize, 300, reason: 'measured on a sample from the app\'s own database');
+    expect(report.libraryAssets, facts.length);
+    expect(report.reachesFarSide, isTrue, reason: 'a small server looks at everything');
+    expect(report.requests, lessThanOrEqualTo(10));
+    await checkpoint(tester, '60b-diagnostics');
+    await tester.pageBack();
+    await waitForFinder(tester, find.byKey(const Key('skylab_search_note_relevance')));
 
     // --- The reported case, through the filter sheet: strict, videos only, longest first -------------
     await tapWhenReady(tester, find.byKey(const Key('skylab_advanced_chip')));
@@ -178,6 +201,35 @@ void main() async {
     expect(categoryOf(results().first), 'grand_piano', reason: 'an hour of a piano: what was reported, on request');
     expect(secondsOf(results().first), 3600);
     await checkpoint(tester, '63-unrestricted');
+
+    // --- A number of best matches: those, and what follows them apart --------------------------------
+    await tapWhenReady(tester, find.byKey(const Key('skylab_adv_chip_relevance')));
+    await waitForFinder(tester, find.byKey(const Key('skylab_adv_apply')));
+    await revealAndTap('skylab_rel_preset_bestMatches');
+    await revealAndTap('skylab_rel_best_10');
+    await tapWhenReady(tester, find.byKey(const Key('skylab_adv_apply')));
+    await settled('the ten best videos', and: () => results().length == 10);
+    expect(extras().relevance, const RelevanceSettings.bestMatches(10));
+    expect(state().skylab.relevance!.rankReason, RankReason.chosen);
+    expect(results(), containsAll(motorbikeVideos));
+    expect(state().skylab.weaker.map((asset) => asset.id).toSet(), videos.difference(results().toSet()));
+    await checkpoint(tester, '63b-best-ten');
+
+    // --- A strictness of one's own, on the scale: where "Strict" is, it finds what "Strict" finds ----
+    await tapWhenReady(tester, find.byKey(const Key('skylab_adv_chip_relevance')));
+    await waitForFinder(tester, find.byKey(const Key('skylab_adv_apply')));
+    await revealAndTap('skylab_rel_preset_custom');
+    await reveal(find.byKey(const Key('skylab_rel_level')));
+    tester.widget<Slider>(find.byKey(const Key('skylab_rel_level'))).onChanged!(10);
+    await tester.pump(const Duration(milliseconds: 300));
+    await checkpoint(tester, '63c-custom-scale');
+    await tapWhenReady(tester, find.byKey(const Key('skylab_adv_apply')));
+    await settled('the search at a strictness of its own', and: () => results().length == motorbikeVideos.length);
+    expect(extras().relevance, const RelevanceSettings.custom(10));
+    expect(results(), motorbikeVideos);
+    expect(state().skylab.weaker, isNotEmpty, reason: 'the videos that did not make it, to look at');
+    expect(find.byKey(const Key('skylab_rel_weaker_section'), skipOffstage: false), findsOneWidget);
+    await checkpoint(tester, '63d-custom-results');
 
     // --- Saved, the search keeps its setting --------------------------------------------------------
     root

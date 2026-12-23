@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:immich_mobile/skylab/relevance/relevance_default.dart';
 import 'package:immich_mobile/skylab/relevance/relevance_settings.dart';
 import 'package:path/path.dart' as p;
+import 'settings_samples.dart';
 
 const olivia = 'https://photos.skylab.test|user-olivia';
 const alex = 'https://photos.skylab.test|user-alex';
@@ -96,12 +97,11 @@ void main() {
 
   test('writes do not interleave', () async {
     await Future.wait([
-      for (final preset in RelevancePreset.values)
-        store.write('account-${preset.name}', RelevanceSettings(preset: preset)),
+      for (final (index, settings) in everyRelevanceSetting.indexed) store.write('account-$index', settings),
     ]);
 
-    for (final preset in RelevancePreset.values) {
-      expect(await store.read('account-${preset.name}'), RelevanceSettings(preset: preset));
+    for (final (index, settings) in everyRelevanceSetting.indexed) {
+      expect(await store.read('account-$index'), settings);
     }
   });
 }

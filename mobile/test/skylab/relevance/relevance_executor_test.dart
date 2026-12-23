@@ -52,7 +52,7 @@ void main() {
       server: ScopedSearchService(legacy.fetch),
       local: local,
       now: () => clock,
-      ranked: RankedSearchService(server.fetch),
+      ranked: RankedSearchService(server.fetch, count: server.count),
       account: () => 'https://photos.skylab.test|$ownerId',
     );
   }
@@ -407,7 +407,7 @@ void main() {
         base: emptySearchFilter().copyWith(assetId: 'deleted-asset'),
         relevance: strict,
       );
-      ranking.failNext = api.ApiException(400, '{"message":"Not found or no asset.read access"}');
+      ranking.failAlways = api.ApiException(400, '{"message":"Not found or no asset.read access"}');
       final accumulator = SearchAccumulator()
         ..apply(
           await executor.fetch(query: query, scope: allLibraries),
@@ -418,7 +418,11 @@ void main() {
       expect(accumulator.status.hasFailed, isFalse, reason: 'trying again would give the same answer');
       expect(accumulator.results, isEmpty);
       expect(accumulator.hasMore, isFalse);
-      expect(ranking.requests, hasLength(1));
+      expect(
+        ranking.requests.length,
+        lessThanOrEqualTo(5),
+        reason: 'the requests that go out together, and none after the refusal',
+      );
     });
 
     test('the same refusal of a search by text is a failure like any other', () async {
@@ -443,6 +447,154 @@ void main() {
 
       expect(idsOf(batch).intersection(out), isEmpty);
       expect(batch.assets, hasLength(39));
+    });
+  });
+
+  group('what the library is measured on, and what is handed on beside the results', () {
+    test('the sample is of everything the server searches for the account, whatever libraries are chosen', () async {
+      await executor.fetch(query: motorbikes(), scope: onlyAlex);
+
+      final sampled = local.callsOf(LocalCallKind.sampleIds).single;
+      expect(
+        sampled.ownerIds,
+        {ownerId, alexId, blakeId},
+        reason:
+            'the user and the partners in the timeline: how well a picture fits a text does not depend on the choice',
+      );
+      expect(sampled.limit, 300);
+    });
+
+    test('what follows the results comes with them, apart: not a result, in the server\'s order', () async {
+      final query = motorbikes(sort: SearchSort.fileName);
+      final batch = await executor.fetch(query: query, scope: allLibraries);
+      final accumulator = SearchAccumulator()..apply(batch, query: query);
+
+      expect(idsOf(batch), relevant());
+      expect(batch.weaker, hasLength(24));
+      expect(batch.weaker.map((asset) => asset.id), ranking.ranking.skip(30).take(24).map((ranked) => ranked.item.id));
+      expect(accumulator.results, hasLength(30), reason: 'the results, and only those, are put in the order');
+      expect(accumulator.status.weaker, batch.weaker);
+      expect(accumulator.status.relevance!.weaker, 24);
+      expect(accumulator.hasMore, isFalse, reason: 'what was left out is not "more of the search"');
+    });
+
+    test('what follows the results is of the chosen libraries and passes the other conditions too', () async {
+      serve(FakeRankingServer.typical(ownerOfUnrelated: (i) => i.isEven ? alexId : ownerId));
+      local.matches = (request, asset) => !asset.id.endsWith('3');
+      final query = motorbikes(
+        relevance: const RelevanceSettings(preset: RelevancePreset.veryStrict),
+        advanced: const AdvancedCriteria(media: MediaCriteria(megapixels: NumRange(min: 12))),
+      );
+      final batch = await executor.fetch(query: query, scope: onlyAlex);
+
+      expect(batch.assets, isEmpty, reason: 'what fits belongs to somebody else');
+      expect(batch.weaker, isNotEmpty);
+      expect(batch.weaker.map((asset) => asset.ownerId), everyElement(alexId));
+      expect(batch.weaker.map((asset) => asset.id), everyElement(isNot(endsWith('3'))));
+    });
+
+    test('a number of best matches: those, and no more by scrolling', () async {
+      final query = motorbikes(relevance: const RelevanceSettings.bestMatches(50));
+      final batch = await executor.fetch(query: query, scope: allLibraries);
+      final accumulator = SearchAccumulator()..apply(batch, query: query);
+
+      expect(batch.assets, hasLength(50));
+      expect(batch.relevance!.rankReason, RankReason.chosen);
+      expect(accumulator.hasMore, isFalse);
+      expect(accumulator.continuesOnScroll, isFalse);
+      expect(accumulator.status.weaker, hasLength(24));
+    });
+  });
+
+  group('an empty result says which of several things it is', () {
+    Future<ScopedSearchStatus> statusOf(SkylabQuery query, ResolvedLibraryScope scope) async {
+      final accumulator = SearchAccumulator()
+        ..apply(
+          await executor.fetch(query: query, scope: scope),
+          query: query,
+        );
+      expect(accumulator.results, isEmpty);
+      return accumulator.status;
+    }
+
+    test('the server returned nothing', () async {
+      serve(FakeRankingServer([]));
+      final status = await statusOf(motorbikes(), allLibraries);
+      expect(status.emptyReason, EmptyReason.noCandidates);
+      expect(status.nothingQualifies, isFalse);
+      expect(status.weaker, isEmpty);
+    });
+
+    test('what fits is not in the chosen libraries', () async {
+      final status = await statusOf(motorbikes(), onlyAlex);
+      expect(status.emptyReason, EmptyReason.outsideLibraries);
+      expect(status.relevance!.outsideLibraries, 30);
+    });
+
+    test('what fits fails another condition', () async {
+      local.matches = (request, asset) => false;
+      final status = await statusOf(
+        motorbikes(
+          advanced: const AdvancedCriteria(media: MediaCriteria(megapixels: NumRange(min: 12))),
+        ),
+        allLibraries,
+      );
+      expect(status.emptyReason, EmptyReason.failedConditions);
+      expect(status.relevance!.failedConditions, 30);
+    });
+
+    test('what fits was taken out by hand', () async {
+      final status = await statusOf(motorbikes(excluded: relevant()), allLibraries);
+      expect(status.emptyReason, EmptyReason.takenOut);
+      expect(status.relevance!.takenOut, 30);
+    });
+
+    test('nothing stands out enough for the setting', () async {
+      serve(FakeRankingServer.typical(relevant: 0));
+      final status = await statusOf(
+        motorbikes(relevance: const RelevanceSettings(preset: RelevancePreset.veryStrict)),
+        allLibraries,
+      );
+      expect(status.emptyReason, EmptyReason.notRelevantEnough);
+      expect(status.nothingQualifies, isTrue);
+      expect(status.weaker, hasLength(24), reason: 'the closest there are, to look at');
+    });
+
+    test('the search stopped before it found anything', () async {
+      local.matches = (request, asset) => false;
+      final query = motorbikes(
+        relevance: unrestricted,
+        advanced: const AdvancedCriteria(media: MediaCriteria(megapixels: NumRange(min: 12))),
+      );
+      executor = SkylabSearchExecutor(
+        server: ScopedSearchService(legacy.fetch),
+        local: local,
+        now: () => clock,
+        ranked: RankedSearchService(ranking.fetch, count: ranking.count, rules: const RelevanceRules(scanBudget: 200)),
+        account: () => 'https://photos.skylab.test|$ownerId',
+      );
+      final status = await statusOf(query.copyWith(sort: SearchSort.fileName), allLibraries);
+      expect(status.emptyReason, EmptyReason.stoppedEarly);
+      expect(status.isIncomplete, isTrue);
+    });
+
+    test('a search that has results, or failed, has no such reason', () async {
+      final query = motorbikes();
+      final found = SearchAccumulator()
+        ..apply(
+          await executor.fetch(query: query, scope: allLibraries),
+          query: query,
+        );
+      expect(found.status.emptyReason, isNull);
+
+      ranking.failNext = api.ApiException(503, 'down');
+      final failed = SearchAccumulator()
+        ..apply(
+          await executor.fetch(query: query, scope: allLibraries, fresh: true),
+          query: query,
+        );
+      expect(failed.status.hasFailed, isTrue);
+      expect(failed.status.emptyReason, isNull);
     });
   });
 

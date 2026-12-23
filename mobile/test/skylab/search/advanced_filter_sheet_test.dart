@@ -2070,9 +2070,12 @@ void main() {
       );
       expect(
         [for (final value in RelevancePreset.values) isSelected(tester, 'skylab_rel_preset_${value.name}')],
-        [false, false, true, false, false],
+        [false, false, true, false, false, false, false],
         reason: 'Balanced is what a new search starts with',
       );
+      expect(byName('skylab_rel_level'), findsNothing, reason: 'the scale is for a strictness of one\'s own');
+      expect(byName('skylab_rel_best_50'), findsNothing);
+      expect(byName('skylab_rel_diagnostics'), findsOneWidget);
       expect(isSelected(tester, 'skylab_rel_limit_auto'), isTrue);
       expect(preset(null), findsNothing, reason: 'only a search that was saved without a setting can have none');
       expect(find.text('Between precision and the number of results.'), findsOneWidget);
@@ -2105,6 +2108,80 @@ void main() {
       );
     });
 
+    testWidgets('a strictness of one\'s own: a scale that starts where the search is, said in words', (tester) async {
+      await pumpSheet(
+        tester,
+        ranked: true,
+        relevance: const RelevanceSettings(preset: RelevancePreset.strict, candidateLimit: 250),
+      );
+
+      await tapOn(tester, preset(RelevancePreset.custom));
+
+      final slider = tester.widget<Slider>(byName('skylab_rel_level'));
+      expect(slider.value, 10, reason: 'where "Strict" is');
+      expect((slider.min, slider.max, slider.divisions), (0, 20, 20));
+      expect(find.text('As Strict'), findsOneWidget);
+      expect(isSelected(tester, 'skylab_rel_limit_250'), isTrue, reason: 'the limit is its own choice and stays');
+
+      // Two steps looser: between two named settings, and said as that.
+      slider.onChanged!(8);
+      await tester.pumpAndSettle();
+      expect(find.text('Between Balanced and Strict'), findsOneWidget);
+      expect(slider.semanticFormatterCallback!(8), 'Between Balanced and Strict');
+      for (var level = 0.0; level <= 20; level++) {
+        expect(slider.semanticFormatterCallback!(level), isNot(contains('%')), reason: 'never read out as a share');
+      }
+      expect((await apply(tester)).relevance, const RelevanceSettings.custom(8, candidateLimit: 250));
+
+      // On a named position it is still the person's own setting, until a named one is chosen.
+      tester.widget<Slider>(byName('skylab_rel_level')).onChanged!(7);
+      await tester.pumpAndSettle();
+      expect((await apply(tester)).relevance, const RelevanceSettings.custom(7, candidateLimit: 250));
+      await tapOn(tester, preset(RelevancePreset.balanced));
+      expect(byName('skylab_rel_level'), findsNothing);
+      expect(
+        (await apply(tester)).relevance,
+        const RelevanceSettings(preset: RelevancePreset.balanced, candidateLimit: 250),
+      );
+    });
+
+    testWidgets('best matches: a number, offered or typed, and no limit beside it', (tester) async {
+      await pumpSheet(tester, ranked: true);
+
+      await tapOn(tester, preset(RelevancePreset.bestMatches));
+
+      expect(find.textContaining('with no judgement of how well they fit'), findsOneWidget);
+      expect(isSelected(tester, 'skylab_rel_best_50'), isTrue, reason: 'what it starts with');
+      expect(
+        [
+          for (final count in RelevanceSettings.bestCounts)
+            tester.widget<ChoiceChip>(byName('skylab_rel_best_$count')).label,
+        ].map((label) => (label as Text).data),
+        ['The 10 best', 'The 25 best', 'The 50 best', 'The 100 best', 'The 250 best'],
+      );
+      expect(limit('auto'), findsNothing, reason: 'the number is the limit');
+
+      await tapOn(tester, byName('skylab_rel_best_100'));
+      expect((await apply(tester)).relevance, const RelevanceSettings.bestMatches(100));
+
+      // Another number: taken when it is one, and said when it is not.
+      final other = byName('skylab_rel_best_other');
+      await tester.ensureVisible(other);
+      await tester.enterText(other, '37');
+      await tester.pumpAndSettle();
+      expect((await apply(tester)).relevance, const RelevanceSettings.bestMatches(37));
+      expect(isSelected(tester, 'skylab_rel_best_100'), isFalse);
+
+      await tester.enterText(other, '5000');
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextField>(other).decoration!.errorText, '1 to 2,000');
+      expect((await apply(tester)).relevance, const RelevanceSettings.bestMatches(37), reason: 'not taken');
+
+      await tapOn(tester, byName('skylab_rel_best_25'));
+      expect(tester.widget<TextField>(byName('skylab_rel_best_other')).controller!.text, isEmpty);
+      expect((await apply(tester)).relevance, const RelevanceSettings.bestMatches(25));
+    });
+
     testWidgets('every limit there is can be chosen, and no other', (tester) async {
       await pumpSheet(tester, ranked: true);
 
@@ -2128,11 +2205,14 @@ void main() {
       expect(find.byType(TextField), findsNothing, reason: 'no limit of one\'s own making');
     });
 
-    testWidgets('"Unrestricted" cuts nothing, so the section does not count as in use', (tester) async {
+    testWidgets('"Unrestricted" cuts nothing: the section does not count as in use, and is open all the same', (
+      tester,
+    ) async {
       await pumpSheet(tester, ranked: true, relevance: const RelevanceSettings(preset: RelevancePreset.unrestricted));
 
       expect(byName('skylab_adv_count_relevance'), findsNothing);
-      await open(tester, AdvancedSection.relevance);
+      // The way back from "Unrestricted" is not behind a closed section.
+      expect(sectionBody(AdvancedSection.relevance), findsOneWidget);
       expect(isSelected(tester, 'skylab_rel_preset_unrestricted'), isTrue);
       expect(find.textContaining('Most of it will be unrelated.'), findsOneWidget);
     });

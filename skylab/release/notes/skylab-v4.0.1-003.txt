@@ -1,0 +1,28 @@
+SkyLab Photos 4.0.1 (40001003) - Search relevance, corrected
+
+THE FAULT THIS FIXES
+- Searches often returned nothing at Very strict, Strict, Balanced or Broad, while Unrestricted returned results. Three causes were found and reproduced on a test server: (1) an Immich server with 128,000 or more assets shows a search only the nearest part of the library, and the app measured "the rest of the library" on that part; (2) a subject the library is full of moved the yardstick; (3) the settings had been chosen on clean pictures of one thing each. Which of these your library met is not known yet: test 5 below finds out.
+- The app now measures the library on an even sample of 300 of its own photos, which the server ranks exactly whatever its size.
+
+WHAT IS NEW
+- Search relevance has two more settings: Custom (a scale from Broader to Stricter) and Best matches (10, 25, 50, 100, 250 or a number of your own).
+- When nothing qualifies the screen says which reason it is, shows the closest matches apart (they are not results) and offers Broaden, Best N matches, Unrestricted and Adjust relevance. It never broadens by itself.
+- Search diagnostics (above the results, and in Advanced, Search relevance): how the last search was decided, with Copy diagnostics. It holds no server address, names or asset IDs, and the search text only if you turn that on.
+- A new search asks the server 6 things instead of about 30.
+
+YOUR SAVED SEARCHES
+- They keep their setting by name; Balanced now finds more than it did. Searches saved before relevance settings existed are unchanged.
+
+PLEASE TEST ON THE IPHONE
+1. A search that returned nothing in build 40001002 at Balanced. Expect results.
+2. The same at Strict and Very strict. Fewer results, or none with the closest matches shown apart.
+3. Something you certainly have no photo of, at Strict. Expect few results or none.
+4. Advanced, Search relevance: Custom, move the scale. Then Best matches, 25.
+5. After a search that still looks wrong: Search diagnostics, Copy diagnostics, and send me the text. Its line "Server's ranking reaches the whole library" says which cause your library has.
+
+GOOD TO KNOW
+- With Immich's default model (ViT-B-32) Very strict and Strict still return nothing for many everyday searches. Balanced is the default.
+- A subject that is everywhere in the library (people) looks the same to the search as one that is nowhere. Use Best matches or Unrestricted for it.
+- Balanced returns more than before, and with it more that does not belong.
+
+Nothing was changed on the Immich server by this build or its tests.

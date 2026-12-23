@@ -193,3 +193,36 @@ List<SmartCollection> goldenRelevanceCollections() => [
     updatedAt: goldenRelevanceSaved,
   ),
 ];
+
+final goldenStrictnessSaved = DateTime.utc(2026, 12, 23, 18, 30);
+
+/// Saved searches as release 4.0.1-003 stores them, with the two kinds of relevance setting
+/// that release added: a strictness of one's own (a position on the scale, here between Broad
+/// and Balanced, with a limit) and a number of best matches.
+List<SmartCollection> goldenStrictnessCollections() => [
+  SmartCollection(
+    id: '33333333-4444-4555-8666-777777777777',
+    name: 'Dogs, a little looser than balanced',
+    query: SkylabQuery(
+      base: emptySearchFilter().copyWith(context: 'a dog', language: 'en'),
+      sort: SearchSort.takenNewest,
+      relevance: const RelevanceSettings.custom(5, candidateLimit: 1000),
+    ).canonical,
+    libraries: const CollectionLibraries.followApp(),
+    createdAt: goldenStrictnessSaved,
+    updatedAt: goldenStrictnessSaved,
+  ),
+  SmartCollection(
+    id: '88888888-9999-4aaa-8bbb-cccccccccccc',
+    name: 'The fifty best sunsets',
+    query: SkylabQuery(
+      base: emptySearchFilter().copyWith(context: 'a sunset over the sea'),
+      relevance: const RelevanceSettings.bestMatches(50),
+      excluded: const {'asset-a-lamp'},
+    ).canonical,
+    libraries: const CollectionLibraries.followApp(),
+    pinned: true,
+    createdAt: goldenStrictnessSaved,
+    updatedAt: goldenStrictnessSaved,
+  ),
+];
