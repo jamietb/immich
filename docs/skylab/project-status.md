@@ -54,6 +54,28 @@ account owner").
 | Upstream watch | Runs daily. It reported v4.0.0 (issue 3, 19 December 2026). For v3.4.3 it pushed the integration branch and then failed, because the repository does not let workflows open pull requests; since 22 December 2026 it files an issue in that case. |
 | Production server | Never contacted. No change of any kind. |
 
+## Release 4.0.1-003 in short: relevance settings that returned nothing
+
+Reported by the owner on 23 December 2026 after testing build 40001002 on the real library:
+"more often they return no results at all under Very strict, Strict, Balanced or Broad.
+Switching to Unrestricted returns results."
+
+| | |
+|---|---|
+| The fault | A smart search with a relevance setting returned nothing where the library holds what was searched for. |
+| Causes, reproduced on the test server | (1) Immich builds its vector index in 256 lists or more from 128,000 embedded assets on and searches an eighth of them: a search then sees the part of the library nearest to it, and release 4.0.1-002 measured "the unrelated bulk" on that part. Of 117 searches with answers in two libraries of 5,000 everyday photographs, 45 came back empty at Balanced and 72 at Very strict (6 and 23 with the index of a small server). (2) A subject the library is full of widened the near side of the bulk and moved its centre. (3) The settings were chosen on 1,097 clean pictures of one thing each; everyday photographs stand out less. |
+| Not known | Which of these the owner's library met. Nothing of that library was seen. The new search diagnostics say which: "Server's ranking reaches the whole library: No" is the first. |
+| Fix | The library is measured on an even sample of 300 of its own assets, which the server ranks on request through the ordinary structured filter: exact whatever the index. The far side of the sample's distances is the yardstick; a library lopsided beyond what libraries are by nature has its near part set aside. Settings chosen anew on 13,040 labelled photographs in five libraries, with two models, on a calibration half and checked on the other. |
+| Measured (ViT-B-32, 262 searches with answers) | Searches left empty at Balanced 6 (release 4.0.1-002: 37), at Broad 2 (10), at Strict 36 (52), at Very strict 77 (90); on the index of a large server the same today, and 69, 32, 87 and 117 for release 4.0.1-002. Balanced on the everyday libraries: precision 0.44 to 0.89 (before 0.52 to 0.95), recall 0.31 to 0.57 (0.17 to 0.39). With SigLIP2: empty at Balanced 10 (12); precision 0.56 to 0.82 (0.68 to 0.94), recall 0.62 to 0.88 (0.44 to 0.81). [search-relevance.md](search-relevance.md#measured-on-labelled-photographs) |
+| New controls | *Custom*: a strictness of one's own on a scale of 21 positions, in words, never a percentage. *Best matches*: 10, 25, 50, 100, 250 or a number up to 2,000, with no judgement of fit. The candidate limit stays independent. |
+| An empty result | Says which of six reasons it is. "Nothing stands out enough" shows the 24 closest matches apart, as pictures that are not results, with *Broaden*, *Best N matches*, *Unrestricted*, *Adjust relevance*. Nothing is put into an empty result. |
+| Search diagnostics | A screen with what decided the last search (setting, sample, centre and spread, best match, threshold, counts, why it stopped, requests, time, warnings) and *Copy diagnostics*. No server address, account, names or asset IDs; the search text only when turned on. |
+| Also found | Results a large server returns twice were counted as candidates; the end of the results was misplaced when two requests for one ranking did not see the same assets; every page boundary of a smart search loses a few results that belong before it (pages now start at a hundred, the best match is asked for apart). |
+| Cost | 5.5 to 6.1 requests for a new text instead of 25 to 30, five of them sent together. Through a simulated network of 80 ms there and back: 227 ms at the median against 678 ms. [performance.md](performance.md) |
+| Saved searches | A named setting keeps its name and position; new settings are stored as `custom` with a level or `bestMatches` with a number. Searches saved before relevance settings are unchanged. File formats and versions unchanged; fixtures of this release added. |
+| Limits that remain | Very strict and Strict return nothing for many searches with Immich's default model (29 % and 14 % of the test searches with answers). A subject that is everywhere cannot be told from one that is nowhere. Balanced returns more that does not belong than before (2 to 6 results for a search with nothing to find, up to 32 with SigLIP2). One scale serves two models and suits neither exactly. |
+| Test server | Four more accounts of labelled public photographs (`seed_realworld.py`), the index of a large library on demand (`big-index.py`), a proxy that delays (`delay-proxy.py`). |
+
 ## Release 4.0.1-002 in short: search relevance (SL-005)
 
 Asked by the owner on 22 December 2026 ("Advanced Search and Relevance 2.0"): "Find genuinely

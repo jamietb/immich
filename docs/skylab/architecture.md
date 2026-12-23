@@ -32,7 +32,7 @@ Keep the fork's changes small, separate and easy to find, so that upstream relea
 | `mobile/lib/skylab/library/` | SL-002: what each scoped screen shows, the "Showing: …" line, the owner badge |
 | `mobile/lib/skylab/search/` | SL-004: conditions, database search, planner and executor, advanced filter sheet, search-screen glue |
 | `mobile/lib/skylab/collections/` | SL-003: smart collections (definition, storage, export/import, screens) |
-| `mobile/lib/skylab/relevance/` | SL-005: where a ranked search ends (settings, the structured smart-search request, cursors, the bulk of a query's distances, the engine, the stored default, labels) |
+| `mobile/lib/skylab/relevance/` | SL-005: where a ranked search ends (settings, the structured smart-search request, cursors, the bulk of a query's distances measured on a sample of the library, the engine, the stored default, labels, diagnostics; `widgets/`: weaker matches and the ways out of an empty result, the diagnostics page) |
 | `mobile/ios/Runner/Core/SkylabFilesApi.swift` | SL-003: native file picker for importing (channel `skylab/files`) |
 | `mobile/test/skylab/` | Unit and widget tests, plus `e2e/` tests against a real test server and `perf/` (a database benchmark, off by default) |
 | `mobile/integration_test/skylab/` | Simulator/device tests of the real app against the test server, and the performance probe |

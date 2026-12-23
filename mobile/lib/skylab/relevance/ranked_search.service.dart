@@ -962,7 +962,7 @@ class RankedSearchService {
   /// The page is read again from where it began, half of it: if that half ends at or before
   /// the threshold it is kept and the search goes on in what follows it, otherwise the end
   /// lies inside it and the search goes on there. Each step halves what is left, so a page
-  /// of fifty takes six requests, and the end is found exactly. What was read beyond this
+  /// of a hundred takes seven requests, and the end is found exactly. What was read beyond this
   /// stretch before is dropped: it is read again when a looser setting asks for it.
   Future<void> _split(_Session session, _Run run, int start, double threshold) async {
     var size = 1;

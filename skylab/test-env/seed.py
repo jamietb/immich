@@ -534,7 +534,30 @@ def upload_all(base: str, users: dict, specs: list[dict]) -> None:
     total = len(specs)
     done = [0]
 
+    # What the server already has is not sent again. Immich v4 answers an upload whose checksum
+    # it knows before it has read the file and closes the connection; a client that is still
+    # writing a large file then sees a broken pipe instead of the answer "duplicate".
+    for owner in sorted({spec["owner"] for spec in specs}):
+        mine = [spec for spec in specs if spec["owner"] == owner]
+        for start in range(0, len(mine), 500):
+            part = mine[start : start + 500]
+            answer = apis[owner].post(
+                "/assets/bulk-upload-check",
+                {"assets": [{"id": str(n), "checksum": spec["checksumSha1Hex"]} for n, spec in enumerate(part)]},
+            )
+            for result in answer["results"]:
+                if result.get("action") == "reject" and result.get("reason") == "duplicate" and result.get("assetId"):
+                    spec = part[int(result["id"])]
+                    spec["id"] = result["assetId"]
+                    spec["uploadStatus"] = "duplicate"
+    known = sum(1 for spec in specs if spec.get("uploadStatus") == "duplicate")
+    if known:
+        print(f"   {known} of {total} are on the server already")
+        done[0] = known
+
     def one(spec: dict):
+        if spec.get("uploadStatus") == "duplicate":
+            return
         fields = {
             "fileCreatedAt": spec["takenAt"],
             "fileModifiedAt": spec["takenAt"],

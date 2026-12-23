@@ -236,6 +236,52 @@ those of a phone on a network):
 - On the simulator the whole flow of `relevance_ui_test.dart` (sign-in, first sync of 1,097
   assets, eight searches, a save, a saved search opened) takes 27 seconds of test time.
 
+## Release 4.0.1-003 (search relevance measured on a sample)
+
+The 27 probes of release 4.0.1-002 are gone. A new text asks for the best match, the first
+hundred results and three readings of a sample of the library, all five together, and then
+for where the results end. Measured on 23 December 2026 with the app's engine and the engine
+of release 4.0.1-002 on the same searches against the test server (`relevance_quality_test.dart`;
+ViT-B-32; a text read for the first time at Very strict; release 4.0.1-002 second, so with the
+text already known to the server):
+
+| Library | Requests | Requests, release 4.0.1-002 |
+|---|---|---|
+| 9,952 assets (own and a partner's) | 5.7 | 25.7 |
+| 4,952 | 6.1 | 29.7 |
+| 1,540 | 5.5 | 28.9 |
+| 1,097 | 6.1 | 29.9 |
+| 451 | 5.7 | 28.7 |
+
+Through a simulated network (`skylab/test-env/delay-proxy.py` between the engine and the test
+server; the library of 1,097 assets; median and slowest of 27 new texts):
+
+| Connection | Release 4.0.1-003 | Release 4.0.1-002 |
+|---|---|---|
+| Loopback | 37 ms, 258 ms | 115 ms, 161 ms |
+| 80 ms there and back | 227 ms, 748 ms | 678 ms, 783 ms |
+| 200 ms there and back, answers at 4 Mbit/s | 691 ms, 1,826 ms | 1,769 ms, 1,977 ms |
+
+- **A third of the waiting of release 4.0.1-002 at the median**, because a new text waits for
+  two or three round trips in a row instead of about seven. With the same requests sent one
+  after another, as the engine first had them, the medians were 434 ms and 1,158 ms: sending
+  them together is where most of the gain is.
+- **The slowest search is no faster.** A search with many results reads further pages (100,
+  200, 400, then 500 at a time), and a page of 500 assets is about 0.4 MB to receive.
+- **On the index of a large server** (`big-index.py`) the first hundred results of a small
+  account take longer than a probe did: 131 ms at the median against 63 ms for the library of
+  1,097 assets, 140 ms against 121 ms for the one of 9,952, on loopback.
+- **Through the whole executor** (`relevance_server_test.dart`, "what it costs", the first
+  search of an account, which also asks how much the server has embedded and how far its
+  ranking reaches): "a motorbike" at Strict or Balanced 9 requests and 60 ms (release
+  4.0.1-002: 30 and 186 to 199 ms); videos only 9 requests and 50 ms; Unrestricted 5 requests
+  and 46 ms; any of them again in another order 0 requests.
+- A change of order asks nothing, a change of setting the new end of the results and perhaps
+  a page, as before. The sample is kept for half an hour per account.
+- Not measured: a phone, a mobile network, and a server that takes longer than the Mac the
+  test server runs on to turn a text into a vector (every request with a new text waits for
+  that; the five that go out together wait for it at once).
+
 ## Limits of this check
 
 1. No measurement on a real iPhone. That belongs to acceptance testing on the device.

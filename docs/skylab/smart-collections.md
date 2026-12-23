@@ -211,6 +211,14 @@ smart and text-recognition searches cannot cover them (a server rule) and the co
   as release 002 wrote it, and a test reads it and writes it back unchanged. A build that does
   not know an order leaves that one saved search alone (see "Strictness") instead of showing it
   in another order.
+- **Release 4.0.1-003 added two kinds of relevance setting** and changed nothing else:
+  `"relevance": {"preset": "custom", "level": 5}` (a position from 0 to 20 on the strictness
+  scale, where 4 is Broad, 7 Balanced, 10 Strict and 13 Very strict; `candidates` as before)
+  and `"relevance": {"preset": "bestMatches", "best": 50}` (1 to 2,000; no `candidates`).
+  Release 4.0.1-002 does not know them and leaves a search that has one alone, in the file
+  and off the screen, until a build that knows it reads the file again. The fixtures of
+  releases 002 and 4.0.1-002 are still read and written back unchanged, beside those of
+  4.0.1-003.
 - **Release 4.0.1-002 added three optional parts to `query`** and changed nothing else:
   `"relevance": {"preset": "strict", "candidates": 250}` (presets `veryStrict`, `strict`,
   `balanced`, `broad`, `unrestricted`; `candidates` one of 25, 50, 100, 250, 500, 1000, 2000,
