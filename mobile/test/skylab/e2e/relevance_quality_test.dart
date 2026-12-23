@@ -1,4 +1,5 @@
-// SL-005 – how well the relevance engine does on libraries that look like real ones.
+// SL-005 – how well the relevance engine does on libraries that look like real ones, and how
+// the engine of release 4.0.1-002 did on the same searches.
 //
 //   python3 -I skylab/test-env/judge_realworld.py
 //   SKYLAB_E2E_REALWORLD=<skylab/test-env/.state/realworld-judged.json> \
@@ -10,9 +11,13 @@
 // docs/skylab/search-relevance.md; run it with each model (clip-model.py), and with the
 // server's index built as for a large library (big-index.py), before changing a rule.
 //
+// SKYLAB_E2E_ACCOUNTS=morgan,val limits it to some accounts. SKYLAB_E2E_VIA=http://127.0.0.1:2290
+// sends the requests through another address of the same server (delay-proxy.py: a slow
+// network).
+//
 // What must hold whatever the numbers are, and fails the test otherwise:
 //   * a looser setting never returns fewer of the results of a stricter one;
-//   * no setting returns a result the unrestricted ranking does not have;
+//   * no result comes twice;
 //   * Balanced and Broad are not empty for more than a few searches that have answers.
 
 import 'dart:convert';
@@ -26,10 +31,15 @@ import 'package:immich_mobile/skylab/relevance/relevance_settings.dart';
 import 'package:immich_mobile/skylab/search/skylab_query.dart';
 import 'package:openapi/api.dart' as api;
 
+import 'release_002/ranked_search_002.dart' as release002;
+
 final _path = Platform.environment['SKYLAB_E2E_REALWORLD'];
 
 /// Only the accounts named here, separated by commas (all without it).
 final _only = Platform.environment['SKYLAB_E2E_ACCOUNTS']?.split(',').toSet();
+
+/// Another address of the test server to send the requests to.
+final _via = Platform.environment['SKYLAB_E2E_VIA'];
 
 /// What the app's database does for the engine: every k-th asset in the order of the IDs.
 List<String> evenSample(List<String> sortedIds, int count) {
@@ -51,13 +61,31 @@ class _Tally {
   final results = <int>[];
   final unrelated = <int>[];
 
-  double _mean(List<num> values) =>
+  static double mean(List<num> values) =>
       values.isEmpty ? double.nan : values.fold<double>(0, (sum, value) => sum + value) / values.length;
 
   String get line =>
-      'precision ${_mean(precision).toStringAsFixed(2)}  recall ${_mean(recall).toStringAsFixed(2)}  '
-      'empty $empty of $withAnswers  results/search ${_mean(results).toStringAsFixed(0)}  '
-      'nothing-to-find returns ${unrelated.isEmpty ? '-' : _mean(unrelated).toStringAsFixed(1)}';
+      'precision ${mean(precision).toStringAsFixed(2)}  recall ${mean(recall).toStringAsFixed(2)}  '
+      'empty $empty of $withAnswers  results/search ${mean(results).toStringAsFixed(0)}  '
+      'nothing-to-find returns ${unrelated.isEmpty ? '-' : mean(unrelated).toStringAsFixed(1)}';
+
+  void add(Set<String> found, Set<String> yes, Set<String> maybe, {required int limit, required bool nothingToFind}) {
+    final right = found.where(yes.contains).length;
+    final wrong = found.where((id) => !yes.contains(id) && !maybe.contains(id)).length;
+    if (yes.length >= 3) {
+      withAnswers++;
+      results.add(found.length);
+      if (found.isEmpty) {
+        empty++;
+      }
+      if (right + wrong > 0) {
+        precision.add(right / (right + wrong));
+      }
+      recall.add(right / (yes.length < limit ? yes.length : limit));
+    } else if (nothingToFind) {
+      unrelated.add(found.length);
+    }
+  }
 }
 
 void main() {
@@ -68,8 +96,11 @@ void main() {
   }
   final judged = jsonDecode(File(path).readAsStringSync()) as Map<String, dynamic>;
   final serverUrl = judged['server'] as String;
-  if (!{'127.0.0.1', 'localhost', '::1'}.contains(Uri.parse(serverUrl).host)) {
-    throw StateError('Refusing to run against $serverUrl: these tests are for the local test server only');
+  final sendTo = _via ?? serverUrl;
+  for (final address in [serverUrl, sendTo]) {
+    if (!{'127.0.0.1', 'localhost', '::1'}.contains(Uri.parse(address).host)) {
+      throw StateError('Refusing to run against $address: these tests are for the local test server only');
+    }
   }
   final accounts = (judged['accounts'] as Map<String, dynamic>).cast<String, Map<String, dynamic>>();
   final partners = (judged['partners'] as Map<String, dynamic>).map(
@@ -91,10 +122,16 @@ void main() {
     }
     test('$key: precision, recall and empty results at every strictness (${judged['clipModel']})', () async {
       final account = accounts[key]!;
-      final client = api.ApiClient(basePath: '$serverUrl/api')
+      final client = api.ApiClient(basePath: '$sendTo/api')
         ..addDefaultHeader('x-api-key', account['apiKey'] as String);
       final server = SmartSearchV4Api(client);
       final ranked = RankedSearchService(server.fetch, count: server.count);
+      // The engine of the release before, on the same server, counted the same way.
+      var requestsBefore = 0;
+      final before = release002.RankedSearchService((request, {required size, cursor, abort}) {
+        requestsBefore++;
+        return server.fetch(request, size: size, cursor: cursor, abort: abort);
+      });
       // The server searches the account's library and its partners'; the bulk is measured on both.
       final universe = [
         ...(account['assetIds'] as List).cast<String>(),
@@ -103,14 +140,16 @@ void main() {
       ]..sort();
       Future<List<String>> sample(int count, {required bool archive}) async => evenSample(universe, count);
 
-      final tallies = <String, Map<RelevancePreset, _Tally>>{};
+      final now = <String, Map<RelevancePreset, _Tally>>{};
+      final then = <String, Map<RelevancePreset, _Tally>>{};
       final notes = <String>[];
-      var requestsOfNewText = 0;
-      var newTexts = 0;
-      var slowest = Duration.zero;
+      final requests = <int>[];
+      final time = <int>[];
+      final requestsThen = <int>[];
+      final timeThen = <int>[];
       bool? reaches;
-      var lostAtBorder = 0;
       double? reachShare;
+      var lostAtBorder = 0;
 
       for (final search in searches.where((s) => s['account'] == key)) {
         final of = search['of'] as String? ?? key;
@@ -119,6 +158,7 @@ void main() {
         final maybe = {for (final n in (search['maybe'] as List).cast<int>()) ids[n]};
         final owners = OnlyOwners([accounts[of]!['id'] as String]);
         final group = '${search['half']}${of == key ? '' : ' (partner library)'}';
+        final nothingToFind = search['kind'] == 'nothing';
         final request = rankedRequestFor(
           SkylabQuery(base: emptySearchFilter().copyWith(context: search['text'] as String)),
         );
@@ -139,11 +179,8 @@ void main() {
             reason: '"${search['text']}" was cut at a number of matches: ${result.report.rankReason}',
           );
           if (setting == settings.first) {
-            newTexts++;
-            requestsOfNewText += result.report.requests;
-            if (result.report.elapsed > slowest) {
-              slowest = result.report.elapsed;
-            }
+            requests.add(result.report.requests);
+            time.add(result.report.elapsed.inMilliseconds);
             reaches ??= result.report.reachesFarSide;
             reachShare ??= result.report.reachShare;
           }
@@ -161,43 +198,69 @@ void main() {
             lostAtBorder += lost;
           }
           stricter = found;
-
-          final tally = tallies.putIfAbsent(group, () => {}).putIfAbsent(setting.preset, _Tally.new);
-          final right = found.where(yes.contains).length;
-          final wrong = found.where((id) => !yes.contains(id) && !maybe.contains(id)).length;
-          if (yes.length >= 3) {
-            tally.withAnswers++;
-            tally.results.add(found.length);
-            if (found.isEmpty) {
-              tally.empty++;
-              if (setting.preset == RelevancePreset.balanced || setting.preset == RelevancePreset.broad) {
-                notes.add(
-                  '  empty at ${setting.preset.name}: "${search['text']}" (${yes.length} to find, best score '
-                  '${result.report.bestScore?.toStringAsFixed(2)})',
-                );
-              }
-            }
-            if (right + wrong > 0) {
-              tally.precision.add(right / (right + wrong));
-            }
-            tally.recall.add(right / (yes.length < result.limit ? yes.length : result.limit));
-          } else if (search['kind'] == 'nothing') {
-            tally.unrelated.add(found.length);
+          now
+              .putIfAbsent(group, () => {})
+              .putIfAbsent(setting.preset, _Tally.new)
+              .add(found, yes, maybe, limit: result.limit, nothingToFind: nothingToFind);
+          if (found.isEmpty &&
+              yes.length >= 3 &&
+              (setting.preset == RelevancePreset.balanced || setting.preset == RelevancePreset.broad)) {
+            notes.add(
+              '  empty at ${setting.preset.name}: "${search['text']}" (${yes.length} to find, best score '
+              '${result.report.bestScore?.toStringAsFixed(2)})',
+            );
           }
+        }
+
+        for (final setting in settings) {
+          requestsBefore = 0;
+          final clock = Stopwatch()..start();
+          final result = await before.run(
+            account: '$serverUrl|$key',
+            request: request,
+            settings: setting,
+            owners: owners,
+          );
+          expect(result.stop, isNot(release002.RankedStop.error));
+          if (setting == settings.first) {
+            requestsThen.add(requestsBefore);
+            timeThen.add(clock.elapsedMilliseconds);
+          }
+          then
+              .putIfAbsent(group, () => {})
+              .putIfAbsent(setting.preset, _Tally.new)
+              .add(
+                result.assets.map((asset) => asset.id).toSet(),
+                yes,
+                maybe,
+                limit: result.limit,
+                nothingToFind: nothingToFind,
+              );
         }
       }
 
+      int median(List<int> values) => (values.toList()..sort())[values.length ~/ 2];
+      int most(List<int> values) => values.reduce((a, b) => a > b ? a : b);
       final report = StringBuffer()
-        ..writeln('== $key, ${universe.length} assets searched, ${judged['clipModel']}')
         ..writeln(
-          '   a new text costs ${(requestsOfNewText / newTexts).toStringAsFixed(1)} requests; slowest '
-          '${slowest.inMilliseconds} ms; the server\'s ranking covers the whole library: ${reaches ?? 'not found out'} '
-          '(filled to ${reachShare?.toStringAsFixed(2) ?? '?'} of what its size implies); results a looser setting lost: $lostAtBorder',
+          '== $key, ${universe.length} assets searched, ${judged['clipModel']}${_via == null ? '' : ', via $_via'}',
+        )
+        ..writeln(
+          '   the server\'s ranking covers the whole library: ${reaches ?? 'not found out'} '
+          '(filled to ${reachShare?.toStringAsFixed(2) ?? '?'} of what its size implies); '
+          'results a looser setting lost: $lostAtBorder',
+        )
+        ..writeln(
+          '   a new text: now ${_Tally.mean(requests).toStringAsFixed(1)} requests, ${median(time)} ms (median), '
+          '${most(time)} ms (slowest); release 4.0.1-002 ${_Tally.mean(requestsThen).toStringAsFixed(1)} requests, '
+          '${median(timeThen)} ms, ${most(timeThen)} ms',
         );
-      for (final MapEntry(key: group, value: byPreset) in tallies.entries) {
+      for (final group in now.keys) {
         report.writeln('   $group');
-        for (final MapEntry(key: preset, value: tally) in byPreset.entries) {
-          report.writeln('     ${preset.name.padRight(11)} ${tally.line}');
+        for (final preset in now[group]!.keys) {
+          report
+            ..writeln('     ${preset.name.padRight(11)} ${now[group]![preset]!.line}')
+            ..writeln('       release 002 ${then[group]![preset]!.line}');
         }
       }
       notes.forEach(report.writeln);
@@ -206,7 +269,7 @@ void main() {
 
       // A library of a few hundred assets has too few of anything for these bounds.
       if (universe.length >= 2000) {
-        for (final byPreset in tallies.values) {
+        for (final byPreset in now.values) {
           for (final preset in const [RelevancePreset.balanced, RelevancePreset.broad]) {
             final tally = byPreset[preset]!;
             expect(
@@ -218,6 +281,57 @@ void main() {
           }
         }
       }
-    }, timeout: const Timeout(Duration(minutes: 20)));
+    }, timeout: const Timeout(Duration(minutes: 30)));
+  }
+
+  // Bursts: the same scene nine times over, each picture a little different. A search by one
+  // of them ("View similar photos") has eight certain answers.
+  final nico = accounts['nico'];
+  if (nico != null && (only == null || only.contains('nico'))) {
+    test('near-duplicates: a picture of a burst finds the rest of it (${judged['clipModel']})', () async {
+      final ids = (nico['assetIds'] as List).cast<String>();
+      final bursts = [for (final burst in nico['bursts'] as List) (burst as List).cast<int>()];
+      expect(bursts, isNotEmpty);
+      final client = api.ApiClient(basePath: '$sendTo/api')..addDefaultHeader('x-api-key', nico['apiKey'] as String);
+      final server = SmartSearchV4Api(client);
+      final ranked = RankedSearchService(server.fetch, count: server.count);
+      final universe = [...ids]..sort();
+      Future<List<String>> sample(int count, {required bool archive}) async => evenSample(universe, count);
+
+      final found = {for (final setting in settings) setting.preset: <double>[]};
+      final sizes = {for (final setting in settings) setting.preset: <int>[]};
+      for (final burst in bursts) {
+        final reference = ids[burst.first];
+        final siblings = {for (final n in burst.skip(1)) ids[n]};
+        for (final setting in settings) {
+          final result = await ranked.run(
+            account: '$serverUrl|nico',
+            request: rankedRequestFor(SkylabQuery(base: emptySearchFilter().copyWith(assetId: reference))),
+            settings: setting,
+            owners: const UnrestrictedOwners(),
+            sample: sample,
+            excluded: {reference},
+          );
+          expect(result.stop, isNot(RankedStop.error), reason: '${result.error}');
+          final results = result.assets.map((asset) => asset.id).toSet();
+          expect(results, isNot(contains(reference)), reason: 'the picture itself is the question');
+          found[setting.preset]!.add(results.intersection(siblings).length / siblings.length);
+          sizes[setting.preset]!.add(results.length);
+        }
+      }
+      final report = StringBuffer()..writeln('== nico: ${bursts.length} bursts of nine, searched by one of the nine');
+      for (final setting in settings) {
+        final preset = setting.preset;
+        report.writeln(
+          '     ${preset.name.padRight(11)} of the other eight found: ${_Tally.mean(found[preset]!).toStringAsFixed(2)}  '
+          'bursts with none found: ${found[preset]!.where((share) => share == 0).length}  '
+          'results/search ${_Tally.mean(sizes[preset]!).toStringAsFixed(0)}',
+        );
+      }
+      // ignore: avoid_print
+      print(report);
+      expect(_Tally.mean(found[RelevancePreset.balanced]!), greaterThan(0.9));
+      expect(_Tally.mean(found[RelevancePreset.veryStrict]!), greaterThan(0.7));
+    }, timeout: const Timeout(Duration(minutes: 10)));
   }
 }

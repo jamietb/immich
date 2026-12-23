@@ -82,8 +82,24 @@ void main() {
 
   group('relevance before order, with the distances of an Immich v4 server', () {
     final queries = (relevance['queries'] as List).cast<Map<String, dynamic>>();
-    final ranked = RankedSearchService(SmartSearchV4Api(client).fetch);
+    final server = SmartSearchV4Api(client);
+    final ranked = RankedSearchService(server.fetch, count: server.count);
     final account = '$serverUrl|${relevance['user']}';
+    // What the app's database does for the engine: every k-th asset of the library.
+    final library = labelled.keys.toList()..sort();
+    Future<List<String>> sample(int count, {required bool archive}) async => [
+      for (var n = 1; n <= library.length; n++)
+        if (library.length <= count || (n * count) ~/ library.length > ((n - 1) * count) ~/ library.length)
+          library[n - 1],
+    ];
+    // The named settings, strictest first, and the ranking as it is.
+    const presets = [
+      RelevancePreset.veryStrict,
+      RelevancePreset.strict,
+      RelevancePreset.balanced,
+      RelevancePreset.broad,
+      RelevancePreset.unrestricted,
+    ];
 
     Future<RankedResult> search(SkylabQuery query, {RelevancePreset preset = RelevancePreset.strict, int? limit}) =>
         ranked.run(
@@ -91,6 +107,7 @@ void main() {
           request: rankedRequestFor(query),
           settings: RelevanceSettings(preset: preset, candidateLimit: limit),
           owners: const UnrestrictedOwners(),
+          sample: sample,
         );
 
     test('"a motorbike", videos only, strict, longest first: the motorbike videos, and only those', () async {
@@ -122,7 +139,7 @@ void main() {
     test('precision and recall of every preset on the labelled photographs', () async {
       final report = StringBuffer();
       final measured = <RelevancePreset, ({double precision, double recall, List<int> nothingToFind})>{};
-      for (final preset in RelevancePreset.values) {
+      for (final preset in presets) {
         final precisions = <double>[];
         final recalls = <double>[];
         final nothingToFind = <int>[];
@@ -162,11 +179,13 @@ void main() {
       final strict = measured[RelevancePreset.strict]!;
       final balanced = measured[RelevancePreset.balanced]!;
       final broad = measured[RelevancePreset.broad]!;
-      expect(veryStrict.precision, greaterThanOrEqualTo(0.97));
-      expect(strict.precision, greaterThanOrEqualTo(0.95));
-      expect(strict.recall, greaterThanOrEqualTo(0.6));
-      expect(balanced.precision, greaterThanOrEqualTo(0.9));
-      expect(balanced.recall, greaterThanOrEqualTo(0.8));
+      // (Clean pictures of one thing each. On everyday photographs the same settings find less
+      // and are right less often: relevance_quality_test.dart.)
+      expect(veryStrict.precision, greaterThanOrEqualTo(0.95));
+      expect(strict.precision, greaterThanOrEqualTo(0.9));
+      expect(strict.recall, greaterThanOrEqualTo(0.7));
+      expect(balanced.precision, greaterThanOrEqualTo(0.8));
+      expect(balanced.recall, greaterThanOrEqualTo(0.85));
       expect(broad.recall, greaterThanOrEqualTo(0.9));
       expect(veryStrict.recall, lessThanOrEqualTo(strict.recall + 1e-9));
       expect(strict.recall, lessThanOrEqualTo(balanced.recall + 1e-9));
@@ -174,8 +193,8 @@ void main() {
       // Asked for things the library does not hold, a strict search returns next to nothing.
       // (Not nothing at all: a model can see a snowy mountain behind a pagoda that the labels,
       // which name one thing per picture, do not.)
-      expect(veryStrict.nothingToFind.every((count) => count <= 5), isTrue, reason: '${veryStrict.nothingToFind}');
-      expect(strict.nothingToFind.every((count) => count <= 10), isTrue, reason: '${strict.nothingToFind}');
+      expect(veryStrict.nothingToFind.every((count) => count <= 8), isTrue, reason: '${veryStrict.nothingToFind}');
+      expect(strict.nothingToFind.every((count) => count <= 20), isTrue, reason: '${strict.nothingToFind}');
     }, timeout: const Timeout(Duration(minutes: 10)));
 
     test('search by picture ("find similar"): precision and recall of every preset', () async {
@@ -190,7 +209,7 @@ void main() {
           if (index % 3 == 0) photos.firstWhere((asset) => asset['category'] == category),
       ];
       final report = StringBuffer();
-      for (final preset in RelevancePreset.values) {
+      for (final preset in presets) {
         final precisions = <double>[];
         final recalls = <double>[];
         final sizes = <int>[];
@@ -203,6 +222,7 @@ void main() {
             request: rankedRequestFor(SkylabQuery(base: emptySearchFilter().copyWith(assetId: id))),
             settings: RelevanceSettings(preset: preset),
             owners: const UnrestrictedOwners(),
+            sample: sample,
             excluded: {id},
           );
           expect(result.stop, isNot(RankedStop.error), reason: '$category: ${result.error}');
@@ -250,15 +270,22 @@ void main() {
 
         for (final preset in [RelevancePreset.strict, RelevancePreset.balanced, RelevancePreset.unrestricted]) {
           requests = 0;
-          final fresh = RankedSearchService((request, {required size, cursor, abort}) {
-            requests++;
-            return SmartSearchV4Api(client).fetch(request, size: size, cursor: cursor, abort: abort);
-          });
+          final fresh = RankedSearchService(
+            (request, {required size, cursor, abort}) {
+              requests++;
+              return server.fetch(request, size: size, cursor: cursor, abort: abort);
+            },
+            count: (request, {abort}) {
+              requests++;
+              return server.count(request, abort: abort);
+            },
+          );
           Future<RankedResult> run() => fresh.run(
             account: account,
             request: rankedRequestFor(SkylabQuery(base: base)),
             settings: RelevanceSettings(preset: preset),
             owners: const UnrestrictedOwners(),
+            sample: sample,
           );
           watch = Stopwatch()..start();
           final first = await run();

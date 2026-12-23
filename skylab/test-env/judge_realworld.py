@@ -97,7 +97,11 @@ def main() -> None:
                 **accounts[key],
                 "assetIds": [a["id"] for a in assets[key]],
                 "videos": [n for n, a in enumerate(assets[key]) if a["kind"] == "video"],
-                "bursts": [n for n, a in enumerate(assets[key]) if a.get("made") == "burst"],
+                # Bursts: for each scene that was photographed nine times, where its copies are.
+                "bursts": [
+                    [n for n, a in enumerate(assets[key]) if a.get("made") == "burst" and a.get("of") == scene]
+                    for scene in sorted({a["of"] for a in assets[key] if a.get("made") == "burst"})
+                ],
             }
             for key in assets
         },
