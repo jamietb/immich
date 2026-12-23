@@ -140,7 +140,9 @@ class RelevanceRules {
   /// The score (spreads below the centre of the bulk) an asset needs at the loosest position
   /// of the strictness scale, and what each further position adds.
   ///
-  /// Broad (4) is 2.5, Balanced (7) 3.25, Strict (10) 4.0, Very strict (13) 4.75.
+  /// Broad (4) is 2.75, Balanced (7) 3.5, Strict (10) 4.25, Very strict (13) 5.0. Chosen on
+  /// everyday photographs with two models, between which one scale has to hold: the same
+  /// score is a little stricter with one and a little looser with the other.
   final double loosestScore;
   final double scorePerLevel;
 
@@ -164,7 +166,7 @@ class RelevanceRules {
   final BulkRules bulk;
 
   const RelevanceRules({
-    this.loosestScore = 1.5,
+    this.loosestScore = 1.75,
     this.scorePerLevel = 0.25,
     this.ranks = const {4: 150, 7: 50, 10: 25, 13: 10},
     this.automaticLimit = 500,

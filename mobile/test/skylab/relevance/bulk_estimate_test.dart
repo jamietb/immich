@@ -83,7 +83,8 @@ void main() {
       final estimate = (await _measure(Distances.skewed(5000, stretch: 1.5))).estimate!;
       expect(estimate.lopsidedness, closeTo(1.5, 0.3));
       expect(estimate.spread, closeTo(spread, 0.25 * spread), reason: 'the far spread, not the wider near one');
-      expect(estimate.centre, closeTo(centre, 0.5 * spread));
+      expect(estimate.centre, closeTo(centre, 0.3 * spread));
+      expect(estimate.setAside, lessThan(0.1), reason: 'leaning is not a second lump');
     });
 
     test('tails that reach further than a bell\'s leave the middle where it is', () async {
@@ -113,9 +114,10 @@ void main() {
     test('a little lopsidedness sets a little aside: the correction has no step', () {
       const rules = BulkRules();
       expect(rules.setAsideAt(1.0), 0);
-      expect(rules.setAsideAt(1.3), 0);
-      expect(rules.setAsideAt(1.5), closeTo(0.1, 1e-9));
-      expect(rules.setAsideAt(1.9), closeTo(0.3, 1e-9));
+      expect(rules.setAsideAt(1.4), 0, reason: 'what a library leans by nature, with the model that leans most');
+      expect(rules.setAsideAt(1.6), 0);
+      expect(rules.setAsideAt(1.8), closeTo(0.1, 1e-9));
+      expect(rules.setAsideAt(2.2), closeTo(0.3, 1e-9));
       expect(rules.setAsideAt(5), closeTo(1 / 3, 1e-9));
       var before = 0.0;
       for (var lopsidedness = 1.0; lopsidedness < 3; lopsidedness += 0.01) {

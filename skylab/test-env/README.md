@@ -55,7 +55,11 @@ python3 verify.py    # what does `owner` see? prints results grouped by owner ke
 python3 seed_extras.py   # after seed.py: add the `adv_` assets, albums, stack, ratings ...; adds `extras` to the manifest
 python3 seed_saved.py    # after seed_extras.py: add the `sav_` videos, pictures and albums; adds `saved` to the manifest
 python3 -I -u seed_relevance.py  # after seed_saved.py: the labelled photographs (downloads 137 MB once); adds `relevance` to the manifest
-python3 clip-model.py [MODEL]    # search with another CLIP model and embed everything again (about 15 minutes); without MODEL: back to the usual one
+.venv/bin/python -I -u seed_realworld.py   # after seed_relevance.py: four libraries of everyday photographs (downloads 1.5 GB once, uploads 12,000 assets, about 15 minutes); writes .state/realworld.json
+python3 -I judge_realworld.py    # the answers of the test searches, for relevance_quality_test.dart; writes .state/realworld-judged.json
+python3 big-index.py up|down|status   # the search index of a 107,000-asset library, and back (about two minutes each way)
+python3 delay-proxy.py --delay-ms 60 [--kbps 4000]   # the server from further away: 127.0.0.1:2291
+python3 clip-model.py [MODEL]    # search with another CLIP model and embed everything again (about 45 minutes with the everyday photographs); without MODEL: back to the usual one
 python3 expectations.py  # after seed_saved.py: read the server, write .state/expectations.json, print the case tables
 python3 e2e-defines.py > .state/e2e-defines.json   # values for the simulator tests (--dart-define-from-file)
 python3 count-proxy.py   # optional: 127.0.0.1:2290 -> 2283, counts the app's requests (GET /__count); see docs/skylab/performance.md
@@ -119,6 +123,8 @@ Password for every account: `skylab-test-password`
 | evan | evan@skylab.test | Evan Stranger | no partner sharing at all; after `seed_saved.py` a member of owner's `sav album videos` |
 | dana | dana@skylab.test | Dana Solo | no partners in either direction; log in as dana for the "no partners" case |
 | riley | riley@skylab.test | Riley Relevance | no partners; holds the labelled photographs of `seed_relevance.py` and nothing else |
+| morgan, val, nico, toni | …@skylab.test | Morgan Mixed, Val Validation, Nico Nearly, Toni Trains | none with `owner`; the everyday photographs of `seed_realworld.py` (val shares with morgan). Kept in `.state/realworld.json`, not in the manifest |
+| filler | filler@skylab.test | Filler Rows | none; exists only while `big-index.py up` is in force, and holds rows without files |
 
 Search as `owner` must return assets of **owner, alex, blake** only.
 
@@ -408,6 +414,63 @@ that "how many of the results show what was searched for" has an answer
 - **Used by**: `mobile/test/skylab/e2e/relevance_server_test.dart` (the reported fault, precision
   and recall of every preset, search by picture, what it costs) and
   `mobile/integration_test/skylab/relevance_ui_test.dart` (the same case through the app).
+
+## Everyday photographs for search relevance
+
+The labelled photographs above are clean pictures of one thing each. A relevance rule chosen
+on them returned nothing for most searches of a real library (release 4.0.1-002). These are
+what a library holds: several things in a picture, clutter, people everywhere, bad light,
+bursts of nearly the same picture, screenshots, videos.
+
+- **`seed_realworld.py`** (run with `.venv/bin/python -I`: it draws pictures with Pillow and
+  reads archives from the internet). Four accounts, 11,943 assets:
+
+  | account | what | assets |
+  |---|---|---|
+  | morgan | COCO val2017: everyday scenes, 80 kinds of object marked with their outlines, five sentences per picture. **What the settings are chosen on.** Three albums: `rw small album` (25), `rw large album` (1,500), `rw mostly cats` (180) | 5,000 |
+  | val | Pascal VOC 2007 test: 20 kinds of object marked with boxes. **Never used for choosing anything.** Shares its library with morgan | 4,952 |
+  | nico | Made from COCO: 700 photographs as they are, 40 scenes nine times over (bursts), 200 in bad light, 240 screenshots, documents and receipts drawn by the script, 40 videos of 5 s to 15 min | 1,540 |
+  | toni | A library about one thing: every COCO photograph of a train, a bus or an aeroplane, and a hundred others | 451 |
+
+  The archives (0.8 GB, 0.25 GB, 0.45 GB) are downloaded once to `.state/datasets/` and are
+  not committed; COCO's annotations are CC BY 4.0, the photographs are Flickr's under their own
+  licences, and nothing of either leaves the test server. While it uploads, the script turns
+  face detection, text recognition and duplicate detection off (they take most of the time of
+  indexing and are not what the data is for) and puts the settings back afterwards. Running
+  it again uploads only what is missing.
+- **`realworld_queries.py`**: 86 search texts for COCO libraries, 4 for the drawn pictures,
+  29 for Pascal VOC, each with the rule that judges a picture: *yes* (the thing is marked and
+  takes enough of the picture, or two of the five sentences say so), *maybe* (marked but tiny,
+  or one sentence: neither a right nor a wrong result) or *no*. Each search is in one of two
+  halves, **calibration** (the settings were chosen on these) or **validation** (they are only
+  checked on these); val and riley are validation as a whole. Kinds: one thing, broad
+  ("food", "people", "at night"), specific ("a dog catching a frisbee") and nothing of the
+  kind in the library ("a submarine").
+- **`judge_realworld.py`** writes the answers of every search of every account to
+  `.state/realworld-judged.json`, which
+  `mobile/test/skylab/e2e/relevance_quality_test.dart` reads: it runs each search through the
+  app's engine at every named strictness, and through the engine of release 4.0.1-002 beside
+  it, and prints precision, recall, how many searches with answers came back empty, requests
+  and time. `SKYLAB_E2E_ACCOUNTS=morgan,val` limits it; `SKYLAB_E2E_VIA=http://127.0.0.1:2291`
+  sends it through `delay-proxy.py`.
+- **`big-index.py up`** makes the server's search index the one of a large library. Immich
+  keeps one vector index for every account of a server; from 128,000 embedded assets on it
+  builds it with 256 lists or more and looks at an eighth of them per search, so that a
+  search reaches only the part of the library nearest to it. The script adds 93,000 rows that
+  stand for assets of an account of their own (no files; each with the embedding of a real
+  asset moved a little), builds the index with 256 lists and restarts the server, which then
+  searches 32 of them, exactly as with a real library of that size. The labelled accounts
+  hold what they held; what changes is how much of a search the server's ranking reaches
+  (about a sixth). **`big-index.py down` before anything else is tested**, and before
+  `clip-model.py`: the other tests expect a ranking of everything, and the filler rows have no
+  files to embed again.
+- **`delay-proxy.py`** forwards to the test server with every piece of data held back for a
+  time in each direction, and optionally at a limited rate: what a search costs on a network
+  instead of on the same Mac.
+- **`dump_distances.py`** records the true distance of every labelled asset to every test
+  search (the server's own embedding of the text, and the database's own distance), in
+  `.state/distances-<model>.json`. For looking at what the distances of a search really are
+  when a rule is thought about; the app can ask for none of it.
 
 ## Verified state (2026-12-01, after `./reset.sh` + `seed.py` + `verify.py`)
 

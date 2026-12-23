@@ -63,8 +63,9 @@ class BulkEstimate {
   /// How many sampled assets the server ranked.
   final int sampleSize;
 
-  /// The near half-spread of the sample over its far half-spread. About 1 to 1.3 for a
-  /// library that is mostly unrelated to the search; far more when a large part of it fits.
+  /// The near half-spread of the sample over its far half-spread. Between 1.1 and 1.4 for a
+  /// library that is mostly unrelated to the search, depending on the model; far more when a
+  /// large part of it fits.
   final double lopsidedness;
 
   /// The nearest share of the sample that was taken to be "what fits" and left out before
@@ -132,7 +133,8 @@ class BulkRules {
   /// From this lopsidedness on, part of the sample is set aside before the bulk is measured:
   /// [setAsidePerLopsidedness] of it for every 1 beyond, and never more than [mostSetAside].
   /// Gradual on purpose: the lopsidedness of a sample is itself an estimate, and a little
-  /// more of it should change little.
+  /// more of it should change little. It starts well above what a library leans by nature
+  /// (1.4 with the model that leans most): below that, leaning is not a sign of anything.
   final double lopsided;
   final double setAsidePerLopsidedness;
   final double mostSetAside;
@@ -143,7 +145,7 @@ class BulkRules {
   const BulkRules({
     this.sampleSize = 300,
     this.minSample = 60,
-    this.lopsided = 1.3,
+    this.lopsided = 1.6,
     this.setAsidePerLopsidedness = 0.5,
     this.mostSetAside = 1 / 3,
     this.farTooWide = 2.0,

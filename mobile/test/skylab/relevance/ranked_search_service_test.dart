@@ -73,8 +73,8 @@ void main() {
       expect(report.bulk!.sampleSize, 300);
       expect(report.bestDistance, 0.64);
       expect(report.bestScore, greaterThan(8));
-      expect(report.requiredScore, 4.0);
-      expect(report.threshold, closeTo(0.81 - 4 * 0.018, 0.02));
+      expect(report.requiredScore, 4.25);
+      expect(report.threshold, closeTo(0.81 - 4.25 * 0.018, 0.02));
       expect(report.qualified, 30);
       expect(report.candidates, 30);
       expect(report.libraryAssets, 1530);
@@ -142,7 +142,7 @@ void main() {
 
       final asBalanced = await search(service, server, settings: const RelevanceSettings.custom(7));
       expect(asBalanced.assets.length, balanced, reason: 'position 7 is Balanced');
-      expect(asBalanced.report.requiredScore, 3.25);
+      expect(asBalanced.report.requiredScore, 3.5);
     });
 
     test('a search limited to a handful of videos is judged by the whole library, not by the handful', () async {
@@ -239,7 +239,7 @@ void main() {
       expect(result.stop, RankedStop.boundary);
       expect(result.bestMatchTooWeak, isTrue);
       expect(result.report.scanned, 0);
-      expect(result.report.bestScore, lessThan(4.75));
+      expect(result.report.bestScore, lessThan(5));
       // What a looser setting would bring first, in the server's order. Not results.
       expect(result.weaker, hasLength(24));
       expect(result.weaker.map((asset) => asset.id), server.ranking.take(24).map((ranked) => ranked.item.id));
@@ -525,10 +525,10 @@ void main() {
       }
       expect(rules.rankAt(RelevanceSettings.maxLevel), greaterThanOrEqualTo(3));
       // And the scores rise, a quarter of a spread a step.
-      expect(rules.scoreAt(4), 2.5);
-      expect(rules.scoreAt(7), 3.25);
-      expect(rules.scoreAt(10), 4.0);
-      expect(rules.scoreAt(13), 4.75);
+      expect(rules.scoreAt(4), 2.75);
+      expect(rules.scoreAt(7), 3.5);
+      expect(rules.scoreAt(10), 4.25);
+      expect(rules.scoreAt(13), 5.0);
     });
 
     test('the app has not read the library yet: said as that', () async {

@@ -122,8 +122,7 @@ void main() {
     }
     test('$key: precision, recall and empty results at every strictness (${judged['clipModel']})', () async {
       final account = accounts[key]!;
-      final client = api.ApiClient(basePath: '$sendTo/api')
-        ..addDefaultHeader('x-api-key', account['apiKey'] as String);
+      final client = api.ApiClient(basePath: '$sendTo/api')..addDefaultHeader('x-api-key', account['apiKey'] as String);
       final server = SmartSearchV4Api(client);
       final ranked = RankedSearchService(server.fetch, count: server.count);
       // The engine of the release before, on the same server, counted the same way.
@@ -282,6 +281,77 @@ void main() {
         }
       }
     }, timeout: const Timeout(Duration(minutes: 30)));
+  }
+
+  // Albums: a search limited to an album is the same search, of fewer assets. How well a
+  // picture fits a text does not depend on what else the search asks for, so what an album
+  // search returns is what the search of the whole library returns, as far as it is in the album.
+  final morgan = accounts['morgan'];
+  final albums = (judged['albums'] as List? ?? const []).cast<Map<String, dynamic>>();
+  if (morgan != null && albums.isNotEmpty && (only == null || only.contains('morgan'))) {
+    test('albums: small, large and mostly one thing (${judged['clipModel']})', () async {
+      final ids = (morgan['assetIds'] as List).cast<String>();
+      final client = api.ApiClient(basePath: '$sendTo/api')..addDefaultHeader('x-api-key', morgan['apiKey'] as String);
+      final server = SmartSearchV4Api(client);
+      final ranked = RankedSearchService(server.fetch, count: server.count);
+      final universe = [
+        ...ids,
+        for (final partner in partners['morgan'] ?? const <String>[])
+          ...(accounts[partner]!['assetIds'] as List).cast<String>(),
+      ]..sort();
+      Future<List<String>> sample(int count, {required bool archive}) async => evenSample(universe, count);
+      final owners = OnlyOwners([morgan['id'] as String]);
+      Future<RankedResult> run(String text, RelevanceSettings setting, {String? albumId}) => ranked.run(
+        account: '$serverUrl|morgan',
+        request: rankedRequestFor(
+          SkylabQuery(base: emptySearchFilter().copyWith(context: text)),
+          albums: (included: {?albumId}, excluded: const {}),
+        ),
+        settings: setting,
+        owners: owners,
+        sample: sample,
+      );
+
+      const wide = RelevanceSettings(preset: RelevancePreset.balanced, candidateLimit: RelevanceSettings.unlimited);
+      final report = StringBuffer()..writeln('== morgan: searches limited to an album, at Balanced');
+      for (final album in albums) {
+        final members = (album['assetIds'] as List).cast<String>().toSet();
+        for (final text in const ['a dog', 'cat', 'a train', 'people', 'food']) {
+          final search = searches.firstWhere((s) => s['account'] == 'morgan' && s['of'] == null && s['text'] == text);
+          final yes = {for (final n in (search['yes'] as List).cast<int>()) ids[n]}.intersection(members);
+          final maybe = {for (final n in (search['maybe'] as List).cast<int>()) ids[n]};
+          final everywhere = await run(text, wide);
+          final inAlbum = await run(text, wide, albumId: album['id'] as String);
+          expect(inAlbum.stop, isNot(RankedStop.error), reason: '${inAlbum.error}');
+          expect(inAlbum.evidence, RelevanceEvidence.distance);
+          final found = inAlbum.assets.map((asset) => asset.id).toSet();
+          expect(members.containsAll(found), isTrue, reason: 'only what is in the album');
+          final expected = everywhere.assets.map((asset) => asset.id).toSet().intersection(members);
+          // The same threshold, so the same assets. (A server that shows a search of the whole
+          // library only a part of it shows the album all of it: more can be found there.)
+          final partial = everywhere.report.reachesFarSide == false;
+          expect(found.containsAll(expected), isTrue, reason: '"$text" in ${album['name']}');
+          if (!partial) {
+            // The same assets, but for the few a long ranking loses on the way: read page by
+            // page, a smart search of thousands comes back a percent or two short (Immich v4:
+            // its pages are not cut from one ranking), and an album of a few hundred does not.
+            expect(
+              found.difference(expected),
+              hasLength(lessThanOrEqualTo((found.length * 0.05).ceil() + 1)),
+              reason: '"$text" in ${album['name']}',
+            );
+          }
+          final right = found.where(yes.contains).length;
+          final wrong = found.where((id) => !yes.contains(id) && !maybe.contains(id)).length;
+          report.writeln(
+            '     ${(album['name'] as String).padRight(15)} ${text.padRight(8)} ${found.length} results, '
+            '$right right, $wrong wrong, of ${yes.length} to find among ${members.length}',
+          );
+        }
+      }
+      // ignore: avoid_print
+      print(report);
+    }, timeout: const Timeout(Duration(minutes: 10)));
   }
 
   // Bursts: the same scene nine times over, each picture a little different. A search by one

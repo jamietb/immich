@@ -294,7 +294,7 @@ void main() {
   testWidgets('a default of one\'s own is what a new search starts with', (tester) async {
     await defaults.write(fixture.accountKey, const RelevanceSettings(preset: RelevancePreset.veryStrict));
     // The weakest of the relevant lie between "Very strict" and "Balanced".
-    await pumpSearchPage(tester, FakeRankingServer.typical(weakest: 0.74));
+    await pumpSearchPage(tester, FakeRankingServer.typical(weakest: 0.735));
 
     await submit(tester, 'a motorbike');
 

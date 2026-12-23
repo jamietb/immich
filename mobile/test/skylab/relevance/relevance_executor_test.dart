@@ -454,7 +454,8 @@ void main() {
       expect(
         sampled.ownerIds,
         {ownerId, alexId, blakeId},
-        reason: 'the user and the partners in the timeline: how well a picture fits a text does not depend on the choice',
+        reason:
+            'the user and the partners in the timeline: how well a picture fits a text does not depend on the choice',
       );
       expect(sampled.limit, 300);
     });
@@ -503,7 +504,11 @@ void main() {
 
   group('an empty result says which of several things it is', () {
     Future<ScopedSearchStatus> statusOf(SkylabQuery query, ResolvedLibraryScope scope) async {
-      final accumulator = SearchAccumulator()..apply(await executor.fetch(query: query, scope: scope), query: query);
+      final accumulator = SearchAccumulator()
+        ..apply(
+          await executor.fetch(query: query, scope: scope),
+          query: query,
+        );
       expect(accumulator.results, isEmpty);
       return accumulator.status;
     }
@@ -525,7 +530,9 @@ void main() {
     test('what fits fails another condition', () async {
       local.matches = (request, asset) => false;
       final status = await statusOf(
-        motorbikes(advanced: const AdvancedCriteria(media: MediaCriteria(megapixels: NumRange(min: 12)))),
+        motorbikes(
+          advanced: const AdvancedCriteria(media: MediaCriteria(megapixels: NumRange(min: 12))),
+        ),
         allLibraries,
       );
       expect(status.emptyReason, EmptyReason.failedConditions);
@@ -569,12 +576,19 @@ void main() {
 
     test('a search that has results, or failed, has no such reason', () async {
       final query = motorbikes();
-      final found = SearchAccumulator()..apply(await executor.fetch(query: query, scope: allLibraries), query: query);
+      final found = SearchAccumulator()
+        ..apply(
+          await executor.fetch(query: query, scope: allLibraries),
+          query: query,
+        );
       expect(found.status.emptyReason, isNull);
 
       ranking.failNext = api.ApiException(503, 'down');
       final failed = SearchAccumulator()
-        ..apply(await executor.fetch(query: query, scope: allLibraries, fresh: true), query: query);
+        ..apply(
+          await executor.fetch(query: query, scope: allLibraries, fresh: true),
+          query: query,
+        );
       expect(failed.status.hasFailed, isTrue);
       expect(failed.status.emptyReason, isNull);
     });

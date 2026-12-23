@@ -111,6 +111,8 @@ def main() -> None:
         if have < ROWS:
             print(f">> adding {ROWS - have} rows that stand for assets of {FILLER}")
             algorithm = psql("select (enum_range(null::asset_checksum_algorithm_enum))[1]").strip()
+            # Whatever model the server searches with: its vectors have their own length.
+            size = int(psql("select vector_dims(embedding) from smart_search limit 1").strip())
             psql(f"""
                 INSERT INTO asset (id, "ownerId", type, "originalPath", "fileCreatedAt", "fileModifiedAt", checksum,
                                    "originalFileName", "localDateTime", "checksumAlgorithm")
@@ -126,8 +128,8 @@ def main() -> None:
                 INSERT INTO smart_search ("assetId", embedding)
                 SELECT dst.id,
                        l2_normalize(src.embedding + (
-                         SELECT array_agg(random_normal(0, 0.012)::real)::halfvec(512)
-                         FROM generate_series(1, 512) WHERE dst.n = dst.n))
+                         SELECT array_agg(random_normal(0, {0.012 * (512 / size) ** 0.5:.5f})::real)::halfvec({size})
+                         FROM generate_series(1, {size}) WHERE dst.n = dst.n))
                 FROM dst JOIN src ON src.n = (dst.n % (SELECT count(*) FROM src)) + 1;
             """)
         print(f">> building the index with {LISTS} lists")
