@@ -455,8 +455,9 @@ the limit for that search). The end of the list never looks further by itself.
   and says where it stands in words ("Between Balanced and Strict"); for *Best matches* the
   number; otherwise the candidate limit; *Use for new searches*, which stores the setting as
   the person's default for the server and account (`search_preferences.json`); and *Search
-  diagnostics*. A search that is not ranked shows the section with the reason it has nothing
-  to choose.
+  diagnostics*. The section is open for every ranked search, also for one that is
+  Unrestricted (release 4.0.1-002 opened it collapsed then, a tap away from the way back). A
+  search that is not ranked shows the section with the reason it has nothing to choose.
 - **A chip** under the search field always says the setting of a ranked search; a tap opens
   the sheet.
 - **A line above the results**: "Relevance: Strict · 12 results of 12 candidates looked at ·
@@ -487,7 +488,10 @@ the limit for that search). The end of the list never looks further by itself.
   best match first for a ranked search and newest first otherwise.
 - **Take out of this search** (select results → the action in the sheet): leaves assets out of
   the results of this search, with *Undo*. Nothing is deleted or changed in the library; a
-  chip counts them and puts them back. At most 500 per search.
+  chip counts them and puts them back. At most 500 per search. The sheet of actions is as
+  tall as its actions need (`selection_sheet_fit.dart`): a fifth of the list, which upstream
+  gives it, hides their names where the lines above the results leave the list half the
+  screen.
 - **View similar photos** (upstream's action in the viewer) is a ranked search by picture and
   takes everything above. The picture itself is not one of its results, and not part of the
   sample. If the picture is gone, or no longer this account's to see, the screen says so and

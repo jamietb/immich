@@ -1,6 +1,6 @@
 # SkyLab Photos – project status
 
-Last updated: 22 December 2026.
+Last updated: 23 December 2026.
 
 ## Summary
 
@@ -36,11 +36,11 @@ account owner").
 | SL-004 advanced search filters | Done and tested. [advanced-search.md](advanced-search.md) |
 | SL-005 search relevance | Done and tested. [search-relevance.md](search-relevance.md) |
 | Analysis and format | Clean (`dart analyze --fatal-infos`, `dart format`) |
-| Unit and widget tests | 3,579 passed (1,793 of them the fork's own; release 4.0.1-001 had 3,453 and 1,667) |
-| Real-server tests | 87 passed against the test server, which is now built on Immich v4.0.1 itself (Postgres 19, VectorChord 1.5.0): every kind of answer the app reads, sign-in, the whole sync stream, what the fork relies on in searches, and search relevance on 1,097 labelled photographs (precision and recall of every preset with two CLIP models) |
-| Simulator tests of the real app | 8 runs passed (9 tests) against Immich v4.0.1, in 6 files: the five of release 4.0.1-001 and `relevance_ui_test.dart` (the reported case through the app's screens). The whole release set was run on 22 December 2026: features, saved searches, relevance, sign-out, partner search, and the regression pass three times in a row. One run of the saved-search test failed first, on the test itself: its last part expected the 500 best matches from a new search, which is what SL-005 changes; it now sets up a search without a relevance setting, and passes. |
+| Unit and widget tests | 3,640 passed (1,854 of them the fork's own; release 4.0.1-002 had 3,579 and 1,793) |
+| Real-server tests | 87 passed against the test server (Immich v4.0.1, Postgres 19, VectorChord 1.5.0): every kind of answer the app reads, sign-in, the whole sync stream, what the fork relies on in searches, and search relevance on the 1,097 clean photographs. 7 more (`relevance_quality_test.dart`) run 262 searches with answers and 32 without in five libraries of 13,040 labelled photographs through the app's engine and through the engine of release 4.0.1-002, with two CLIP models, on the index of a small server and on that of a large one. |
+| Simulator tests of the real app | 8 runs passed (9 tests) against Immich v4.0.1, in 6 files, on 23 December 2026 for release 4.0.1-003: features, saved searches, relevance, sign-out, partner search, and the regression pass three times in a row. The relevance test failed three times before it passed, and each time it was right about something: its Balanced bound was that of release 4.0.1-002 (Balanced now returns all 33 motorbikes and 6 other pictures, where it returned 36 results); the relevance section of the filter sheet opened collapsed when the setting was Unrestricted; and the names of the actions on a selection were under the edge of the screen, because this screen's header had grown. The last two were faults of the app and are fixed. |
 | Performance against release 001 | No measurable regression; searches within chosen libraries need no server request any more. [performance.md](performance.md) |
-| CI (`SkyLab CI`) | The Linux job passes for release 4.0.1-002 (analysis, format, 3,579 tests; pull request 5, commit `7eff98f0c`). The macOS job (unsigned Release build) was again not assigned a runner by GitHub on 22 December 2026 (ten runs that day; see "Open items"); the same unsigned build passed on the Mac for this release's code. |
+| CI (`SkyLab CI`) | The Linux job passes for release 4.0.1-003 (analysis, format, 3,640 tests; pull request 6, commit `2f20a8e03`). The macOS job (unsigned Release build) was queued for more than an hour on 23 December 2026 without being assigned a runner by GitHub (see "Open items"); the same unsigned build passed on the Mac for this release's code (89.5 MB). |
 | TestFlight, release 001 | 3.4.2 (30402001), tag `skylab-v3.4.2-001`, in internal testing since 4 December 2026 |
 | TestFlight, release 002 | 3.4.2 (30402002), tag `skylab-v3.4.2-002` on commit `083be681d`: uploaded, processed (VALID), "What to Test" set, available to the internal group "Internal Testies" since 4 December 2026. GitHub release published. |
 | TestFlight, release 003 | 3.4.2 (30402003), tag `skylab-v3.4.2-003` on commit `ea77b120d`: uploaded, processed (VALID), "What to Test" set, available to the internal group "Internal Testies" since 10 December 2026. GitHub release published by the release script. |
@@ -366,16 +366,36 @@ background tasks and notifications. Those need a real iPhone.
   build runs upstream's database migrations, which no test here runs on a device); saved
   searches and the choice of libraries are as before; backup of a new photo; and, not tested
   here at all, passkey sign-in and AVIF pictures.
-- **Acceptance on a real iPhone, release 4.0.1-002** (the list is in the TestFlight notes): the
-  reported case on the real library (a text, videos only, longest first: only videos that show
-  it); Very strict against Broad; a search for something the library does not hold; an older
-  saved search unchanged; *View similar photos*. The real library is where the presets meet
-  100 times as many assets, another mix of subjects and the real server's speed for the first
-  time: how long a new text takes (about 30 small requests) and whether Balanced is the right
-  default there are the two things to watch.
-- **The presets were chosen on 1,097 photographs of single subjects.** If Balanced proves too
-  loose or too strict on the real library, the scores are four numbers in `RelevanceRules`;
-  change them only with the measurements in [search-relevance.md](search-relevance.md).
+- **Acceptance on a real iPhone, release 4.0.1-003** (the list is in the TestFlight notes): a
+  search that returned nothing in build 40001002 at Balanced returns results; Strict and Very
+  strict return fewer, or none with the closest matches shown apart; a search for something
+  the library does not hold returns few results or none at Strict; *Custom* and *Best
+  matches*; and *Search diagnostics → Copy diagnostics* for one search that still looks
+  wrong. **The copied text is the evidence that is missing**: which of the three causes the
+  real library met is not known, and the line "Server's ranking reaches the whole library"
+  says whether it was the first. It also names the server's model when the account is an
+  administrator's, which decides whether the scale is on the strict or the loose side there.
+- **One scale of strictness serves two models and suits neither exactly**: strict for
+  ViT-B-32 (Very strict and Strict empty for 29 % and 14 % of the test searches with
+  answers), loose for SigLIP2 (Balanced right for 56 to 82 results in 100). If the real
+  library shows one of the two, the scale is two numbers in `RelevanceRules` (`loosestScore`,
+  `scorePerLevel`); change them only with `relevance_quality_test.dart` on both models and
+  both indexes, as [search-relevance.md](search-relevance.md) records. A scale per model
+  would need a way to learn the model that every account has; only an administrator's does.
+- **Acceptance on a real iPhone, release 4.0.1-002**: the reported case (a text, videos only,
+  longest first: only videos that show it) was not reported on again; the owner's report on
+  that build was the empty results that release 4.0.1-003 corrects. *View similar photos*
+  and an older saved search unchanged are still to be confirmed on the phone.
+- **The header of the search screen is tall**: the search field, two rows of chips and up to
+  eight lines about what the search did leave about half of a 6.3-inch screen to the
+  results. It is fixed above the list, as upstream's is. Letting the lines scroll away with
+  the results (as the saved-search screen does) would give the space back; not done in a
+  corrective release.
+- **The disk of the build Mac was down to 1.8 GB on 23 December 2026** after the simulator
+  runs; `mobile/.dart_tool/flutter_build` and the simulator products under `mobile/build/ios`
+  were removed (5 GB free). The labelled photographs under `skylab/test-env/.state/datasets`
+  (2.8 GB) can go too: the test server holds them, and `seed_realworld.py` downloads them
+  again for a new one.
 - **Searches saved without a relevance setting still page by number**, so on a v4 server a long
   one can leave out a result near a page border (nothing is shown twice). Editing one and
   choosing a preset moves it to the new path.
