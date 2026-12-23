@@ -176,7 +176,7 @@ class FakeSearchServer {
 }
 
 /// What the fake device database was asked.
-enum LocalCallKind { count, page, filterIds, facets, timeline, places, personIdsIn }
+enum LocalCallKind { count, page, filterIds, facets, timeline, places, personIdsIn, sampleIds }
 
 /// One recorded call to [FakeLocalSearch].
 class LocalCall {
@@ -372,6 +372,20 @@ class FakeLocalSearch implements LocalAssetSearch {
   Future<Set<String>> personIdsIn(Set<String> ownerIds) async {
     await _record(LocalCall(LocalCallKind.personIdsIn, ownerIds: ownerIds));
     return {for (final owner in ownerIds) ...?peopleByOwner[owner]};
+  }
+
+  /// Every k-th asset of [ownerIds] in the order of the IDs, as the database does it.
+  @override
+  Future<List<String>> sampleIds(Set<String> ownerIds, int count, {bool archive = false}) async {
+    await _record(LocalCall(LocalCallKind.sampleIds, ownerIds: ownerIds, limit: count));
+    final ids = [
+      for (final asset in assets)
+        if (ownerIds.contains(asset.ownerId)) asset.id,
+    ]..sort();
+    return [
+      for (var n = 1; n <= ids.length; n++)
+        if (ids.length <= count || (n * count) ~/ ids.length > ((n - 1) * count) ~/ ids.length) ids[n - 1],
+    ];
   }
 }
 

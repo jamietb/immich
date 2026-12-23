@@ -114,6 +114,15 @@ class DriftLocalAssetSearch implements LocalAssetSearch {
   }
 
   @override
+  Future<List<String>> sampleIds(Set<String> ownerIds, int count, {bool archive = false}) async {
+    final statement = searchSampleIdsSql(ownerIds, count, archive: archive);
+    if (statement == null) {
+      return const [];
+    }
+    return _select(statement).map((row) => row.read<String>('id')).get();
+  }
+
+  @override
   Future<Set<String>> personIdsIn(Set<String> ownerIds) async {
     final statement = searchPersonIdsSql(ownerIds);
     if (statement == null) {

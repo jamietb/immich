@@ -60,6 +60,32 @@ class RankedRequest {
         if (filter.containsKey(key)) key: filter[key],
     },
   );
+
+  /// The same question asked of [assetIds] only, with everything else this request asks for.
+  ///
+  /// The structured filter has no "one of these IDs"; it has "this ID" and one level of
+  /// "any of these conditions", which says the same. The server then ranks exactly these
+  /// assets, however its search index is built.
+  RankedRequest limitedTo(Iterable<String> assetIds) => RankedRequest(
+    text: text,
+    assetId: assetId,
+    language: language,
+    filter: {
+      ...filter,
+      'or': [
+        for (final id in assetIds)
+          {
+            'id': {'eq': id},
+          },
+      ],
+    },
+  );
+
+  /// Whether the search is of the archive instead of the timeline.
+  bool get isOfArchive => switch (filter['visibility']) {
+    {'eq': 'archive'} => true,
+    _ => false,
+  };
 }
 
 /// One page of the server's ranking.
@@ -76,6 +102,14 @@ class RankedPage {
 /// Fetches one page of [request] after [cursor]. [abort] cancels the request under way.
 typedef RankedPageFetcher =
     Future<RankedPage> Function(RankedRequest request, {required int size, String? cursor, Future<void>? abort});
+
+/// How many assets [request]'s filter covers, whatever their rank. [abort] cancels the request.
+typedef RankedCounter = Future<int> Function(RankedRequest request, {Future<void>? abort});
+
+/// An even sample of at most [count] of the asset IDs a search of the whole library covers
+/// (of the archive when [archive] is set): the same ones every time, as long as the library
+/// does not change. From the app's own database; empty when it has not read the library.
+typedef LibrarySampler = Future<List<String>> Function(int count, {required bool archive});
 
 /// The albums a search is limited to and kept out of, as the database knows them now.
 typedef RankedAlbums = ({Set<String> included, Set<String> excluded});
@@ -202,5 +236,28 @@ class SmartSearchV4Api {
       throw api.ApiException(response.statusCode, 'The answer of a smart search could not be read');
     }
     return RankedPage(items: decoded.assets.items, nextCursor: decoded.assets.nextCursor);
+  }
+
+  /// `POST /search/statistics` with the request's filter: how many assets it covers.
+  Future<int> count(RankedRequest request, {Future<void>? abort}) async {
+    final response = await _client.invokeAPI(
+      '/search/statistics',
+      'POST',
+      const [],
+      {if (request.filter.isNotEmpty) 'filter': request.filter},
+      <String, String>{},
+      <String, String>{},
+      'application/json',
+      abortTrigger: abort,
+    );
+    if (response.statusCode >= 400) {
+      throw api.ApiException(response.statusCode, utf8.decode(response.bodyBytes, allowMalformed: true));
+    }
+    final decoded = jsonDecode(utf8.decode(response.bodyBytes));
+    final total = decoded is Map ? decoded['total'] : null;
+    if (total is! int) {
+      throw api.ApiException(response.statusCode, 'The answer of a search count could not be read');
+    }
+    return total;
   }
 }

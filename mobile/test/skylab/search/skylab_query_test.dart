@@ -12,6 +12,7 @@ import 'package:immich_mobile/skylab/search/skylab_query.dart';
 import 'package:immich_mobile/utils/option.dart';
 
 import '../partner_search/helpers.dart';
+import '../relevance/settings_samples.dart';
 
 /// Through real JSON text, as a file or an export would carry it.
 Object? throughText(Object? json) => jsonDecode(jsonEncode(json));
@@ -591,15 +592,10 @@ void main() {
           expect(read.excluded, isEmpty);
         });
 
-        test('every preset and every limit survives', () {
-          for (final preset in RelevancePreset.values) {
-            for (final limit in RelevanceSettings.candidateLimits) {
-              final query = SkylabQuery(
-                base: smart,
-                relevance: RelevanceSettings(preset: preset, candidateLimit: limit),
-              );
-              expect(SkylabQuery.fromJson(throughText(query.toJson())), query, reason: '$preset, $limit');
-            }
+        test('every kind of setting survives', () {
+          for (final settings in everyRelevanceSetting) {
+            final query = SkylabQuery(base: smart, relevance: settings);
+            expect(SkylabQuery.fromJson(throughText(query.toJson())), query, reason: '$settings');
           }
         });
 

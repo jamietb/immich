@@ -27,6 +27,27 @@ typedef SearchPageFetcher = Future<SearchResponseDto?> Function(SearchFilter fil
 /// chosen owners) satisfy the conditions only the device can check.
 typedef CandidateCheck = Future<Set<String>> Function(List<String> assetIds);
 
+/// Why a ranked search with a relevance setting came back without results.
+enum EmptyReason {
+  /// The server returned nothing at all for the search.
+  noCandidates,
+
+  /// What the server returned is not in the libraries the search covers.
+  outsideLibraries,
+
+  /// What the server returned fails the other conditions of the search.
+  failedConditions,
+
+  /// What the server returned was taken out of the search by hand.
+  takenOut,
+
+  /// The server has matches, and none fits as closely as the relevance setting asks.
+  notRelevantEnough,
+
+  /// The search stopped at its limit before it found anything.
+  stoppedEarly,
+}
+
 /// Why a [ScopedSearchService.fetch] call returned.
 enum ScopedSearchStop {
   /// Enough in-scope results were collected for now and the server has more pages.
@@ -291,6 +312,11 @@ class ScopedSearchStatus {
   /// for every other search, and for a ranked one that has no such setting.
   final RelevanceReport? relevance;
 
+  /// For such a search: the candidates that follow its results in the ranking, best first.
+  /// What a looser setting would add next. They are not results, and no order of the results
+  /// applies to them.
+  final List<RemoteAsset> weaker;
+
   /// The picture a search by picture looks for the likes of is gone, or is not this account's
   /// to see any more. Nothing was searched in its place.
   final bool referenceUnavailable;
@@ -311,6 +337,7 @@ class ScopedSearchStatus {
     this.unavailableAlbumIds = const {},
     this.albumAssetsNotCovered = 0,
     this.relevance,
+    this.weaker = const [],
     this.referenceUnavailable = false,
   });
 
@@ -322,7 +349,35 @@ class ScopedSearchStatus {
   bool get isAtCandidateLimit => relevance != null && relevance!.stoppedAtLimit && !hasFailed;
 
   /// A ranked search found matches, but none that fits as closely as its relevance setting asks.
-  bool get nothingQualifies => relevance != null && relevance!.bestMatchTooWeak && found == 0 && !hasFailed;
+  bool get nothingQualifies => emptyReason == EmptyReason.notRelevantEnough;
+
+  /// Why a ranked search with a relevance setting has no results. Null when it has some, when
+  /// it failed, and for every other kind of search.
+  ///
+  /// These are different things to find on an empty screen, and each has its own way out.
+  EmptyReason? get emptyReason {
+    final report = relevance;
+    if (report == null || found > 0 || hasFailed || lastStop == null || lastStop == ScopedSearchStop.cancelled) {
+      return null;
+    }
+    if (report.stoppedAtLimit) {
+      return EmptyReason.stoppedEarly;
+    }
+    if (report.scanned == 0) {
+      // Nothing was looked at: either the ranking is empty, or its very best match is
+      // already beyond what the setting accepts.
+      return report.bestMatchTooWeak ? EmptyReason.notRelevantEnough : EmptyReason.noCandidates;
+    }
+    // Something fitted closely enough, and none of it was a candidate. Whatever turned most
+    // of it away is the reason.
+    final turnedAway = {
+      EmptyReason.outsideLibraries: report.outsideLibraries,
+      EmptyReason.failedConditions: report.failedConditions,
+      EmptyReason.takenOut: report.takenOut,
+    };
+    final most = turnedAway.entries.reduce((a, b) => b.value > a.value ? b : a);
+    return most.value > 0 ? most.key : EmptyReason.notRelevantEnough;
+  }
 
   bool get hasFailed => lastStop == ScopedSearchStop.error;
 
@@ -350,6 +405,7 @@ class ScopedSearchStatus {
       other.whole == whole &&
       other.albumAssetsNotCovered == albumAssetsNotCovered &&
       other.relevance == relevance &&
+      const ListEquality<RemoteAsset>().equals(other.weaker, weaker) &&
       other.referenceUnavailable == referenceUnavailable &&
       const SetEquality<String>().equals(other.unavailableAlbumIds, unavailableAlbumIds) &&
       const SetEquality<String>().equals(other.uncoveredOwnerIds, uncoveredOwnerIds);

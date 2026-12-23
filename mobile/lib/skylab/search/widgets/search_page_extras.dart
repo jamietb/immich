@@ -24,6 +24,7 @@ import 'package:immich_mobile/skylab/partner_search/library_scope.provider.dart'
 import 'package:immich_mobile/skylab/partner_search/widgets/library_scope_picker.dart';
 import 'package:immich_mobile/skylab/partner_search/widgets/scoped_search_status.dart';
 import 'package:immich_mobile/skylab/relevance/relevance_labels.dart';
+import 'package:immich_mobile/skylab/relevance/widgets/search_diagnostics.page.dart';
 import 'package:immich_mobile/skylab/search/advanced_filter_labels.dart';
 import 'package:immich_mobile/skylab/search/search.providers.dart';
 import 'package:immich_mobile/skylab/search/search_session.provider.dart';
@@ -228,7 +229,13 @@ class SearchExtrasBar extends HookConsumerWidget {
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
-                  Expanded(child: _SearchNotes(ranked: filter.isRanked)),
+                  Expanded(
+                    child: _SearchNotes(
+                      ranked: filter.isRanked,
+                      text: filter.context,
+                      byPicture: (filter.assetId ?? '').isNotEmpty && (filter.context ?? '').isEmpty,
+                    ),
+                  ),
                   TextButton.icon(
                     key: const Key('skylab_search_save'),
                     onPressed: () => unawaited(save()),
@@ -248,14 +255,18 @@ class SearchExtrasBar extends HookConsumerWidget {
 /// is a search, because looking at the results is what starts the search machinery.
 ///
 /// Each note has a key of its own: `skylab_search_note_total`, `…_relevance`,
-/// `…_relevance_approximate`, `…_excluded` (with the button `…_excluded_restore`), `…_sorted`,
+/// `…_relevance_partial`, `…_diagnostics`, `…_excluded` (with the button `…_excluded_restore`), `…_sorted`,
 /// `…_sort_unavailable`, `…_uncovered`, `…_album_unavailable` (with the button
 /// `…_album_unavailable_action`) and `…_album_members`.
 class _SearchNotes extends ConsumerWidget {
   /// Whether the search is ranked by the server (smart search).
   final bool ranked;
 
-  const _SearchNotes({required this.ranked});
+  /// What is searched for, for the diagnostics, where it only appears when asked for.
+  final String? text;
+  final bool byPicture;
+
+  const _SearchNotes({required this.ranked, this.text, this.byPicture = false});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -280,8 +291,17 @@ class _SearchNotes extends ConsumerWidget {
         if (!isLoading && status.total != null) note('total', t.skylab_search_total(count: status.total!)),
         if (!isLoading)
           if (relevanceSummary(context, status) case final summary?) note('relevance', summary),
-        if (!isLoading && (status.relevance?.approximateBoundary ?? false))
-          note('relevance_approximate', t.skylab_rel_approximate),
+        // A server that shows a search only part of a large library: said once, plainly.
+        if (!isLoading && status.relevance?.reachesFarSide == false)
+          note('relevance_partial', t.skylab_rel_partial_ranking),
+        // How this search was carried out, for looking into one that did not do what was expected.
+        if (!isLoading && status.relevance != null)
+          TextButton(
+            key: const Key('skylab_search_note_diagnostics'),
+            style: TextButton.styleFrom(padding: EdgeInsets.zero, alignment: AlignmentDirectional.centerStart),
+            onPressed: () => unawaited(openSearchDiagnostics(context, text: text, byPicture: byPicture)),
+            child: Text(t.skylab_diag_title),
+          ),
         if (sortedCoverageNote(context, status) case final coverage?) note('sorted', coverage),
         // Back to the ranking itself, without opening the filters.
         if (!isLoading && status.relevance != null && status.sortedOnDevice)

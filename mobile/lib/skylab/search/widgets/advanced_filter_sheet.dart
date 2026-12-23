@@ -12,6 +12,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:immich_mobile/data/store.dart';
 import 'package:immich_mobile/domain/models/person.model.dart';
@@ -21,6 +22,7 @@ import 'package:immich_mobile/presentation/widgets/images/remote_image_provider.
 import 'package:immich_mobile/skylab/relevance/relevance_default.dart';
 import 'package:immich_mobile/skylab/relevance/relevance_labels.dart';
 import 'package:immich_mobile/skylab/relevance/relevance_settings.dart';
+import 'package:immich_mobile/skylab/relevance/widgets/search_diagnostics.page.dart';
 import 'package:immich_mobile/skylab/search/advanced_criteria.dart';
 import 'package:immich_mobile/skylab/search/advanced_filter_labels.dart';
 import 'package:immich_mobile/skylab/search/local_search.dart';
@@ -167,6 +169,10 @@ class AdvancedFilterSheet extends ConsumerStatefulWidget {
 class _AdvancedFilterSheetState extends ConsumerState<AdvancedFilterSheet> {
   late final AdvancedFilterForm _form;
 
+  /// A number of best matches that is not one of the offered ones.
+  late final TextEditingController _bestController;
+  bool _bestError = false;
+
   @override
   void initState() {
     super.initState();
@@ -179,6 +185,10 @@ class _AdvancedFilterSheetState extends ConsumerState<AdvancedFilterSheet> {
       relevanceWhenReset: () => ref.read(skylabRelevanceDefaultProvider),
       ranked: widget.ranked,
     )..addListener(_formChanged);
+    final best = widget.relevance?.best;
+    _bestController = TextEditingController(
+      text: best == null || RelevanceSettings.bestCounts.contains(best) ? '' : '$best',
+    );
   }
 
   @override
@@ -186,6 +196,7 @@ class _AdvancedFilterSheetState extends ConsumerState<AdvancedFilterSheet> {
     _form
       ..removeListener(_formChanged)
       ..dispose();
+    _bestController.dispose();
     super.dispose();
   }
 
@@ -385,16 +396,89 @@ class _AdvancedFilterSheetState extends ConsumerState<AdvancedFilterSheet> {
                 for (final preset in RelevancePreset.values) ChipOption(preset, describePreset(context, preset)),
               ],
               selected: relevance?.preset,
-              onSelected: (preset) => form.relevance = preset == null
-                  ? null
-                  : (relevance ?? RelevanceSettings.standard).copyWith(preset: preset),
+              onSelected: (preset) => form.relevance = switch (preset) {
+                null => null,
+                // A strictness of one's own starts where the search is now.
+                RelevancePreset.custom => RelevanceSettings.custom(
+                  relevance?.strictness ?? RelevanceSettings.levels[RelevancePreset.balanced]!,
+                  candidateLimit: relevance?.candidateLimit,
+                ),
+                RelevancePreset.bestMatches => RelevanceSettings.bestMatches(relevance?.best ?? 50),
+                _ => RelevanceSettings(preset: preset, candidateLimit: relevance?.candidateLimit),
+              },
               nameOf: (preset) => preset?.name ?? 'asSaved',
             ),
             AdvancedNote(
               relevance == null ? t.skylab_rel_legacy_note : describePresetEffect(context, relevance.preset),
               key: const Key('skylab_rel_preset_note'),
             ),
-            if (relevance != null) ...[
+            if (relevance != null && relevance.preset == RelevancePreset.custom) ...[
+              AdvancedFieldLabel(t.skylab_rel_level_title),
+              Row(
+                children: [
+                  Text(t.skylab_rel_level_looser, style: context.textTheme.bodySmall),
+                  Expanded(
+                    child: Slider(
+                      key: const Key('skylab_rel_level'),
+                      min: RelevanceSettings.minLevel.toDouble(),
+                      max: RelevanceSettings.maxLevel.toDouble(),
+                      divisions: RelevanceSettings.maxLevel - RelevanceSettings.minLevel,
+                      value: relevance.level!.toDouble(),
+                      // Where it is, in words. A step on this scale is not a share of anything,
+                      // so no number is read out as if it were one.
+                      label: describeStrictness(context, relevance.level!),
+                      semanticFormatterCallback: (value) => describeStrictness(context, value.round()),
+                      onChanged: (value) => form.relevance = RelevanceSettings.custom(
+                        value.round(),
+                        candidateLimit: relevance.candidateLimit,
+                      ),
+                    ),
+                  ),
+                  Text(t.skylab_rel_level_stricter, style: context.textTheme.bodySmall),
+                ],
+              ),
+              AdvancedNote(describeStrictness(context, relevance.level!), key: const Key('skylab_rel_level_note')),
+            ],
+            if (relevance != null && relevance.preset == RelevancePreset.bestMatches) ...[
+              AdvancedFieldLabel(t.skylab_rel_best_title),
+              AdvancedChipChoice<int>(
+                keyPrefix: 'skylab_rel_best',
+                options: [
+                  for (final count in RelevanceSettings.bestCounts)
+                    ChipOption(count, t.skylab_rel_best_chip(count: count)),
+                ],
+                selected: relevance.best!,
+                onSelected: (count) {
+                  _bestController.clear();
+                  _bestError = false;
+                  form.relevance = RelevanceSettings.bestMatches(count);
+                },
+                nameOf: (count) => '$count',
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                key: const Key('skylab_rel_best_other'),
+                controller: _bestController,
+                keyboardType: TextInputType.number,
+                inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(4)],
+                onTapOutside: (_) => FocusManager.instance.primaryFocus?.unfocus(),
+                decoration: advancedInputDecoration(
+                  context,
+                  label: t.skylab_rel_best_other,
+                  hintText: t.skylab_rel_best_other_hint,
+                  errorText: _bestError ? t.skylab_rel_best_other_hint : null,
+                ),
+                onChanged: (text) {
+                  final count = int.tryParse(text.trim());
+                  final valid = count != null && count >= 1 && count <= RelevanceSettings.maxBest;
+                  setState(() => _bestError = text.trim().isNotEmpty && !valid);
+                  if (valid) {
+                    form.relevance = RelevanceSettings.bestMatches(count);
+                  }
+                },
+              ),
+            ],
+            if (relevance != null && relevance.preset != RelevancePreset.bestMatches) ...[
               AdvancedFieldLabel(t.skylab_rel_limit_title),
               AdvancedChipChoice<int?>(
                 keyPrefix: 'skylab_rel_limit',
@@ -403,7 +487,7 @@ class _AdvancedFilterSheetState extends ConsumerState<AdvancedFilterSheet> {
                     ChipOption(limit, describeCandidateLimit(context, limit)),
                 ],
                 selected: relevance.candidateLimit,
-                onSelected: (limit) => form.relevance = relevance.copyWith(candidateLimit: () => limit),
+                onSelected: (limit) => form.relevance = relevance.withLimit(limit),
                 nameOf: (limit) => switch (limit) {
                   null => 'auto',
                   RelevanceSettings.unlimited => 'none',
@@ -411,6 +495,8 @@ class _AdvancedFilterSheetState extends ConsumerState<AdvancedFilterSheet> {
                 },
               ),
               AdvancedNote(t.skylab_rel_limit_note),
+            ],
+            if (relevance != null) ...[
               Align(
                 alignment: AlignmentDirectional.centerStart,
                 child: TextButton.icon(
@@ -425,6 +511,15 @@ class _AdvancedFilterSheetState extends ConsumerState<AdvancedFilterSheet> {
               ),
               AdvancedNote(t.skylab_rel_default_note),
             ],
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: TextButton.icon(
+                key: const Key('skylab_rel_diagnostics'),
+                onPressed: () => unawaited(openSearchDiagnostics(context)),
+                icon: const Icon(Icons.troubleshoot_rounded, size: 18),
+                label: Text(t.skylab_diag_title),
+              ),
+            ),
           ],
         ],
       ),

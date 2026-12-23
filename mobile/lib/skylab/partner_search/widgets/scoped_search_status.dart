@@ -19,6 +19,7 @@ import 'package:immich_mobile/skylab/partner_search/widgets/library_scope_picker
 import 'package:immich_mobile/skylab/relevance/ranked_search.service.dart';
 import 'package:immich_mobile/skylab/relevance/relevance_labels.dart';
 import 'package:immich_mobile/skylab/relevance/relevance_settings.dart';
+import 'package:immich_mobile/skylab/relevance/widgets/relevance_recovery.dart';
 import 'package:immich_mobile/skylab/search/advanced_filter_labels.dart';
 import 'package:immich_mobile/skylab/search/search_session.provider.dart';
 import 'package:immich_mobile/skylab/search/widgets/advanced_filter_sheet.dart';
@@ -204,19 +205,48 @@ String? relevanceSummary(BuildContext context, ScopedSearchStatus status) {
     return null;
   }
   final t = context.t;
-  final preset = describePreset(context, report.settings.preset);
   if (report.settings.preset == RelevancePreset.unrestricted) {
     return t.skylab_rel_unrestricted_summary(count: status.found);
   }
+  if (report.settings.preset == RelevancePreset.bestMatches) {
+    return t.skylab_rel_best_summary(count: status.found);
+  }
   if (report.isRankOnly) {
-    return t.skylab_rel_rank_only(count: status.found, preset: preset);
+    // Not what was asked for: say what it is instead, and why.
+    return t.skylab_rel_rank_only(
+      count: status.found,
+      reason: describeRankReason(context, report.rankReason ?? RankReason.noDistances),
+    );
   }
   return [
-    t.skylab_rel_chip(preset: preset),
+    t.skylab_rel_chip(preset: describeSetting(context, report.settings)),
     t.skylab_rel_summary(count: status.found, candidates: report.candidates),
     // The ranking goes on below the cut; say so, so that nobody takes the cut for the end of the library.
-    if (report.stop == RankedStop.boundary) t.skylab_rel_summary_weaker_follow,
+    if (report.stop == RankedStop.boundary && status.weaker.isNotEmpty) t.skylab_rel_summary_weaker_follow,
   ].join(' · ');
+}
+
+/// The ways out of a search by relevance that the search screen has.
+RelevanceWaysOut searchScreenWaysOut(BuildContext context, WidgetRef ref, {required bool ranked}) => RelevanceWaysOut(
+  onSettings: (settings) => ref.read(skylabSearchExtrasProvider.notifier).setRelevance(settings),
+  onAdjust: () => unawaited(editSearchScreenFilters(context, ranked: ranked)),
+  onPutBack: () => ref.read(skylabSearchExtrasProvider.notifier).restoreExcluded(),
+  onLibraries: () => unawaited(chooseSearchLibraries(context, ref)),
+  onConditions: () => unawaited(editSearchScreenFilters(context, ranked: ranked)),
+);
+
+/// What a search by relevance left out, under the results of the search screen.
+class SearchScreenWeakerMatches extends ConsumerWidget {
+  const SearchScreenWeakerMatches({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final status = ref.watch(paginatedSearchProvider.select((state) => state.skylab));
+    return WeakerMatchesSection(
+      status: status,
+      waysOut: searchScreenWaysOut(context, ref, ranked: status.smart),
+    );
+  }
 }
 
 /// Replaces upstream's "no results" view when there is more to say: the scope
@@ -279,19 +309,14 @@ class ScopedSearchEmptyState extends ConsumerWidget {
         icon: Icons.image_not_supported_outlined,
         message: context.t.skylab_similar_unavailable,
       );
-    } else if (status.nothingQualifies && status.relevance!.settings.preset.broader != null) {
-      // Not silently broadened: the person decides whether weaker matches are wanted.
-      final broader = status.relevance!.settings.preset.broader!;
-      message = _StatusMessage(
-        key: const Key('skylab_search_none_qualify'),
-        icon: Icons.track_changes_rounded,
-        message: context.t.skylab_rel_none_qualify(preset: describePreset(context, status.relevance!.settings.preset)),
-        actionLabel: context.t.skylab_rel_broaden(preset: describePreset(context, broader)),
-        onAction: () => ref
-            .read(skylabSearchExtrasProvider.notifier)
-            .setRelevance(status.relevance!.settings.copyWith(preset: broader)),
-        secondaryLabel: context.t.skylab_adv_title,
-        onSecondary: () => unawaited(editSearchScreenFilters(context, ranked: status.smart)),
+    } else if (status.emptyReason != null && status.emptyReason != EmptyReason.stoppedEarly) {
+      // Said as what it is, with its own way out. Never broadened silently, and never filled
+      // with what did not qualify: the closest of that is shown apart, to look at.
+      return SliverToBoxAdapter(
+        child: RelevanceEmptyState(
+          status: status,
+          waysOut: searchScreenWaysOut(context, ref, ranked: status.smart),
+        ),
       );
     } else if (status.isIncomplete) {
       message = _StatusMessage(
@@ -317,7 +342,15 @@ class ScopedSearchEmptyState extends ConsumerWidget {
 
 /// The sliver under the result grid when the search failed or stopped at its
 /// budget. Returns null when upstream's own footer applies.
-Widget? scopedSearchFooter(BuildContext context, ScopedSearchStatus status, {required VoidCallback onContinue}) {
+///
+/// [waysOut] says what can be done about a search by relevance from the screen that shows
+/// it. Without it the screen is the search screen.
+Widget? scopedSearchFooter(
+  BuildContext context,
+  ScopedSearchStatus status, {
+  required VoidCallback onContinue,
+  RelevanceWaysOut? waysOut,
+}) {
   if (status.hasFailed) {
     return SliverToBoxAdapter(
       child: _StatusMessage(
@@ -340,6 +373,13 @@ Widget? scopedSearchFooter(BuildContext context, ScopedSearchStatus status, {req
         onAction: onContinue,
         compact: true,
       ),
+    );
+  }
+  if (WeakerMatchesSection.appliesTo(status)) {
+    return SliverToBoxAdapter(
+      child: waysOut == null
+          ? const SearchScreenWeakerMatches()
+          : WeakerMatchesSection(status: status, waysOut: waysOut),
     );
   }
   if (status.isBestMatchesOnly) {

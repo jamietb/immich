@@ -707,6 +707,8 @@ void main() {
       int? candidates,
       bool bestMatchTooWeak = false,
       SearchCursor? next,
+      List<RemoteAsset> weaker = const [],
+      int outsideLibraries = 0,
     }) => SearchBatch(
       assets: assets,
       next: next,
@@ -716,29 +718,47 @@ void main() {
       replaces: true,
       whole: true,
       ranks: {for (final (index, asset) in assets.indexed) asset.id: index + 1},
+      weaker: weaker,
       relevance: RelevanceReport(
         settings: strict,
         evidence: RelevanceEvidence.distance,
         stop: stop,
-        scanned: candidates ?? assets.length,
+        scanned: (candidates ?? assets.length) + outsideLibraries,
         candidates: candidates ?? assets.length,
+        qualified: assets.length,
         limit: 25,
         bestMatchTooWeak: bestMatchTooWeak,
+        outsideLibraries: outsideLibraries,
+        weaker: weaker.length,
       ),
     );
 
+    /// Assets that are not among the results: what follows them in the server's ranking.
+    List<RemoteAsset> beyond(int count) => [
+      for (final asset in remoteAssets(count)) asset.copyWith(id: 'weaker-${asset.id}'),
+    ];
+
     testWidgets('says its setting, how many qualified, and that the order added none', (tester) async {
       await app.seed([motorbikes]);
-      app.executor.answer = (_) => ranked(remoteAssets(3));
+      app.executor.answer = (_) => ranked(remoteAssets(3), weaker: beyond(2));
 
       await pumpPage(tester);
 
-      expect(find.byType(ThumbnailTile), findsNWidgets(3));
+      expect(find.byType(ThumbnailTile), findsNWidgets(3), reason: 'the results, and not what follows them');
       expect(find.textContaining('Relevance: Strict, at most the 25 best matches'), findsOneWidget);
       expect(
         find.textContaining('Relevance: Strict · 3 results of 3 candidates looked at · Weaker matches follow'),
         findsOneWidget,
       );
+      // What did not make it is under the results, apart, and having it is an edit of the search.
+      final section = find.byKey(const Key('skylab_rel_weaker_section'), skipOffstage: false);
+      expect(section, findsOneWidget);
+      expect(
+        find.descendant(of: section, matching: find.text('The 2 next closest matches', skipOffstage: false)),
+        findsOneWidget,
+      );
+      expect(find.byKey(const Key('skylab_rel_action_broaden'), skipOffstage: false), findsNothing);
+      expect(find.byKey(const Key('skylab_rel_action_adjust'), skipOffstage: false), findsOneWidget);
       expect(find.text('Sorted among these results only: the order added none.'), findsOneWidget);
       expect(find.byKey(const Key('skylab_search_incomplete')), findsNothing);
       expect(find.byKey(const Key('skylab_search_best_matches')), findsNothing, reason: 'not "the 1,500 best matches"');
@@ -773,15 +793,46 @@ void main() {
 
     testWidgets('nothing fits closely enough: says so; changing the setting is an edit of the search', (tester) async {
       await app.seed([motorbikes]);
-      app.executor.answer = (_) => ranked(const [], bestMatchTooWeak: true);
+      app.executor.answer = (_) => ranked(const [], bestMatchTooWeak: true, weaker: beyond(4));
 
       await pumpPage(tester);
 
-      expect(find.byKey(const Key('skylab_search_none_qualify')), findsOneWidget);
-      expect(textOf(tester, 'skylab_collection_empty_message'), contains('Nothing fits closely enough for "Strict"'));
+      expect(find.byKey(const Key('skylab_search_empty_notRelevantEnough')), findsOneWidget);
+      expect(textOf(tester, 'skylab_collection_empty_message'), contains('Nothing stands out enough for "Strict"'));
       expect(find.descendant(of: emptyAction, matching: find.text('Edit search')), findsOneWidget);
+      // The closest there are, to look at: not results, and not put among them.
+      expect(find.text('The 4 closest matches'), findsOneWidget);
+      expect(find.byKey(const Key('skylab_rel_weaker_strip')), findsOneWidget);
+      expect(find.byType(ThumbnailTile), findsNothing);
+      expect(tester.container.read(smartCollectionResultsProvider('c-1')).assets, isEmpty);
       expect(app.executor.calls, hasLength(1), reason: 'not broadened by the app');
       expect((await app.stored()).single.query.relevance, strict, reason: 'the saved setting is untouched');
+    });
+
+    testWidgets('matches that are not in the chosen libraries: said as that, not as "nothing fits"', (tester) async {
+      await app.seed([motorbikes]);
+      app.executor.answer = (_) => ranked(const [], outsideLibraries: 5);
+
+      await pumpPage(tester);
+
+      expect(find.byKey(const Key('skylab_search_empty_outsideLibraries')), findsOneWidget);
+      expect(
+        textOf(tester, 'skylab_collection_empty_message'),
+        'The server\'s 5 matches are not in the libraries this search covers.',
+      );
+    });
+
+    testWidgets('the server returned nothing at all: said as that', (tester) async {
+      await app.seed([motorbikes]);
+      app.executor.answer = (_) => ranked(const []);
+
+      await pumpPage(tester);
+
+      expect(find.byKey(const Key('skylab_search_empty_noCandidates')), findsOneWidget);
+      expect(
+        textOf(tester, 'skylab_collection_empty_message'),
+        startsWith('The server returned nothing for this search.'),
+      );
     });
 
     testWidgets('pulling down asks the server again; opening the page does not insist on it', (tester) async {

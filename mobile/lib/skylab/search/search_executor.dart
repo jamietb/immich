@@ -129,6 +129,9 @@ class SearchBatch {
   /// How such a search was cut.
   final RelevanceReport? relevance;
 
+  /// The candidates that follow its results in the ranking, best first. Not results.
+  final List<RemoteAsset> weaker;
+
   /// The batch is the whole list of results so far, not what follows the batches before it.
   final bool replaces;
 
@@ -158,6 +161,7 @@ class SearchBatch {
     this.thenValues,
     this.ranks,
     this.relevance,
+    this.weaker = const [],
     this.replaces = false,
     this.referenceUnavailable = false,
     this.whole = false,
@@ -595,6 +599,10 @@ class SkylabSearchExecutor {
       settings: settings,
       owners: scope.owners,
       check: check,
+      // What "unrelated" looks like for the search is measured on the whole library the
+      // server searches for this account, whatever part of it the search itself is limited to.
+      sample: (count, {required archive}) =>
+          _local.sampleIds({scope.ownUserId, ...scope.searchablePartnerIds}, count, archive: archive),
       // The picture a search looks for the likes of is the question, not one of the answers.
       excluded: {...query.excluded, ?request.assetId},
       take: take,
@@ -674,6 +682,7 @@ class SkylabSearchExecutor {
       thenValues: query.thenBy == null ? null : await valuesFor(query.thenBy!.field),
       ranks: result.ranks,
       relevance: result.report,
+      weaker: result.weaker,
       replaces: true,
       whole: !asItComes,
       error: result.error,
@@ -770,6 +779,9 @@ class SearchAccumulator {
   /// The place of [assetId] in the server's ranking (1 is the best match), if it is known.
   int? rankOf(String assetId) => _ranks?[assetId];
 
+  /// What follows the results of a ranked search in the ranking, best first.
+  List<RemoteAsset> _weaker = const [];
+
   List<RemoteAsset> get results => _results;
 
   SearchCursor? get cursor => _cursor;
@@ -795,6 +807,7 @@ class SearchAccumulator {
     _thenValues.clear();
     _hasThenValues = false;
     _ranks = null;
+    _weaker = const [];
     _cursor = null;
     _started = false;
     _status = const ScopedSearchStatus();
@@ -806,6 +819,7 @@ class SearchAccumulator {
   void applyProblem(ScopeProblem problem, {required bool ranked}) {
     _results = const [];
     _seenIds.clear();
+    _weaker = const [];
     _started = true;
     _cursor = null;
     _status = ScopedSearchStatus(restricted: true, smart: ranked, problem: problem);
@@ -822,6 +836,9 @@ class SearchAccumulator {
     final fresh = batch.assets.where((asset) => _seenIds.add(asset.id));
     var results = [..._results, ...fresh];
     _ranks = batch.ranks ?? (batch.replaces ? null : _ranks);
+    if (batch.replaces) {
+      _weaker = batch.weaker;
+    }
 
     // The device's database returns results in the asked order. Server results
     // come in the server's order and can only be re-ordered among themselves.
@@ -872,6 +889,7 @@ class SearchAccumulator {
           ? batch.albumAssetsNotCovered
           : (batch.replaces ? 0 : _status.albumAssetsNotCovered),
       relevance: batch.relevance,
+      weaker: _weaker,
       referenceUnavailable: batch.referenceUnavailable,
     );
   }
