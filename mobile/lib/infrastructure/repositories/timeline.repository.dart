@@ -34,11 +34,13 @@ class TimelineRepository extends DatabaseAccessor<Drift> with $TimelineRepositor
         .map((users) => users..add(userId));
   }
 
-  TimelineQuery main(List<String> userIds, GroupAssetsBy groupBy) => (
+  // SKYLAB(SL-006): a page is read from the days it lies in; with partners in the timeline upstream's
+  // statement sorts the whole library for every page (skylab/perf/timeline_window.dart)
+  TimelineQuery main(List<String> userIds, GroupAssetsBy groupBy) => skylabWindowedTimeline(_db, userIds, groupBy, (
     bucketSource: () => _watchMainBucket(userIds, groupBy: groupBy),
     assetSource: (offset, count) => _getMainBucketAssets(userIds, offset: offset, count: count),
     origin: TimelineOrigin.main,
-  );
+  ));
 
   Stream<List<Bucket>> _watchMainBucket(List<String> userIds, {GroupAssetsBy groupBy = GroupAssetsBy.day}) {
     if (groupBy == GroupAssetsBy.none || groupBy == GroupAssetsBy.auto) {
@@ -52,7 +54,7 @@ class TimelineRepository extends DatabaseAccessor<Drift> with $TimelineRepositor
           final date = row.bucketDate!.truncateDate(groupBy);
           return TimeBucket(date: date, assetCount: row.assetCount);
         })
-        .steady(_db, tables: skylabMainTimelineTables(_db), name: 'timeline.buckets');
+        .skylabWatch(_db, tables: skylabMainTimelineTables(_db), name: 'timeline.buckets');
   }
 
   Future<List<BaseAsset>> _getMainBucketAssets(List<String> userIds, {required int offset, required int count}) {

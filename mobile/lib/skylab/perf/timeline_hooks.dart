@@ -5,8 +5,16 @@ import 'package:immich_mobile/data/db/main/database.dart';
 import 'package:immich_mobile/domain/models/asset/base_asset.model.dart';
 import 'package:immich_mobile/domain/services/timeline.service.dart';
 import 'package:immich_mobile/skylab/perf/perf_log.dart';
+import 'package:immich_mobile/skylab/perf/perf_switches.dart';
+import 'package:immich_mobile/skylab/perf/steady_watch.dart';
 
-export 'package:immich_mobile/skylab/perf/steady_watch.dart' show SteadySelectable;
+export 'package:immich_mobile/skylab/perf/timeline_window.dart' show skylabWindowedTimeline;
+
+extension SkylabWatch<T> on Selectable<T> {
+  /// `watch()` for a query whose tables a sync writes to all the time (`steady_watch.dart`).
+  Stream<List<T>> skylabWatch(GeneratedDatabase db, {required Iterable<TableInfo> tables, String? name}) =>
+      PerfSwitches.steadyBuckets ? steady(db, tables: tables, name: name) : watch();
+}
 
 /// The tables the main timeline's buckets are read from (`mergedBucket` in
 /// `data/db/main/query/merged_asset.drift`): a change of one of them reads the buckets again.
@@ -24,6 +32,9 @@ final _bucketDates = <String, DateTime>{};
 /// format and parses with it for every bucket of every reload of every timeline: several
 /// thousand times per reload in a large library, on the thread that draws.
 DateTime skylabBucketDate(String text, DateTime Function() parse) {
+  if (!PerfSwitches.bucketDateCache) {
+    return parse();
+  }
   final known = _bucketDates[text];
   if (known != null) {
     return known;

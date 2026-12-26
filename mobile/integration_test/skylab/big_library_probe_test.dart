@@ -21,6 +21,8 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
+import 'dart:ui' show IsolateNameServer;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
@@ -32,6 +34,7 @@ import 'package:immich_mobile/presentation/pages/dev/main_timeline.page.dart';
 import 'package:immich_mobile/presentation/widgets/images/thumbnail_tile.widget.dart';
 import 'package:immich_mobile/providers/background_sync.provider.dart';
 import 'package:immich_mobile/providers/infrastructure/timeline.provider.dart';
+import 'package:path_provider/path_provider.dart';
 
 import '../test_utils/general_helper.dart';
 import 'cpu_profile.dart';
@@ -40,7 +43,8 @@ import 'skylab_app.dart';
 // One build serves every library and every part: the settings are read when the test runs, from
 // a file on the Mac (a simulator app can read the host's files).
 const _settingsFile = String.fromEnvironment('SKYLAB_BIG_FILE');
-final Map<String, dynamic> _settings = (jsonDecode(File(_settingsFile).readAsStringSync()) as Map).cast<String, dynamic>();
+final Map<String, dynamic> _settings = (jsonDecode(File(_settingsFile).readAsStringSync()) as Map)
+    .cast<String, dynamic>();
 
 String _setting(String name, [String fallback = '']) => (_settings[name] ?? fallback).toString();
 
@@ -210,11 +214,44 @@ Future<String> _scrollFrames(WidgetTester tester, Future<void> Function() scroll
       'over_16ms=${ui.where((t) => t > 16667).length} over_100ms=${ui.where((t) => t > 100000).length} frames=${ui.length}';
 }
 
+/// What the sync isolate says about its answer (SL-006 builds only): megabytes received, the
+/// most that waited in memory at once, and how often a request was ended to bound it.
+class _SyncAnswer {
+  var changes = 0;
+  var receivedMb = 0;
+  var peakWaitingMb = 0;
+  var cuts = 0;
+  ReceivePort? _port;
+
+  void listen() {
+    if (IsolateNameServer.lookupPortByName('skylab.sync.progress') != null) {
+      return;
+    }
+    final port = _port = ReceivePort();
+    IsolateNameServer.registerPortWithName(port.sendPort, 'skylab.sync.progress');
+    port.listen((message) {
+      if (message is List && message.isNotEmpty && message.first == 'cut') {
+        cuts++;
+      } else if (message is List && message.length >= 4 && message.first == 'batch') {
+        changes += message[1] as int;
+        receivedMb = (message[2] as int) ~/ (1024 * 1024);
+        peakWaitingMb = (message[3] as int) ~/ (1024 * 1024);
+      }
+    });
+  }
+
+  @override
+  String toString() => _port == null
+      ? 'not reported'
+      : 'changes=$changes received=${receivedMb}MB most_waiting=${peakWaitingMb}MB requests_ended_early=$cuts';
+}
+
 void main() async {
   await ImmichTestHelper.initialize();
 
   var reloads = 0;
   EventStream.shared.listen<TimelineReloadEvent>((_) => reloads++);
+  final answer = _SyncAnswer()..listen();
 
   if (_has('first')) {
     testWidgets('first sign-in and first sync of the whole library', semanticsEnabled: false, (tester) async {
@@ -261,7 +298,9 @@ void main() async {
       _report('first.first_thumbnail_tiles_ms', firstTiles ?? 'never');
       _report(
         'first.whole_timeline_ms',
-        whole ? watch.elapsedMilliseconds : 'not within an hour (${container.read(timelineServiceProvider).totalAssets})',
+        whole
+            ? watch.elapsedMilliseconds
+            : 'not within an hour (${container.read(timelineServiceProvider).totalAssets})',
       );
       _report('first.until_whole_timeline.frames', frames.summary());
       _report('first.until_whole_timeline.timeline_reloads', reloads);
@@ -272,6 +311,19 @@ void main() async {
       unawaited(sync.whenComplete(() => done = true));
       await frames.until(() => done, seconds: 3600, each: sample);
       _report('first.sync_finished_ms', watch.elapsedMilliseconds);
+      _report('first.sync_answer', answer);
+      // A copy of the app's database for looking at its queries on the Mac.
+      final copyTo = _setting('SKYLAB_BIG_COPY_DB');
+      if (copyTo.isNotEmpty) {
+        final documents = (await getApplicationDocumentsDirectory()).path;
+        for (final suffix in const ['', '-wal', '-shm']) {
+          final file = File('$documents/immich.sqlite$suffix');
+          if (file.existsSync()) {
+            file.copySync('$copyTo$suffix');
+          }
+        }
+        _report('first.database_copied_mb', _megabytes(File(copyTo).lengthSync()));
+      }
       for (final line in await profile?.top() ?? const <String>[]) {
         _report('first.main_isolate', line);
       }
@@ -393,7 +445,10 @@ void main() async {
         await _reportRequests('jump (the last one)');
         _report('jump.rss_mb', _megabytes(ProcessInfo.currentRss));
         final cache = PaintingBinding.instance.imageCache;
-        _report('jump.image_cache', 'kept=${cache.currentSize} live=${cache.liveImageCount} megabytes=${_megabytes(cache.currentSizeBytes)}');
+        _report(
+          'jump.image_cache',
+          'kept=${cache.currentSize} live=${cache.liveImageCount} megabytes=${_megabytes(cache.currentSizeBytes)}',
+        );
         position.jumpTo(0);
         await frames.wait(3000);
       }

@@ -17,8 +17,10 @@
 import 'dart:async';
 import 'dart:ui' show IsolateNameServer;
 
-/// The most that may wait in memory: enough for seven batches of 5,000 changes.
-const kSyncBacklogLimit = 24 * 1024 * 1024;
+/// The most that may wait in memory: enough for seven batches of 5,000 changes. A build made
+/// with `--dart-define=SKYLAB_SYNC_BACKLOG_MB=100000` has no limit in practice: that is how the
+/// probe measures what waits without one.
+const kSyncBacklogLimit = int.fromEnvironment('SKYLAB_SYNC_BACKLOG_MB', defaultValue: 24) * 1024 * 1024;
 
 /// The name under which the app's main isolate listens for the progress of a sync.
 const kSyncProgressPort = 'skylab.sync.progress';
@@ -44,8 +46,11 @@ class SyncStreamWatch {
   var _cutShort = false;
   var _callerEnded = false;
 
-  /// Bytes received over all requests of this sync.
+  /// Bytes received over all requests of this isolate's sync.
   static int received = 0;
+
+  /// The most that waited at once.
+  static int peakWaiting = 0;
 
   /// Ends the request: when the caller's own signal does, or when too much waits.
   Future<void> get abortTrigger => _trigger.future;
@@ -65,6 +70,9 @@ class SyncStreamWatch {
           (chunk) {
             _waiting += chunk.length;
             received += chunk.length;
+            if (_waiting > peakWaiting) {
+              peakWaiting = _waiting;
+            }
             controller.add(chunk);
             if (_waiting > limit && !_trigger.isCompleted) {
               _cutShort = true;
@@ -84,7 +92,7 @@ class SyncStreamWatch {
   }
 
   /// Tells the main isolate that [changes] more changes are in the database.
-  static void progress(int changes) => _send(['batch', changes, received]);
+  static void progress(int changes) => _send(['batch', changes, received, peakWaiting]);
 
   /// Tells the main isolate that a request was ended because too much was waiting.
   static void cut() => _send(const ['cut']);

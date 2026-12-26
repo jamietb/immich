@@ -11,7 +11,9 @@
 # Needs: ./up.sh, python3 big-library.py up <tier>, python3 count-proxy.py &, python3 big-control.py &
 # SKYLAB_BIG_PROFILE=1 adds what the main isolate spent the first sync on. SKYLAB_BIG_SLOW=1
 # gives the app the Mac's efficiency cores only (`taskpolicy -b`), to see what a slower device
-# does to the order of things; it is not a measurement of any device.
+# does to the order of things; it is not a measurement of any device. SKYLAB_BIG_DEFINES adds
+# --dart-define arguments, for example "--dart-define=SKYLAB_SYNC_BACKLOG_MB=100000".
+# SKYLAB_BIG_COPY_DB=/path/app.sqlite copies the app's database there after the first sync.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 tier="${1:?tier, for example 150k}"
@@ -27,6 +29,7 @@ settings["SKYLAB_BIG_PARTS"] = parts
 settings["SKYLAB_BIG_CONTROL"] = "http://127.0.0.1:2292"
 settings["SKYLAB_BIG_PROFILE"] = os.environ.get("SKYLAB_BIG_PROFILE", "")
 settings["SKYLAB_BIG_STARTS"] = os.environ.get("SKYLAB_BIG_STARTS", "3")
+settings["SKYLAB_BIG_COPY_DB"] = os.environ.get("SKYLAB_BIG_COPY_DB", "")
 json.dump(settings, open(f"{here}/.state/big-probe.json", "w"), indent=1)
 PY
 
@@ -39,5 +42,5 @@ fi
 cd "$mobile"
 MISE_YES=1 mise exec -- flutter test integration_test/skylab/big_library_probe_test.dart -d "$simulator" \
   --dart-define=SKYLAB_E2E_SERVER=http://127.0.0.1:2290 \
-  --dart-define=SKYLAB_BIG_FILE="$here/.state/big-probe.json" 2>&1 \
+  --dart-define=SKYLAB_BIG_FILE="$here/.state/big-probe.json" ${SKYLAB_BIG_DEFINES:-} 2>&1 \
   | grep -E "SKYLAB_BIG|All tests passed|Some tests failed|Timed out|Error:|\[E\]" | cut -c1-4000
