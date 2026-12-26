@@ -2,8 +2,9 @@
 
 This repository is a fork of [immich-app/immich](https://github.com/immich-app/immich). The fork's
 only product is **SkyLab Photos**: the Immich iOS app (Flutter) with its own identity and a few
-custom features (SL-001 to SL-005: choice of libraries for the whole app, advanced search filters,
-smart collections, search relevance), distributed through internal TestFlight and used against an **unmodified**
+custom features (SL-001 to SL-006: choice of libraries for the whole app, advanced search filters,
+smart collections, search relevance, and performance with large libraries: Browse-only mode,
+performance settings, diagnostics), distributed through internal TestFlight and used against an **unmodified**
 Immich server. Read `docs/skylab/project-status.md` first: it says what is done and what is waiting.
 
 ## Hard rules
@@ -47,8 +48,8 @@ Checks before every commit (all run from `mobile/` with `mise exec --`):
 ```sh
 dart analyze --fatal-infos
 mise run format                         # dart format check
-flutter test                            # ~3,640 tests, 2 minutes
-flutter test test/skylab                # the fork's own tests only (~1,860)
+flutter test                            # ~3,740 tests, 2 minutes
+flutter test test/skylab                # the fork's own tests only (~1,950)
 ```
 
 After adding a translation key to `i18n/en.json` (prefix `skylab_`): `mise run //mobile:codegen:translation`.
@@ -69,6 +70,9 @@ flutter test integration_test/skylab/features_ui_test.dart -d <simulator> \
   --dart-define-from-file=../skylab/test-env/.state/e2e-defines.json         # from mobile/
 ./ui-tests.sh                           # all simulator tests, one at a time (./ui-tests.sh signout: one)
 SKYLAB_E2E_REALWORLD=$PWD/.state/realworld-judged.json flutter test test/skylab/e2e/relevance_quality_test.dart   # from mobile/: precision, recall, empty results, beside release 4.0.1-002
+python3 big-library.py up 150k          # a library of 150,000 assets in five accounts (10k to 250k; 20 seconds; `down 150k` after)
+python3 count-proxy.py & python3 big-control.py &                             # counts requests; changes the library for the probe
+./big-probe.sh 150k <simulator id>      # first sync, starts, scrolling, jumps, changes (add "soak" for long use); see docs/skylab/large-library.md
 python3 big-index.py up                 # the search index of a 107,000-asset library; `down` before anything else is tested
 python3 delay-proxy.py --delay-ms 60    # the server at a distance (127.0.0.1:2291); SKYLAB_E2E_VIA=http://127.0.0.1:2291
 python3 clip-model.py 'ViT-B-16-SigLIP2__webli'   # relevance with another model (45 minutes); then once without argument
@@ -84,13 +88,16 @@ baseline before the real server is upgraded; the test server itself is built on 
 ./rehearse.sh down                      # `drop` also deletes the copy
 ```
 
-Run all six simulator tests before a release, one at a time: `features_ui_test.dart` (SL-002 to
+Run all seven simulator tests before a release, one at a time: `features_ui_test.dart` (SL-002 to
 SL-004, 330 filter results compared with the server by asset ID), `saved_search_ui_test.dart`
 (saved searches with albums and an order: 50 ordered results, then the whole way through the UI,
 with the album changing on the server), `relevance_ui_test.dart` (SL-005 on the labelled
 photographs: "a motorbike", videos only, strict, longest first is the three motorbike videos,
 through the filter sheet, the diagnostics, a number of best matches, a strictness of one's
-own, saved, with a result taken out, and by picture), `signout_ui_test.dart` (a choice of libraries across
+own, saved, with a result taken out, and by picture), `performance_ui_test.dart` (SL-006: the
+Performance settings, Browse-only mode, the diagnostics and what they copy, a paused sync, and
+a server taken away for 22 seconds; start `count-proxy.py` first, or that last part is left
+out), `signout_ui_test.dart` (a choice of libraries across
 sign-out and sign-in), `partner_search_ui_test.dart` (SL-001) and
 `regression_ui_test.dart` (the screens the fork did not change: timeline, viewer, albums, sharing,
 backup screens, sign-out; run it three times, its sign-out step is where races show). Speed against the released version:
@@ -182,7 +189,39 @@ hand-written TestFlight notes). See `docs/skylab/release-process.md`.
   apart. Do not make the pages smaller.
 - **No change to upstream's database schema.** The fork stores its own data in three versioned
   JSON files (`library_scope.json`, `smart_collections.json`, `search_preferences.json`) per
-  server and account.
+  server and account, and one per device (`performance.json`).
+- **Nothing a screen waits for is a drift `watch()` on tables a sync writes.** drift abandons
+  and restarts a watched query at every commit; during a sync (or while the device's library
+  is read) a query slower than the gap between commits never finishes and its screen stays
+  empty. The main timeline's buckets come from `steady_watch.dart` (one run at a time, to the
+  end, with a rest between runs). A stream shared by several listeners (`shareLatest`) hands
+  nothing over inside a listener's call to `listen`: that re-entered a timeline that was
+  building and never returned.
+- **A page of the main timeline is read from the days it lies in** (`timeline_window.dart`),
+  not as an OFFSET into everything: with partners in the timeline upstream's statement sorts
+  the whole library per page. The statement is a copy of upstream's `mergedAsset` with a
+  window; `timeline_window_test.dart` compares every page with upstream's. When upstream
+  changes `merged_asset.drift` that test fails until the copy follows.
+- **What comes from the server faster than it is worked through is bounded.** iOS cannot slow
+  a response down. The sync counts what waits and ends the request past 24 MB
+  (`sync_watch.dart`); the next request continues after the last acknowledgement. Never
+  acknowledge before the batch is committed, and never "catch up" by skipping.
+- **Thumbnails of the grid go through the scheduler** (`ios/Runner/Core/SkylabImageScheduler.swift`):
+  from the disk cache without a request, else a few at a time, newest burst first and each
+  from its middle. Anything opened by a person (viewer, preview, original) starts at once.
+- **Browse-only mode is a setting of its own and writes nothing of upstream's.** Everything
+  that looks at the device's photo library ends at its gate (`SkylabSyncManager`, the start of
+  a foreground backup, the background worker); the backup settings stay as they are, so that
+  turning it off brings everything back. It is never turned on by the app.
+- **A performance setting changes a number that is in force** (`PerformanceBudget`, applied by
+  `PerfMonitor`): no switch without an effect, and what is in force is on the diagnostics page.
+- **Performance diagnostics hold names of the code and numbers.** `PerfLog` refuses anything
+  that is not a fixed lower-case name; an error is the name of its logger and the type of the
+  error, never its text. Nothing is sent anywhere; a person copies or shares it.
+- **A sync says what happened.** Upstream reports a failed sync as complete and retries at the
+  next start. `SkylabSyncManager` keeps `SyncHealth` (running, in sync since, failed how often,
+  next attempt), retries with pauses of 15 s to 5 min while the app is in front, and is what
+  the timeline's line and the diagnostics show. Stale data is never called in sync.
 - **Do not claim what Immich cannot do.** Unsupported filters are disabled rows with the reason.
 
 ## Things that will bite
@@ -231,8 +270,32 @@ hand-written TestFlight notes). See `docs/skylab/release-process.md`.
   (tests then hang or fail with "No space left on device"). Delete the folder when space is
   short; it is rebuilt. Scripts kept in a scratch folder do not survive a few days: the commands
   in this file are the source.
-- The simulator's debug build is `app.futo.immich.debug`. `flutter test integration_test/…` waits
-  for the flutter tool's lock: never run two at once, or one next to `flutter test`.
+- The simulator's debug build is `app.futo.immich.debug` when a test starts it (and it is
+  removed again when the test ends); `flutter build ios --simulator --debug` builds
+  `Immich-Debug.app` with the ID `uk.co.skylabcards.immichdev.debug`. `flutter test
+  integration_test/…` waits for the flutter tool's lock: never run two at once, or one next to
+  `flutter test`.
+- A test binding does not deliver the engine's frame timings and holds the first frame back:
+  what depends on them (`FrameCounts.timed`, the `app.first_frame` mark) shows only in the real
+  app. The real app's first start on a simulator stops at the system's notification prompt.
+- In a simulator test: `await router.push(…)` never returns (the future completes when the
+  route is left: do not await it); a `ListView` builds what is on screen only (wait for
+  something at its top, read the rest from what is copied); a toast of a page that is left
+  while it shows throws (the fork's pages use the app's `ScaffoldMessenger`).
+- `fake_async` does not fake `Stopwatch`: code that measures time in a test takes its clock as
+  an argument (`steadyStream(elapsed:)`).
+- Translation strings: a placeholder named `count`, `limit` or `total` becomes an `int`
+  argument; placeholders inside a plural form are not generated. Name others differently and
+  keep plurals to the count alone.
+- New Swift files go into `mobile/ios/Runner/Core/` (a folder Xcode reads as it is). `Images/`
+  and others list their files in the project file: a file added there is not compiled.
+- Disk: every booted simulator takes about 3 GB, every checkout that is built about 4 GB
+  (`build/`, `.dart_tool/`, Xcode's DerivedData `Runner-*`), and a build per set of
+  `--dart-define` values 130 MB. Two checkouts side by side (the fork and upstream, for a
+  comparison) filled the disk twice on 26 December 2026. The probe reads its settings from a
+  file at run time so that one build serves every library size.
+- The assets of `big-library.py` borrow the files of real uploads. Never delete one through
+  the API (the server would delete the borrowed file); `remove` and `down` delete rows only.
 - Docker: the active context on the build Mac belongs to another project. The test-env scripts
   always pass `--context colima-immich-test`; never export `DOCKER_CONTEXT`.
 - The Immich version here is newer than most reference material. Read the source and
@@ -259,6 +322,7 @@ hand-written TestFlight notes). See `docs/skylab/release-process.md`.
 | `docs/skylab/smart-collections.md` | SL-003: saved searches, storage, export format |
 | `docs/skylab/advanced-search.md` | SL-004: filters, how a search is carried out, capability matrix |
 | `docs/skylab/search-relevance.md` | SL-005: the faults and their causes, how relevance is decided (a sample of the library), settings, diagnostics, measurements on everyday photographs, limits |
+| `docs/skylab/large-library.md` | SL-006: what made large libraries slow, what was changed, Browse-only mode, performance settings, diagnostics, how a large library is tested, measurements, acceptance on the device |
 | `docs/skylab/performance.md` | How speed is checked, results per release |
 | `docs/skylab/signing.md` | Identifiers, capabilities, signing, one-time Apple setup |
 | `docs/skylab/release-process.md` | Versioning, release from the Mac and on GitHub, CI |

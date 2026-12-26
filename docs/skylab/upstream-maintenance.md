@@ -201,3 +201,19 @@ After any upstream merge run the full checks, the end-to-end test against the te
 git remote add upstream https://github.com/immich-app/immich.git
 git remote set-url --push upstream DISABLED_no_push_to_upstream
 ```
+
+## Upstream fixes taken ahead of a release
+
+Release 4.0.1-004 carries three fixes upstream merged after v4.0.1, applied as upstream wrote
+them (commit `b7646835b`): #34398 (asset metadata stopping the sync), #33816 (a resume that
+waited for an unreachable server; `syncLocal` now answers whether it finished) and #33960 (the
+timeline keeping an old layout). They are not hooks and carry no `SKYLAB` mark: when the
+baseline moves to an upstream release that contains them, the merge takes upstream's side and
+they are gone from the difference. The fork's sync manager overrides `syncLocal` with the
+signature of #33816.
+
+Two parts of SL-006 copy upstream's SQL and must follow it: `mainTimelinePage` and
+`remoteOnlyBuckets` in `mobile/lib/skylab/perf/timeline_window.dart` (upstream's `mergedAsset`
+and `mergedBucket` in `merged_asset.drift`). `test/skylab/perf/timeline_window_test.dart`
+fails when they differ. Upstream pull request #30445 rewrites both statements; expect that
+test to fail at the merge that brings it.

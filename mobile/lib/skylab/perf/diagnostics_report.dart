@@ -163,6 +163,7 @@ String _timingLabel(Translations t, String name) => switch (name) {
   'sync.local' => t.skylab_perf_q_sync_local,
   'sync.hashing' => t.skylab_perf_q_sync_hashing,
   'sync.cloud_ids' => t.skylab_perf_q_sync_cloud_ids,
+  'db.timeline_index' => t.skylab_perf_q_timeline_index,
   _ => name,
 };
 
@@ -339,10 +340,11 @@ Future<List<DiagnosticsSection>> gatherDiagnostics(WidgetRef ref, Translations t
                 ),
         ),
         if (health.nextRetry != null) (t.skylab_perf_s_next, describeDuration(t, health.nextRetry!.difference(moment))),
-        (t.skylab_perf_s_changes, '${health.changes}'),
-        (t.skylab_perf_s_received, megabytes(health.receivedBytes / (1024 * 1024))),
-        (t.skylab_perf_s_cut, '${health.requestsEndedEarly}'),
-        (t.skylab_perf_s_waiting, megabytes(log.gauges['sync.remote.waiting_mb']?.peak)),
+        // Since the app started, over every sync.
+        (t.skylab_perf_s_changes, '${health.totalChanges}'),
+        (t.skylab_perf_s_received, megabytes(health.totalReceivedBytes / (1024 * 1024))),
+        (t.skylab_perf_s_cut, '${health.totalRequestsEndedEarly}'),
+        (t.skylab_perf_s_waiting, megabytes(health.mostWaitingBytes / (1024 * 1024))),
         (t.skylab_perf_s_stalled, '${health.restartedStalled}'),
       ],
       (
@@ -464,6 +466,7 @@ Future<List<DiagnosticsSection>> gatherDiagnostics(WidgetRef ref, Translations t
           PerfSwitches.windowedPages,
           PerfSwitches.bucketDateCache,
           PerfSwitches.imageScheduler,
+          PerfSwitches.timelineIndex,
         ].map(onOff).join(', '),
       ),
     ]),

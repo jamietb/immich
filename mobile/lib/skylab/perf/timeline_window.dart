@@ -16,6 +16,8 @@
 // window added. `test/skylab/perf/timeline_window_test.dart` compares the two on every page
 // of a library: when upstream changes its statement, that test says so.
 
+import 'dart:async';
+
 import 'package:drift/drift.dart';
 import 'package:immich_mobile/data/db/main/database.dart';
 import 'package:immich_mobile/data/db/main/table/remote/asset.drift.dart';
@@ -28,6 +30,7 @@ import 'package:immich_mobile/skylab/perf/perf_log.dart';
 import 'package:immich_mobile/skylab/perf/perf_switches.dart';
 import 'package:immich_mobile/skylab/perf/performance_settings.dart';
 import 'package:immich_mobile/skylab/perf/steady_watch.dart';
+import 'package:immich_mobile/skylab/perf/timeline_index.dart';
 
 /// The days a page lies in, as the database writes them ("2024-05-17"), and where the page
 /// starts among the assets of those days.
@@ -111,6 +114,8 @@ class TimelinePages {
 /// [upstream]'s main timeline, with pages read from the days they lie in. In Browse-only mode
 /// it is the library on the server alone: the photographs of the device are not looked at.
 TimelineQuery skylabWindowedTimeline(Drift db, List<String> userIds, GroupAssetsBy groupBy, TimelineQuery upstream) {
+  // The first main timeline of a start also sees to the index its buckets are read with.
+  unawaited(ensureTimelineIndex(db));
   final byDate = groupBy == GroupAssetsBy.day || groupBy == GroupAssetsBy.month;
   if (byDate && PerformanceSettingsHolder.instance.now.browseOnly) {
     return remoteOnlyTimeline(db, userIds, groupBy, upstream.origin);

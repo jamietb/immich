@@ -11,7 +11,9 @@
 //
 // It uses nothing of the fork, so the same file runs on a checkout of upstream Immich (copy it
 // and `skylab_app.dart` and `cpu_profile.dart` there). SKYLAB_BIG_PARTS chooses what runs:
-// first,start,scroll,jump,change.
+// first,start,scroll,jump,change,soak (soak: thirty rounds of jumping, scrolling, opening
+// photographs, changing tabs, searching and turning the screen, to see whether memory grows),
+// and "outage" next to "first" (the server goes away for 20 seconds a third of the way through).
 //
 // The numbers are from a debug build on a simulator: they compare two versions under the same
 // conditions and show what grows with the library. They are not the speed of an iPad.
@@ -21,6 +23,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
@@ -29,9 +32,12 @@ import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:immich_mobile/domain/models/events.model.dart';
 import 'package:immich_mobile/domain/utils/event_stream.dart';
 import 'package:immich_mobile/presentation/pages/dev/main_timeline.page.dart';
+import 'package:immich_mobile/presentation/widgets/asset_viewer/asset_viewer.page.dart';
 import 'package:immich_mobile/presentation/widgets/images/thumbnail_tile.widget.dart';
 import 'package:immich_mobile/providers/background_sync.provider.dart';
 import 'package:immich_mobile/providers/infrastructure/timeline.provider.dart';
+import 'package:immich_mobile/routing/router.dart';
+import 'package:immich_mobile/widgets/common/search_field.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../test_utils/general_helper.dart';
@@ -151,6 +157,19 @@ Future<void> _reportRequests(String name) async {
   );
 }
 
+/// Has the proxy drop every connection to the server for so many seconds.
+Future<void> _outage(int seconds) async {
+  final client = HttpClient();
+  try {
+    final request = await client.getUrl(Uri.parse('$e2eServer/__outage?seconds=$seconds'));
+    await (await request.close()).drain<void>();
+  } on Object {
+    // Without the proxy there is no outage, and the report says when it would have been.
+  } finally {
+    client.close(force: true);
+  }
+}
+
 /// Asks the helper on the Mac (`big-control.py`) to change the library on the server; returns
 /// what the timeline must hold afterwards. Null without the helper.
 Future<int?> _change(String what, int amount) async {
@@ -169,6 +188,8 @@ Future<int?> _change(String what, int amount) async {
     client.close(force: true);
   }
 }
+
+Finder _tab(IconData icon) => find.descendant(of: find.byType(NavigationBar), matching: find.byIcon(icon));
 
 ScrollPosition _position(WidgetTester tester) => tester
     .state<ScrollableState>(find.descendant(of: find.byType(MainTimelinePage), matching: find.byType(Scrollable)).first)
@@ -217,8 +238,8 @@ Future<String> _scrollFrames(WidgetTester tester, Future<void> Function() scroll
 String _syncAnswer(ProviderContainer container) {
   try {
     final dynamic health = (container.read(backgroundSyncProvider) as dynamic).health.value;
-    return 'changes=${health.changes} received=${(health.receivedBytes as int) ~/ (1024 * 1024)}MB '
-        'most_waiting=${(health.mostWaitingBytes as int) ~/ (1024 * 1024)}MB requests_ended_early=${health.requestsEndedEarly}';
+    return 'changes=${health.totalChanges} received=${(health.totalReceivedBytes as int) ~/ (1024 * 1024)}MB '
+        'most_waiting=${(health.mostWaitingBytes as int) ~/ (1024 * 1024)}MB requests_ended_early=${health.totalRequestsEndedEarly}';
   } on Object {
     return 'not reported';
   }
@@ -266,18 +287,33 @@ void main() async {
       }
 
       sample();
+      // With "outage": a third of the way through, the server cannot be reached for 20 seconds.
+      // Nothing is touched afterwards: does the sync go on by itself?
+      var outageAt = -1;
       final whole = await frames.until(
         () => container.read(timelineServiceProvider).totalAssets == _timelineCount,
-        seconds: 3600,
-        each: sample,
+        seconds: _has('outage') ? 300 : 3600,
+        each: () {
+          sample();
+          if (_has('outage') &&
+              outageAt < 0 &&
+              container.read(timelineServiceProvider).totalAssets > _timelineCount ~/ 3) {
+            outageAt = watch.elapsedMilliseconds;
+            unawaited(_outage(20));
+          }
+        },
       );
+      if (_has('outage')) {
+        _report('first.outage', 'the server was away for 20 s from ${outageAt}ms');
+      }
       _report('first.timeline_has_anything_ms', firstAssets ?? 'never');
       _report('first.first_thumbnail_tiles_ms', firstTiles ?? 'never');
       _report(
         'first.whole_timeline_ms',
         whole
             ? watch.elapsedMilliseconds
-            : 'not within an hour (${container.read(timelineServiceProvider).totalAssets})',
+            : 'not within ${_has('outage') ? 'five minutes' : 'an hour'} '
+                  '(${container.read(timelineServiceProvider).totalAssets} of $_timelineCount)',
       );
       _report('first.until_whole_timeline.frames', frames.summary());
       _report('first.until_whole_timeline.timeline_reloads', reloads);
@@ -441,6 +477,7 @@ void main() async {
           reloads = 0;
           frames.reset();
           await _counted();
+          final changeProfile = _profile ? await MainIsolateProfile.start() : null;
           final change = Stopwatch()..start();
           final sync = container.read(backgroundSyncProvider).syncRemote();
           var done = false;
@@ -455,8 +492,85 @@ void main() async {
           await frames.wait(3000);
           _report('change.$what.$amount.frames', frames.summary());
           _report('change.$what.$amount.timeline_reloads', reloads);
+          for (final line in await changeProfile?.top() ?? const <String>[]) {
+            _report('change.$what.main_isolate', line);
+          }
           await _reportRequests('change.$what.$amount');
         }
+      }
+
+      if (_has('soak')) {
+        // --- Long use: the same things again and again; does the memory keep growing? ------------
+        final rounds = int.parse(_setting('SKYLAB_BIG_SOAK_ROUNDS', '30'));
+        final cache = PaintingBinding.instance.imageCache;
+        final random = Random(7);
+        final router = container.read(appRouterProvider);
+        final memory = <String>[];
+        final portrait = tester.view.physicalSize;
+        var opened = 0;
+        var searches = 0;
+        frames.reset();
+        await _counted();
+        for (var round = 1; round <= rounds; round++) {
+          // Somewhere else in the library, a scroll, a photograph opened and its neighbours looked at.
+          position.jumpTo(position.maxScrollExtent * random.nextDouble());
+          await frames.until(() => tester.any(_tiles), seconds: 60);
+          await frames.until(() => cache.pendingImageCount == 0, seconds: 30);
+          await tester.flingFrom(middle, const Offset(0, -500), 3000);
+          await frames.wait(900);
+          if (tester.any(_tiles)) {
+            await tester.tapAt(tester.getCenter(_tiles.at(_tiles.evaluate().length ~/ 2)));
+            if (await frames.until(() => tester.any(find.byType(AssetViewer)), seconds: 15)) {
+              opened++;
+              await frames.wait(1200);
+              for (var swipe = 0; swipe < 3; swipe++) {
+                await tester.flingFrom(middle, const Offset(-400, 0), 2500);
+                await frames.wait(900);
+              }
+              unawaited(router.maybePop());
+              await frames.until(() => !tester.any(find.byType(AssetViewer)), seconds: 15);
+              await frames.wait(500);
+            }
+          }
+          // The other tabs and back; a search by file name on the way.
+          await tester.tap(_tab(Icons.search_rounded), warnIfMissed: false);
+          await frames.wait(700);
+          final field = find.byKey(const Key('search_text_field'));
+          if (tester.any(field)) {
+            final search = tester.widget<SearchField>(field);
+            if (search.controller != null && search.onSubmitted != null) {
+              search.controller!.text = 'IMG_${round % 10}';
+              search.onSubmitted!(search.controller!.text);
+              searches++;
+              await frames.wait(1500);
+            }
+          }
+          await tester.tap(_tab(Icons.photo_album_outlined), warnIfMissed: false);
+          await frames.wait(700);
+          await tester.tap(_tab(Icons.space_dashboard_outlined), warnIfMissed: false);
+          await frames.wait(500);
+          await tester.tap(_tab(Icons.photo_library_outlined), warnIfMissed: false);
+          await frames.wait(700);
+          // Every fifth round the screen is turned, and turned back two rounds later.
+          if (round % 5 == 0) {
+            tester.view.physicalSize = Size(portrait.height, portrait.width);
+            await frames.wait(1500);
+          } else if (round % 5 == 2) {
+            tester.view.physicalSize = portrait;
+            await frames.wait(1500);
+          }
+          if (round % 5 == 0 || round == 1) {
+            memory.add(
+              '$round:${_megabytes(ProcessInfo.currentRss)}MB/${_megabytes(cache.currentSizeBytes)}MB/${cache.liveImageCount}',
+            );
+          }
+        }
+        tester.view.physicalSize = portrait;
+        await frames.wait(3000);
+        _report('soak.rounds', '$rounds (photographs opened: $opened, searches: $searches)');
+        _report('soak.memory', '${memory.join(' ')}   (round:process/decoded images kept/images in use)');
+        _report('soak.frames', frames.summary());
+        await _reportRequests('soak');
       }
 
       _report('end.rss_mb', _megabytes(ProcessInfo.currentRss));

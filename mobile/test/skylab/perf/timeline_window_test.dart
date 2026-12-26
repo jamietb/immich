@@ -14,6 +14,7 @@ import 'package:immich_mobile/domain/models/asset/base_asset.model.dart';
 import 'package:immich_mobile/domain/models/timeline.model.dart';
 import 'package:immich_mobile/domain/services/timeline.service.dart';
 import 'package:immich_mobile/infrastructure/repositories/timeline.repository.dart';
+import 'package:immich_mobile/skylab/perf/timeline_index.dart';
 import 'package:immich_mobile/skylab/perf/timeline_window.dart';
 import 'package:intl/date_symbol_data_local.dart';
 
@@ -200,6 +201,39 @@ void main() {
       );
     }
 
+    test('the fork\'s index: made once, harmless twice, and what upstream\'s bucket query then reads', () async {
+      Future<String> plan() async =>
+          (await ctx.db
+                  .customSelect(
+                    'EXPLAIN QUERY PLAN SELECT COUNT(*), rae.group_date FROM remote_asset_entity rae '
+                    'LEFT JOIN stack_entity se ON rae.stack_id = se.id WHERE rae.deleted_at IS NULL AND rae.visibility = 0 '
+                    'AND rae.owner_id IN (?1, ?2) AND rae.group_date IS NOT NULL '
+                    'AND (rae.stack_id IS NULL OR rae.id = se.primary_asset_id) GROUP BY rae.group_date',
+                    variables: [Variable(owners[0]), Variable(owners[1])],
+                  )
+                  .get())
+              .map((row) => row.read<String>('detail'))
+              .join(' | ');
+
+      expect(await plan(), isNot(contains(kTimelineIndex)));
+      final before = await TimelineRepository(ctx.db).main(owners, GroupAssetsBy.day).assetSource(0, 100000);
+      final bucketsBefore = await ctx.db.mergedAssetDrift.mergedBucket(groupBy: 0, userIds: owners).get();
+
+      forgetTimelineIndex();
+      await ensureTimelineIndex(ctx.db);
+      await ctx.db.customStatement(kTimelineIndexStatement);
+      expect(await plan(), contains('COVERING INDEX $kTimelineIndex'), reason: 'the table is not gone to any more');
+
+      // Nothing about what is read has changed.
+      final bucketsAfter = await ctx.db.mergedAssetDrift.mergedBucket(groupBy: 0, userIds: owners).get();
+      expect(
+        bucketsAfter.map((bucket) => (bucket.bucketDate, bucket.assetCount)),
+        bucketsBefore.map((bucket) => (bucket.bucketDate, bucket.assetCount)),
+      );
+      expect(await TimelineRepository(ctx.db).main(owners, GroupAssetsBy.day).assetSource(0, 100000), before);
+      forgetTimelineIndex();
+    });
+
     test('a page is asked for with the window of its days', () async {
       final query = TimelineRepository(ctx.db).main(owners, GroupAssetsBy.day);
       final buckets = (await query.bucketSource().first).cast<TimeBucket>();
@@ -217,7 +251,7 @@ void main() {
           .get();
       expect(
         statement.map((row) => row.read<String>('detail')).join(' '),
-        allOf(contains('idx_remote_asset_group'), contains('group_date>')),
+        allOf(anyOf(contains('idx_remote_asset_group'), contains(kTimelineIndex)), contains('group_date>')),
         reason: 'the index answers the window: the days are found, not looked for',
       );
     });

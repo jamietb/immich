@@ -51,6 +51,9 @@ class SyncHealth {
     this.requestsEndedEarly = 0,
     this.restartedStalled = 0,
     this.mostWaitingBytes = 0,
+    this.totalChanges = 0,
+    this.totalReceivedBytes = 0,
+    this.totalRequestsEndedEarly = 0,
   });
 
   final SyncPhase phase;
@@ -77,6 +80,11 @@ class SyncHealth {
   /// The most of a server's answer that waited in memory at once, since the app started.
   final int mostWaitingBytes;
 
+  /// Over every sync since the app started.
+  final int totalChanges;
+  final int totalReceivedBytes;
+  final int totalRequestsEndedEarly;
+
   SyncHealth copyWith({
     SyncPhase? phase,
     DateTime? startedAt,
@@ -89,6 +97,9 @@ class SyncHealth {
     int? requestsEndedEarly,
     int? restartedStalled,
     int? mostWaitingBytes,
+    int? totalChanges,
+    int? totalReceivedBytes,
+    int? totalRequestsEndedEarly,
   }) => SyncHealth(
     phase: phase ?? this.phase,
     startedAt: startedAt ?? this.startedAt,
@@ -101,6 +112,9 @@ class SyncHealth {
     requestsEndedEarly: requestsEndedEarly ?? this.requestsEndedEarly,
     restartedStalled: restartedStalled ?? this.restartedStalled,
     mostWaitingBytes: mostWaitingBytes ?? this.mostWaitingBytes,
+    totalChanges: totalChanges ?? this.totalChanges,
+    totalReceivedBytes: totalReceivedBytes ?? this.totalReceivedBytes,
+    totalRequestsEndedEarly: totalRequestsEndedEarly ?? this.totalRequestsEndedEarly,
   );
 }
 
@@ -378,7 +392,10 @@ class SkylabSyncManager extends BackgroundSyncManager {
     _lastProgress = _now();
     if (message.first == 'cut') {
       PerfLog.instance.count('sync.remote.requests_ended_early');
-      health.value = health.value.copyWith(requestsEndedEarly: health.value.requestsEndedEarly + 1);
+      health.value = health.value.copyWith(
+        requestsEndedEarly: health.value.requestsEndedEarly + 1,
+        totalRequestsEndedEarly: health.value.totalRequestsEndedEarly + 1,
+      );
     } else if (message.first == 'batch' && message.length >= 4) {
       final changes = message[1] as int;
       PerfLog.instance.count('sync.remote.changes', changes);
@@ -386,6 +403,8 @@ class SkylabSyncManager extends BackgroundSyncManager {
       health.value = health.value.copyWith(
         changes: health.value.changes + changes,
         receivedBytes: health.value.receivedBytes + (message[2] as int),
+        totalChanges: health.value.totalChanges + changes,
+        totalReceivedBytes: health.value.totalReceivedBytes + (message[2] as int),
         mostWaitingBytes: message[3] as int > health.value.mostWaitingBytes ? message[3] as int : null,
       );
     }

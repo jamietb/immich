@@ -16,6 +16,9 @@ class PerfSwitches {
   /// A bucket's date is parsed once.
   static const bucketDateCache = !bool.fromEnvironment('SKYLAB_OFF_BUCKET_DATE_CACHE');
 
+  /// The fork's index for the timeline's bucket query is made.
+  static const timelineIndex = !bool.fromEnvironment('SKYLAB_OFF_TIMELINE_INDEX');
+
   /// Thumbnails of the grid are answered from the cache or wait their turn.
   static const imageScheduler = !bool.fromEnvironment('SKYLAB_OFF_IMAGE_SCHEDULER');
 }
