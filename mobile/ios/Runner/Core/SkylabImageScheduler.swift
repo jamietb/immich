@@ -12,8 +12,11 @@ import Foundation
 ///
 /// - What is in the disk cache is answered from it, without a request, however many
 ///   requests are waiting.
-/// - What has to be fetched goes out newest first (the newest tiles are the ones on screen
-///   now), a few at a time. The number follows how fast the server answers.
+/// - What has to be fetched goes out a few at a time; the number follows how fast the server
+///   answers. The order: the newest burst of requests first (a jump or a scroll asks for its
+///   tiles together, and what was asked for before it has scrolled away), and within a burst
+///   from its middle outwards. A timeline asks for its rows from top to bottom: those above
+///   the screen, the screen, those below. The middle of the burst is the screen.
 /// - A request that is cancelled while it waits is never sent.
 ///
 /// Everything else (the picture in the viewer, a preview, an original) starts at once, as
@@ -29,14 +32,25 @@ final class SkylabImageScheduler: @unchecked Sendable {
     let request: URLRequest
     let cached: (Data, URLResponse) -> Void
     let fetch: (@escaping () -> Void) -> Void
+    /// The burst of requests this one came with, and its place in it.
+    let burst: Int
+    let place: Int
   }
+
+  /// Requests that come within this long of each other are one burst.
+  private static let burstGap: CFAbsoluteTime = 0.05
+  /// A burst is given this long to arrive before its first request is taken, so that its
+  /// middle is known.
+  private static let settle: DispatchTimeInterval = .milliseconds(8)
 
   private let lock = NSLock()
   private let workers = DispatchQueue(label: "skylab.images.cache", qos: .userInitiated, attributes: .concurrent)
 
-  // Newest last in both lists.
   private var unprobed: [Item] = []
   private var unfetched: [Item] = []
+  private var burst = 0
+  private var burstSize: [Int: Int] = [:]
+  private var lastSubmit: CFAbsoluteTime = 0
   private var probing = 0
   private var fetching: [Int64: CFAbsoluteTime] = [:]
 
@@ -73,7 +87,19 @@ final class SkylabImageScheduler: @unchecked Sendable {
       lock.unlock()
       return fetch({})
     }
-    unprobed.append(Item(id: id, request: request, cached: cached, fetch: fetch))
+    let now = CFAbsoluteTimeGetCurrent()
+    if now - lastSubmit > Self.burstGap {
+      burst += 1
+      // Sizes of bursts long gone are of no use.
+      if burstSize.count > 64 {
+        let live = Set(unprobed.map(\.burst)).union(unfetched.map(\.burst))
+        burstSize = burstSize.filter { live.contains($0.key) }
+      }
+    }
+    lastSubmit = now
+    let place = burstSize[burst, default: 0]
+    burstSize[burst] = place + 1
+    unprobed.append(Item(id: id, request: request, cached: cached, fetch: fetch, burst: burst, place: place))
     peakWaiting = max(peakWaiting, unprobed.count + unfetched.count)
     let startWorker = probing < Self.probes
     if startWorker {
@@ -81,8 +107,27 @@ final class SkylabImageScheduler: @unchecked Sendable {
     }
     lock.unlock()
     if startWorker {
-      workers.async { self.probe() }
+      workers.asyncAfter(deadline: .now() + Self.settle) { self.probe() }
     }
+  }
+
+  /// Takes the request to deal with next out of [list]: of the newest burst, the one nearest
+  /// its middle. The lock is held by the caller.
+  private func takeNext(_ list: inout [Item]) -> Item? {
+    guard let newest = list.map(\.burst).max() else {
+      return nil
+    }
+    let middle = Double(burstSize[newest, default: 1] - 1) / 2
+    var best: Int?
+    var bestDistance = Double.infinity
+    for (index, item) in list.enumerated() where item.burst == newest {
+      let distance = abs(Double(item.place) - middle)
+      if distance < bestDistance {
+        bestDistance = distance
+        best = index
+      }
+    }
+    return best.map { list.remove(at: $0) }
   }
 
   /// True when the request was still waiting: nothing was started for it and nothing will be.
@@ -140,7 +185,7 @@ final class SkylabImageScheduler: @unchecked Sendable {
     let cache = URLSessionManager.shared.session.configuration.urlCache
     while true {
       lock.lock()
-      guard let item = unprobed.popLast() else {
+      guard let item = takeNext(&unprobed) else {
         probing -= 1
         lock.unlock()
         return
@@ -166,7 +211,7 @@ final class SkylabImageScheduler: @unchecked Sendable {
   private func pump() {
     while true {
       lock.lock()
-      guard fetching.count < limit, let item = unfetched.popLast() else {
+      guard fetching.count < limit, let item = takeNext(&unfetched) else {
         lock.unlock()
         return
       }

@@ -12,6 +12,7 @@ import 'package:immich_mobile/data/db/main/table/remote/stack.drift.dart';
 import 'package:immich_mobile/domain/models/album/local_album.model.dart';
 import 'package:immich_mobile/domain/models/asset/base_asset.model.dart';
 import 'package:immich_mobile/domain/models/timeline.model.dart';
+import 'package:immich_mobile/domain/services/timeline.service.dart';
 import 'package:immich_mobile/infrastructure/repositories/timeline.repository.dart';
 import 'package:immich_mobile/skylab/perf/timeline_window.dart';
 import 'package:intl/date_symbol_data_local.dart';
@@ -157,6 +158,46 @@ void main() {
         }
         expect(pages, greaterThan(150));
       });
+    }
+
+    for (final groupBy in const [GroupAssetsBy.day, GroupAssetsBy.month]) {
+      test(
+        'Browse-only mode: upstream\'s timeline without the photographs of the device, by ${groupBy.name}',
+        () async {
+          final upstream = await TimelineRepository(ctx.db).main(owners, groupBy).assetSource(0, 100000);
+          final onServer = upstream.whereType<RemoteAsset>().toList();
+          expect(onServer.length, lessThan(upstream.length), reason: 'the library of this test has both');
+
+          final query = remoteOnlyTimeline(ctx.db, owners, groupBy, TimelineOrigin.main);
+          // Before the buckets are known: by position, as upstream.
+          expect((await query.assetSource(0, 100000)).map(_id), onServer.map(_id));
+          expect((await query.assetSource(40, 25)).map(_id), onServer.sublist(40, 65).map(_id));
+
+          final buckets = await query.bucketSource().first;
+          expect(buckets.fold<int>(0, (sum, bucket) => sum + bucket.assetCount), onServer.length);
+          // The days are upstream's days, less those that only the device has photographs of.
+          final days = <DateTime, int>{};
+          for (final bucket in (await TimelineRepository(
+            ctx.db,
+          ).main(owners, groupBy).bucketSource().first).cast<TimeBucket>()) {
+            days[bucket.date] = bucket.assetCount;
+          }
+          for (final bucket in buckets.cast<TimeBucket>()) {
+            expect(days.containsKey(bucket.date), isTrue, reason: '${bucket.date}');
+            expect(bucket.assetCount, lessThanOrEqualTo(days[bucket.date]!));
+          }
+          for (final count in const [1, 64, 1024]) {
+            for (var offset = 0; offset < onServer.length; offset += count == 1 ? 17 : count ~/ 2) {
+              final page = await query.assetSource(offset, count);
+              expect(
+                page,
+                onServer.sublist(offset, min(offset + count, onServer.length)),
+                reason: 'offset $offset, count $count',
+              );
+            }
+          }
+        },
+      );
     }
 
     test('a page is asked for with the window of its days', () async {

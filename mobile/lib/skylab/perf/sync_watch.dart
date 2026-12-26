@@ -91,8 +91,15 @@ class SyncStreamWatch {
     });
   }
 
-  /// Tells the main isolate that [changes] more changes are in the database.
-  static void progress(int changes) => _send(['batch', changes, received, peakWaiting]);
+  static int _reported = 0;
+
+  /// Tells the main isolate that [changes] more changes are in the database: with the bytes
+  /// received since the last time it was told, and the most that waited at once so far.
+  static void progress(int changes) {
+    final bytes = received - _reported;
+    _reported = received;
+    _send(['batch', changes, bytes, peakWaiting]);
+  }
 
   /// Tells the main isolate that a request was ended because too much was waiting.
   static void cut() => _send(const ['cut']);

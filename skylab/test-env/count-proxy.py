@@ -9,6 +9,7 @@ http://127.0.0.1:2290 instead of http://127.0.0.1:2283 and ask
 
     GET /__count          requests since the last call, by method and path
     GET /__count?keep=1   the same, without starting a new count
+    GET /__outage?seconds=20   the server cannot be reached for that long (connections are dropped)
 
 The answer also says how many requests were under way at once at most (`peakOpen`: sent, and
 their answer not yet complete), the most requests started within one second (`peakPerSecond`)
@@ -29,7 +30,7 @@ from collections import Counter
 ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 counts: Counter = Counter()
 per_second: Counter = Counter()
-gauge = {"open": 0, "peak": 0, "bytes": 0}
+gauge = {"open": 0, "peak": 0, "bytes": 0, "down_until": 0.0}
 
 
 async def pump(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
@@ -154,6 +155,17 @@ async def handle(client_reader: asyncio.StreamReader, client_writer: asyncio.Str
             for line in lines[1:]:
                 name, _, value = line.partition(":")
                 headers[name.strip().lower()] = value.strip()
+
+            if path.startswith("/__outage"):
+                # The server cannot be reached for so many seconds: connections are dropped.
+                seconds = float(path.partition("seconds=")[2] or "10")
+                gauge["down_until"] = time.monotonic() + seconds
+                client_writer.write(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\nok")
+                await client_writer.drain()
+                return
+            if time.monotonic() < gauge["down_until"] and not path.startswith("/__"):
+                counts["dropped during an outage"] += 1
+                return
 
             if path.startswith("/__count"):
                 body = json.dumps({

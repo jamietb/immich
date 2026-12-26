@@ -1,6 +1,8 @@
 // SL-003 / SL-004 / SL-005 – what the search screen holds besides upstream's own filter,
 // and the executor every search in the app runs through.
 
+import 'dart:async';
+
 import 'package:collection/collection.dart';
 import 'package:flutter/foundation.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
@@ -9,6 +11,7 @@ import 'package:immich_mobile/providers/api.provider.dart';
 import 'package:immich_mobile/providers/infrastructure/search.provider.dart';
 import 'package:immich_mobile/providers/user.provider.dart';
 import 'package:immich_mobile/skylab/partner_search/library_scope.provider.dart';
+import 'package:immich_mobile/skylab/perf/perf_monitor.dart';
 import 'package:immich_mobile/skylab/relevance/ranked_request.dart';
 import 'package:immich_mobile/skylab/relevance/ranked_search.service.dart';
 import 'package:immich_mobile/skylab/relevance/relevance_default.dart';
@@ -26,7 +29,18 @@ import 'package:immich_mobile/skylab/search/skylab_query.dart';
 final skylabRankedSearchServiceProvider = Provider<RankedSearchService?>((ref) {
   ref.watch(skylabAccountKeyProvider);
   final server = SmartSearchV4Api(ref.watch(apiServiceProvider).apiClient);
-  return RankedSearchService(server.fetch, count: server.count);
+  final service = RankedSearchService(server.fetch, count: server.count);
+  // SL-006: results read for a search are let go on a memory warning, and with the service.
+  PerfMonitor.instance.onMemoryShort.add(service.releaseResults);
+  // And once they are older than a search may be answered from again (they used to stay until
+  // the next search).
+  final expiry = Timer.periodic(const Duration(minutes: 1), (_) => service.releaseExpired());
+  ref.onDispose(() {
+    expiry.cancel();
+    PerfMonitor.instance.onMemoryShort.remove(service.releaseResults);
+    service.forget();
+  });
+  return service;
 });
 
 final skylabSearchExecutorProvider = Provider<SkylabSearchExecutor>(

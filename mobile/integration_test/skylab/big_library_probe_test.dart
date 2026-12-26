@@ -221,6 +221,7 @@ class _SyncAnswer {
   var receivedMb = 0;
   var peakWaitingMb = 0;
   var cuts = 0;
+  var _received = 0;
   ReceivePort? _port;
 
   void listen() {
@@ -234,7 +235,8 @@ class _SyncAnswer {
         cuts++;
       } else if (message is List && message.length >= 4 && message.first == 'batch') {
         changes += message[1] as int;
-        receivedMb = (message[2] as int) ~/ (1024 * 1024);
+        _received += message[2] as int;
+        receivedMb = _received ~/ (1024 * 1024);
         peakWaitingMb = (message[3] as int) ~/ (1024 * 1024);
       }
     });

@@ -23,7 +23,11 @@ import 'package:immich_mobile/data/db/util/datetime_clamp_type.dart';
 import 'package:immich_mobile/domain/models/asset/base_asset.model.dart';
 import 'package:immich_mobile/domain/models/timeline.model.dart';
 import 'package:immich_mobile/domain/services/timeline.service.dart';
+import 'package:immich_mobile/skylab/perf/bucket_date.dart';
+import 'package:immich_mobile/skylab/perf/perf_log.dart';
 import 'package:immich_mobile/skylab/perf/perf_switches.dart';
+import 'package:immich_mobile/skylab/perf/performance_settings.dart';
+import 'package:immich_mobile/skylab/perf/steady_watch.dart';
 
 /// The days a page lies in, as the database writes them ("2024-05-17"), and where the page
 /// starts among the assets of those days.
@@ -52,6 +56,7 @@ class TimelinePages {
   List<int> _ends = const [];
 
   List<Bucket> remember(List<Bucket> buckets) {
+    PerfLog.instance.mark('timeline.buckets');
     if (buckets.every((bucket) => bucket is TimeBucket)) {
       _buckets = buckets.cast<TimeBucket>();
       var total = 0;
@@ -103,9 +108,14 @@ class TimelinePages {
       '${year.toString().padLeft(4, '0')}-${month.toString().padLeft(2, '0')}-${day.toString().padLeft(2, '0')}';
 }
 
-/// [upstream]'s main timeline, with pages read from the days they lie in.
+/// [upstream]'s main timeline, with pages read from the days they lie in. In Browse-only mode
+/// it is the library on the server alone: the photographs of the device are not looked at.
 TimelineQuery skylabWindowedTimeline(Drift db, List<String> userIds, GroupAssetsBy groupBy, TimelineQuery upstream) {
-  if (!PerfSwitches.windowedPages || (groupBy != GroupAssetsBy.day && groupBy != GroupAssetsBy.month)) {
+  final byDate = groupBy == GroupAssetsBy.day || groupBy == GroupAssetsBy.month;
+  if (byDate && PerformanceSettingsHolder.instance.now.browseOnly) {
+    return remoteOnlyTimeline(db, userIds, groupBy, upstream.origin);
+  }
+  if (!PerfSwitches.windowedPages || !byDate) {
     return upstream;
   }
   final pages = TimelinePages(groupBy);
@@ -119,8 +129,80 @@ TimelineQuery skylabWindowedTimeline(Drift db, List<String> userIds, GroupAssets
   );
 }
 
-/// [count] assets of the main timeline of [userIds] from [window].
-Future<List<BaseAsset>> mainTimelinePage(Drift db, List<String> userIds, PageWindow window, int count) {
+/// Every day there is: the window of a page before the buckets are known.
+const _allDays = PageWindow(from: '0000-00-00', to: '9999-99-99', offset: 0);
+
+/// The main timeline of [userIds] from what the server holds, without the photographs of the
+/// device: the buckets and pages of upstream's statements with their second half left out.
+/// Its queries read two tables, so hashing and the sync of the device's library (which
+/// write to others) never make it read again.
+TimelineQuery remoteOnlyTimeline(Drift db, List<String> userIds, GroupAssetsBy groupBy, TimelineOrigin origin) {
+  final pages = TimelinePages(groupBy);
+  return (
+    bucketSource: () => steadyStream(
+      changes: db.tableUpdates(TableUpdateQuery.onAllTables([db.remoteAssetEntity, db.stackEntity])),
+      fetch: () => remoteOnlyBuckets(db, userIds, groupBy),
+      name: 'timeline.buckets.remote',
+    ).map(pages.remember),
+    assetSource: (offset, count) {
+      final window = pages.of(offset, count);
+      return mainTimelinePage(
+        db,
+        userIds,
+        window ?? PageWindow(from: _allDays.from, to: _allDays.to, offset: offset),
+        count,
+        withDevice: false,
+      );
+    },
+    origin: origin,
+  );
+}
+
+/// As upstream's `mergedBucket`, the server's assets only.
+Future<List<Bucket>> remoteOnlyBuckets(Drift db, List<String> userIds, GroupAssetsBy groupBy) {
+  if (userIds.isEmpty) {
+    return Future.value(const []);
+  }
+  final owners = [for (var i = 0; i < userIds.length; i++) '?${i + 1}'].join(', ');
+  final bucket = groupBy == GroupAssetsBy.month ? "STRFTIME('%Y-%m', rae.group_date)" : 'rae.group_date';
+  return db
+      .customSelect(
+        '''
+SELECT COUNT(*) AS asset_count, $bucket AS bucket_date
+FROM remote_asset_entity rae
+LEFT JOIN stack_entity se ON rae.stack_id = se.id
+WHERE rae.deleted_at IS NULL
+	AND rae.visibility = 0
+	AND rae.owner_id IN ($owners)
+	AND rae.group_date IS NOT NULL
+	AND (rae.stack_id IS NULL OR rae.id = se.primary_asset_id)
+GROUP BY bucket_date
+ORDER BY bucket_date DESC
+''',
+        variables: [for (final id in userIds) Variable<String>(id)],
+        readsFrom: {db.remoteAssetEntity, db.stackEntity},
+      )
+      .map<Bucket>(
+        (row) => TimeBucket(date: _date(row.read<String>('bucket_date')), assetCount: row.read<int>('asset_count')),
+      )
+      .get();
+}
+
+/// "2024-05-17" or "2024-05" as the local day upstream's own parsing gives.
+DateTime _date(String text) => skylabBucketDate(text, () {
+  final parts = text.split('-');
+  return DateTime(int.parse(parts[0]), int.parse(parts[1]), parts.length > 2 ? int.parse(parts[2]) : 1);
+});
+
+/// [count] assets of the main timeline of [userIds] from [window]. Without [withDevice] the
+/// photographs of the device that are not on the server are left out.
+Future<List<BaseAsset>> mainTimelinePage(
+  Drift db,
+  List<String> userIds,
+  PageWindow window,
+  int count, {
+  bool withDevice = true,
+}) {
   if (userIds.isEmpty) {
     return Future.value(const []);
   }
@@ -144,6 +226,7 @@ WHERE rae.deleted_at IS NULL
 	AND rae.group_date IS NOT NULL
 	AND rae.group_date >= ?1 AND rae.group_date <= ?2
 	AND (rae.stack_id IS NULL OR rae.id = se.primary_asset_id)
+${withDevice ? '''
 
 UNION ALL
 
@@ -168,6 +251,7 @@ AND NOT EXISTS (
 )
 AND lae.group_date IS NOT NULL
 AND lae.group_date >= ?1 AND lae.group_date <= ?2
+''' : ''}
 ORDER BY group_date DESC, created_at DESC
 LIMIT ?3 OFFSET ?4
 ''',
@@ -180,10 +264,9 @@ LIMIT ?3 OFFSET ?4
         ],
         readsFrom: {
           db.remoteAssetEntity,
-          db.localAssetEntity,
           db.stackEntity,
-          db.localAlbumAssetEntity,
-          db.localAlbumEntity,
+          db.localAssetEntity,
+          if (withDevice) ...[db.localAlbumAssetEntity, db.localAlbumEntity],
         },
       )
       .map(_asset)

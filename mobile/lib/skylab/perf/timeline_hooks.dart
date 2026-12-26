@@ -8,6 +8,7 @@ import 'package:immich_mobile/skylab/perf/perf_log.dart';
 import 'package:immich_mobile/skylab/perf/perf_switches.dart';
 import 'package:immich_mobile/skylab/perf/steady_watch.dart';
 
+export 'package:immich_mobile/skylab/perf/bucket_date.dart' show skylabBucketDate;
 export 'package:immich_mobile/skylab/perf/timeline_window.dart' show skylabWindowedTimeline;
 
 extension SkylabWatch<T> on Selectable<T> {
@@ -26,27 +27,14 @@ List<TableInfo> skylabMainTimelineTables(Drift db) => [
   db.localAlbumEntity,
 ];
 
-final _bucketDates = <String, DateTime>{};
-
-/// The date of a bucket ("2024-05-17" or "2024-05"), parsed once. Upstream builds a date
-/// format and parses with it for every bucket of every reload of every timeline: several
-/// thousand times per reload in a large library, on the thread that draws.
-DateTime skylabBucketDate(String text, DateTime Function() parse) {
-  if (!PerfSwitches.bucketDateCache) {
-    return parse();
-  }
-  final known = _bucketDates[text];
-  if (known != null) {
-    return known;
-  }
-  if (_bucketDates.length >= 50000) {
-    _bucketDates.clear();
-  }
-  return _bucketDates[text] = parse();
-}
-
 /// [source], with the time of every page it loads noted for the diagnostics.
 TimelineAssetSource skylabTimedAssets(TimelineAssetSource source, TimelineOrigin origin) {
   final name = origin == TimelineOrigin.main ? 'timeline.page' : 'timeline.page.other';
-  return (int index, int count) => PerfLog.instance.measure<List<BaseAsset>>(name, () => source(index, count));
+  return (int index, int count) async {
+    final page = await PerfLog.instance.measure<List<BaseAsset>>(name, () => source(index, count));
+    if (origin == TimelineOrigin.main) {
+      PerfLog.instance.mark('timeline.page');
+    }
+    return page;
+  };
 }

@@ -2,11 +2,13 @@ import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:immich_mobile/domain/utils/background_sync.dart';
 import 'package:immich_mobile/providers/backup/backup.provider.dart';
 import 'package:immich_mobile/providers/sync_status.provider.dart';
+import 'package:immich_mobile/skylab/perf/sync_manager.dart';
 
 final backgroundSyncProvider = Provider<BackgroundSyncManager>((ref) {
   final syncStatusNotifier = ref.read(syncStatusProvider.notifier);
 
-  final manager = BackgroundSyncManager(
+  // SKYLAB(SL-006): Browse-only mode leaves the device's photo library alone; a failed sync is tried again
+  final manager = SkylabSyncManager(
     onRemoteSyncStart: () {
       syncStatusNotifier.startRemoteSync();
       // ignore: dispose-provided-instances
@@ -34,6 +36,6 @@ final backgroundSyncProvider = Provider<BackgroundSyncManager>((ref) {
     onCloudIdSyncComplete: syncStatusNotifier.completeCloudIdSync,
     onCloudIdSyncError: syncStatusNotifier.errorCloudIdSync,
   );
-  ref.onDispose(manager.cancel);
+  ref.onDispose(manager.dispose);
   return manager;
 });

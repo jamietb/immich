@@ -4,6 +4,7 @@
 //
 // Values come from --dart-define-from-file (see skylab/test-env/e2e-defines.py).
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
@@ -18,7 +19,6 @@ import 'package:immich_mobile/constants/enums.dart';
 import 'package:immich_mobile/data/store.dart';
 import 'package:immich_mobile/domain/models/store.model.dart';
 import 'package:immich_mobile/domain/services/log.service.dart';
-import 'package:immich_mobile/domain/utils/background_sync.dart';
 // ignore: library_prefixes
 import 'package:immich_mobile/entities/store.entity.dart' as dbStore;
 import 'package:immich_mobile/infrastructure/repositories/network.repository.dart';
@@ -27,6 +27,8 @@ import 'package:immich_mobile/main.dart' as app;
 import 'package:immich_mobile/providers/background_sync.provider.dart';
 import 'package:immich_mobile/providers/gallery_permission.provider.dart';
 import 'package:immich_mobile/services/api.service.dart';
+import 'package:immich_mobile/skylab/perf/perf_monitor.dart';
+import 'package:immich_mobile/skylab/perf/sync_manager.dart';
 import 'package:immich_mobile/utils/bootstrap.dart';
 import 'package:immich_mobile/wm_executor.dart';
 import 'package:immich_ui/immich_ui.dart';
@@ -159,18 +161,26 @@ class _NoPromptGalleryPermission extends GalleryPermissionNotifier {
 
 /// Syncs with the server as usual but leaves the device's photo library alone. The local
 /// photo sync raises a full-screen system prompt on first run, which stops the app drawing.
-class _ServerOnlySync extends BackgroundSyncManager {
-  @override
-  Future<void> syncLocal({bool full = false}) async {}
+///
+/// It is the app's own manager (SL-006) with upstream's work on the device replaced by a note
+/// that it was asked for: what Browse-only mode keeps from running is seen in [deviceCalls].
+class ServerOnlySync extends SkylabSyncManager {
+  final List<String> deviceCalls = [];
 
   @override
-  Future<void> hashAssets() async {}
+  Future<bool> upstreamSyncLocal({bool full = false}) async {
+    deviceCalls.add(full ? 'local-full' : 'local');
+    return true;
+  }
 
   @override
-  Future<void> syncLinkedAlbum() async {}
+  Future<void> upstreamHashAssets() async => deviceCalls.add('hash');
 
   @override
-  Future<void> syncCloudIds() async {}
+  Future<void> upstreamSyncLinkedAlbum() async => deviceCalls.add('linked-albums');
+
+  @override
+  Future<void> upstreamSyncCloudIds() async => deviceCalls.add('cloud-ids');
 }
 
 /// Starts the real app, signed out, like `ImmichTestHelper.loadApp`. [overrides] are for
@@ -183,6 +193,8 @@ Future<void> loadApp(WidgetTester tester, {List<Override> overrides = const [], 
   // `Store` (a value that is read once per isolate) then points at a store that the previous
   // task closed: every sync after the first one fails for want of a server address.
   await workerManagerPatch.init(dynamicSpawning: true, isolatesCount: max(Platform.numberOfProcessors - 1, 5));
+  // As `main()` does (SL-006): memory, frames, and the budgets the performance settings turn into.
+  unawaited(PerfMonitor.instance.start());
   final (dataController, apiService) = await Bootstrap.initDomain();
   if (!keepSession) {
     await dbStore.Store.clear();
@@ -204,8 +216,8 @@ Future<void> loadApp(WidgetTester tester, {List<Override> overrides = const [], 
           (ref) => _NoPromptGalleryPermission(ref.watch(galleryPermissionServiceProvider)),
         ),
         backgroundSyncProvider.overrideWith((ref) {
-          final manager = _ServerOnlySync();
-          ref.onDispose(manager.cancel);
+          final manager = ServerOnlySync();
+          ref.onDispose(manager.dispose);
           return manager;
         }),
         ...overrides,
