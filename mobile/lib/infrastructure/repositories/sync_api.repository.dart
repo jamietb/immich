@@ -8,6 +8,7 @@ import 'package:immich_mobile/domain/models/sync_event.model.dart';
 import 'package:immich_mobile/infrastructure/repositories/network.repository.dart';
 import 'package:immich_mobile/models/server_info/server_version.model.dart';
 import 'package:immich_mobile/services/api.service.dart';
+import 'package:immich_mobile/skylab/perf/sync_watch.dart';
 import 'package:logging/logging.dart';
 import 'package:openapi/api.dart';
 
@@ -38,7 +39,10 @@ class SyncApiRepository {
 
     final headers = {'Content-Type': 'application/json', 'Accept': 'application/jsonlines+json'};
 
-    final request = http.AbortableRequest('POST', Uri.parse(endpoint), abortTrigger: abortSignal);
+    // SKYLAB(SL-006): iOS hands over the answer as fast as the network delivers it, worked through or not.
+    // What waits in memory is counted; past a limit the request ends and the next one continues after it.
+    final watch = SyncStreamWatch(abortSignal: abortSignal);
+    final request = http.AbortableRequest('POST', Uri.parse(endpoint), abortTrigger: watch.abortTrigger);
     request.headers.addAll(headers);
     request.body = jsonEncode(
       SyncStreamDto(
@@ -90,7 +94,7 @@ class SyncApiRepository {
         throw ApiException(response.statusCode, 'Failed to get sync stream: $errorBody');
       }
 
-      await for (final chunk in response.stream.transform(utf8.decoder)) {
+      await for (final chunk in watch.watch(response.stream).transform(utf8.decoder)) {
         if (shouldAbort) {
           break;
         }
@@ -105,14 +109,39 @@ class SyncApiRepository {
         }
 
         await onData(_parseLines(lines), abort, reset);
+        SyncStreamWatch.progress(lines.length); // SKYLAB(SL-006)
         lines.clear();
       }
 
       if (lines.isNotEmpty && !shouldAbort) {
         await onData(_parseLines(lines), abort, reset);
+        SyncStreamWatch.progress(lines.length); // SKYLAB(SL-006)
+        lines.clear(); // SKYLAB(SL-006)
       }
     } catch (error, stack) {
-      return Future.error(error, stack);
+      // SKYLAB(SL-006): an end the watch made is not a failure
+      if (!watch.cutShort || shouldAbort) {
+        return Future.error(error, stack);
+      }
+    }
+    // SKYLAB(SL-006): what arrived whole is worked through and acknowledged; the rest comes with the next request
+    if (watch.cutShort && !shouldAbort) {
+      if (lines.isNotEmpty) {
+        await onData(_parseLines(lines), abort, reset);
+        SyncStreamWatch.progress(lines.length);
+      }
+      SyncStreamWatch.cut();
+      _logger.info("Sync stream ended early to bound memory, continuing with the next request");
+      if (!shouldAbort) {
+        return streamChanges(
+          onData,
+          serverVersion: serverVersion,
+          onReset: onReset,
+          batchSize: batchSize,
+          httpClient: httpClient,
+          abortSignal: abortSignal,
+        );
+      }
     }
     stopwatch.stop();
     _logger.info("Remote Sync completed in ${stopwatch.elapsed.inMilliseconds}ms");

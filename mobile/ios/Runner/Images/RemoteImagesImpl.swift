@@ -49,14 +49,29 @@ class RemoteImageApiImpl: NSObject, RemoteImageApi {
     urlRequest.cachePolicy = .returnCacheDataElseLoad
 
     let request = RemoteImageRequest(id: requestId, completion: completion)
-
-    let task = URLSessionManager.shared.session.dataTask(with: urlRequest) { data, response, error in
-      Self.handleCompletion(request: request, encoded: preferEncoded, width: width, height: height, data: data, response: response, error: error)
-    }
-
-    request.task = task
     Self.registry.add(requestId: requestId, request: request)
-    task.resume()
+
+    // SKYLAB(SL-006): a thumbnail of the grid comes from the disk cache without a request, or waits its
+    // turn (newest first, a few at a time); anything else starts at once, as before
+    SkylabImageScheduler.shared.submit(
+      id: requestId,
+      request: urlRequest,
+      thumbnail: width != nil && height != nil,
+      cached: { data, response in
+        Self.handleCompletion(request: request, encoded: preferEncoded, width: width, height: height, data: data, response: response, error: nil)
+      },
+      fetch: { done in
+        let task = URLSessionManager.shared.session.dataTask(with: urlRequest) { data, response, error in
+          done()
+          Self.handleCompletion(request: request, encoded: preferEncoded, width: width, height: height, data: data, response: response, error: error)
+        }
+        request.task = task
+        if request.isCancelled {
+          task.cancel()
+        }
+        task.resume()
+      }
+    )
   }
 
   private static func handleCompletion(request: RemoteImageRequest, encoded: Bool, width: Int64?, height: Int64?, data: Data?, response: URLResponse?, error: Error?) {
@@ -224,7 +239,13 @@ class RemoteImageApiImpl: NSObject, RemoteImageApi {
   }
 
   func cancelRequest(requestId: Int64) {
-    Self.registry.remove(requestId: requestId)?.cancel()
+    // SKYLAB(SL-006): a request that was still waiting was never sent: it is answered here
+    let waiting = SkylabImageScheduler.shared.withdraw(id: requestId)
+    let request = Self.registry.remove(requestId: requestId)
+    request?.cancel()
+    if waiting {
+      request?.completion(ImageProcessing.cancelledResult)
+    }
   }
 
   func releaseHeldImage() {

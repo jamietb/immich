@@ -34,6 +34,8 @@ import native_video_player
     NetworkApiSetup.setUp(binaryMessenger: messenger, api: NetworkApiImpl())
     // SKYLAB(SL-003): file picker for importing smart collections
     SkylabFilesApi.register(messenger: messenger)
+    // SKYLAB(SL-006): memory, storage and the thumbnail scheduler's counts, for diagnostics and budgets
+    SkylabDiagnosticsApi.register(messenger: messenger)
   }
 
   public static func cancelPlugins(with engine: FlutterEngine) {
