@@ -411,6 +411,8 @@ Future<List<DiagnosticsSection>> gatherDiagnostics(WidgetRef ref, Translations t
   sections.add(
     DiagnosticsSection(t.skylab_perf_sec_frames, [
       (t.skylab_perf_f_frames, '${frames.frames}'),
+      (t.skylab_perf_f_busy, t.skylab_perf_f_busy_value(count: frames.busy, longest: frames.worstBusyMs)),
+      (t.skylab_perf_f_timed, '${frames.timed}'),
       (t.skylab_perf_f_slow, '${frames.slow}'),
       (t.skylab_perf_f_very_slow, '${frames.verySlow}'),
       (t.skylab_perf_f_frozen, '${frames.frozen}'),

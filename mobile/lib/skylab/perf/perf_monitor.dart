@@ -17,6 +17,7 @@
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:developer' as developer;
 import 'dart:io';
 
 import 'package:flutter/scheduler.dart';
@@ -78,8 +79,19 @@ class PreviousSession {
 }
 
 /// Frames since the app started.
+///
+/// Counted twice over. The app counts every frame it builds and how long its own thread took
+/// ([frames], [busy], [worstBusyMs]). The engine reports, a little later and in batches, how
+/// long each frame took from start to end including the drawing thread ([timed] and the rest).
 class FrameCounts {
   int frames = 0;
+
+  /// Frames whose building and laying out alone took longer than 16.7 ms.
+  int busy = 0;
+  int worstBusyMs = 0;
+
+  /// Frames the engine has reported on.
+  int timed = 0;
 
   /// Longer than one refresh of a 60 Hz screen (16.7 ms) from start to end.
   int slow = 0;
@@ -100,6 +112,9 @@ class FrameCounts {
 
   Map<String, Object?> toJson() => {
     'frames': frames,
+    'busy': busy,
+    'worstBusyMs': worstBusyMs,
+    'timed': timed,
     'slow': slow,
     'verySlow': verySlow,
     'frozen': frozen,
@@ -179,7 +194,9 @@ class PerfMonitor with WidgetsBindingObserver {
     this.build = build;
     try {
       final binding = WidgetsBinding.instance..addObserver(this);
-      SchedulerBinding.instance.addTimingsCallback(_frames);
+      SchedulerBinding.instance
+        ..addTimingsCallback(_frames)
+        ..addPersistentFrameCallback(_frameBuilt);
       PerfLog.instance.event('app.dart_started');
       unawaited(binding.waitUntilFirstFrameRasterized.then((_) => PerfLog.instance.mark('app.first_frame')));
       _startBeat();
@@ -316,13 +333,29 @@ class PerfMonitor with WidgetsBindingObserver {
 
   var _thumbnailSeen = false;
 
-  void _frames(List<FrameTiming> timings) {
+  /// Runs at the end of every frame the app builds, after building, laying out and painting.
+  /// It asks for no frame itself.
+  void _frameBuilt(Duration _) {
+    frames.frames++;
     if (!_thumbnailSeen && PaintingBinding.instance.imageCache.liveImageCount > 0) {
       _thumbnailSeen = PerfLog.instance.mark('thumbnail.first') || true;
     }
+    // From the moment the engine began the frame to now, on the app's own thread.
+    final began = SchedulerBinding.instance.currentSystemFrameTimeStamp.inMicroseconds;
+    final took = developer.Timeline.now - began;
+    if (took > 16700 && took < 60000000) {
+      frames.busy++;
+      final milliseconds = took ~/ 1000;
+      if (milliseconds > frames.worstBusyMs) {
+        frames.worstBusyMs = milliseconds;
+      }
+    }
+  }
+
+  void _frames(List<FrameTiming> timings) {
     for (final timing in timings) {
       final total = timing.totalSpan.inMilliseconds;
-      frames.frames++;
+      frames.timed++;
       if (timing.totalSpan.inMicroseconds > 16700) {
         frames.slow++;
       }

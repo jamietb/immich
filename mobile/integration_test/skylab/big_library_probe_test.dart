@@ -21,8 +21,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
-import 'dart:ui' show IsolateNameServer;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
@@ -214,38 +212,16 @@ Future<String> _scrollFrames(WidgetTester tester, Future<void> Function() scroll
       'over_16ms=${ui.where((t) => t > 16667).length} over_100ms=${ui.where((t) => t > 100000).length} frames=${ui.length}';
 }
 
-/// What the sync isolate says about its answer (SL-006 builds only): megabytes received, the
-/// most that waited in memory at once, and how often a request was ended to bound it.
-class _SyncAnswer {
-  var changes = 0;
-  var receivedMb = 0;
-  var peakWaitingMb = 0;
-  var cuts = 0;
-  var _received = 0;
-  ReceivePort? _port;
-
-  void listen() {
-    if (IsolateNameServer.lookupPortByName('skylab.sync.progress') != null) {
-      return;
-    }
-    final port = _port = ReceivePort();
-    IsolateNameServer.registerPortWithName(port.sendPort, 'skylab.sync.progress');
-    port.listen((message) {
-      if (message is List && message.isNotEmpty && message.first == 'cut') {
-        cuts++;
-      } else if (message is List && message.length >= 4 && message.first == 'batch') {
-        changes += message[1] as int;
-        _received += message[2] as int;
-        receivedMb = _received ~/ (1024 * 1024);
-        peakWaitingMb = (message[3] as int) ~/ (1024 * 1024);
-      }
-    });
+/// What the app's own sync manager says about the answer of the sync (SL-006 builds; read
+/// without naming its class, so that this file also runs on a checkout that has none).
+String _syncAnswer(ProviderContainer container) {
+  try {
+    final dynamic health = (container.read(backgroundSyncProvider) as dynamic).health.value;
+    return 'changes=${health.changes} received=${(health.receivedBytes as int) ~/ (1024 * 1024)}MB '
+        'most_waiting=${(health.mostWaitingBytes as int) ~/ (1024 * 1024)}MB requests_ended_early=${health.requestsEndedEarly}';
+  } on Object {
+    return 'not reported';
   }
-
-  @override
-  String toString() => _port == null
-      ? 'not reported'
-      : 'changes=$changes received=${receivedMb}MB most_waiting=${peakWaitingMb}MB requests_ended_early=$cuts';
 }
 
 void main() async {
@@ -253,7 +229,6 @@ void main() async {
 
   var reloads = 0;
   EventStream.shared.listen<TimelineReloadEvent>((_) => reloads++);
-  final answer = _SyncAnswer()..listen();
 
   if (_has('first')) {
     testWidgets('first sign-in and first sync of the whole library', semanticsEnabled: false, (tester) async {
@@ -313,7 +288,7 @@ void main() async {
       unawaited(sync.whenComplete(() => done = true));
       await frames.until(() => done, seconds: 3600, each: sample);
       _report('first.sync_finished_ms', watch.elapsedMilliseconds);
-      _report('first.sync_answer', answer);
+      _report('first.sync_answer', _syncAnswer(container));
       // A copy of the app's database for looking at its queries on the Mac.
       final copyTo = _setting('SKYLAB_BIG_COPY_DB');
       if (copyTo.isNotEmpty) {

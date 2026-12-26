@@ -50,6 +50,7 @@ class SyncHealth {
     this.receivedBytes = 0,
     this.requestsEndedEarly = 0,
     this.restartedStalled = 0,
+    this.mostWaitingBytes = 0,
   });
 
   final SyncPhase phase;
@@ -73,6 +74,9 @@ class SyncHealth {
   /// Syncs ended and started again because they reported nothing for too long.
   final int restartedStalled;
 
+  /// The most of a server's answer that waited in memory at once, since the app started.
+  final int mostWaitingBytes;
+
   SyncHealth copyWith({
     SyncPhase? phase,
     DateTime? startedAt,
@@ -84,6 +88,7 @@ class SyncHealth {
     int? receivedBytes,
     int? requestsEndedEarly,
     int? restartedStalled,
+    int? mostWaitingBytes,
   }) => SyncHealth(
     phase: phase ?? this.phase,
     startedAt: startedAt ?? this.startedAt,
@@ -95,6 +100,7 @@ class SyncHealth {
     receivedBytes: receivedBytes ?? this.receivedBytes,
     requestsEndedEarly: requestsEndedEarly ?? this.requestsEndedEarly,
     restartedStalled: restartedStalled ?? this.restartedStalled,
+    mostWaitingBytes: mostWaitingBytes ?? this.mostWaitingBytes,
   );
 }
 
@@ -380,6 +386,7 @@ class SkylabSyncManager extends BackgroundSyncManager {
       health.value = health.value.copyWith(
         changes: health.value.changes + changes,
         receivedBytes: health.value.receivedBytes + (message[2] as int),
+        mostWaitingBytes: message[3] as int > health.value.mostWaitingBytes ? message[3] as int : null,
       );
     }
   }

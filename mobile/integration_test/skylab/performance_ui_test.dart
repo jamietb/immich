@@ -85,6 +85,7 @@ void main() async {
       // The monitor runs, and knows the device.
       await waitFor(tester, () => PerfMonitor.instance.memory.value != null, 'a reading of the memory');
       expect(PerfMonitor.instance.memory.value!.footprintMb, greaterThan(50));
+      expect(PerfMonitor.instance.frames.frames, greaterThan(10), reason: 'frames are counted');
       expect('${PerfMonitor.instance.device?['model']}', contains('simulator'));
       print('SKYLAB_PERF marks: ${PerfLog.instance.marks}');
       // (The first frame is not marked here: a test binding holds it back.)
