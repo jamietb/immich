@@ -17,6 +17,7 @@ import 'package:immich_mobile/models/search/search_filter.model.dart';
 import 'package:immich_mobile/providers/infrastructure/timeline.provider.dart';
 import 'package:immich_mobile/skylab/partner_search/library_scope.model.dart';
 import 'package:immich_mobile/skylab/partner_search/library_scope.provider.dart';
+import 'package:immich_mobile/skylab/perf/performance.provider.dart';
 import 'package:immich_mobile/skylab/search/advanced_criteria.dart';
 import 'package:immich_mobile/skylab/search/local_search.dart';
 import 'package:immich_mobile/skylab/search/search.providers.dart';
@@ -75,6 +76,9 @@ TimelineService _fromDatabase(
 
 /// The main timeline under the app-wide choice, or null to use upstream's own.
 TimelineService? skylabMainTimeline(Ref ref) {
+  // SL-006: Browse-only mode changes what the main timeline is read from (the server's library
+  // alone); the timeline is built again when the mode is turned on or off.
+  ref.watch(skylabBrowseOnlyProvider);
   // With all libraries shown this must rebuild upstream's timeline exactly when upstream would,
   // and never because the partner list changed: at sign-out the database is emptied under the
   // timeline, and a timeline created at that moment asks for assets that are gone.

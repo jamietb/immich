@@ -27,6 +27,7 @@ import 'package:immich_mobile/providers/infrastructure/timeline.provider.dart';
 import 'package:immich_mobile/providers/system_occlusions.provider.dart';
 import 'package:immich_mobile/providers/timeline/multiselect.provider.dart';
 import 'package:immich_mobile/routing/app_navigation_observer.dart';
+import 'package:immich_mobile/skylab/perf/timeline_widget_hooks.dart';
 import 'package:immich_mobile/utils/debounce.dart';
 import 'package:immich_mobile/widgets/common/immich_sliver_app_bar.dart';
 import 'package:immich_mobile/widgets/common/selection_sliver_app_bar.dart';
@@ -449,7 +450,9 @@ class _SliverTimelineState extends ConsumerState<_SliverTimeline> with WidgetsBi
                       final grid = CustomScrollView(
                         primary: true,
                         physics: physics,
-                        scrollCacheExtent: .pixels(maxHeight * 2),
+                        // SKYLAB(SL-006): how far ahead rows are built follows the performance settings
+                        // (upstream: two screens above and below, whatever a screen holds)
+                        scrollCacheExtent: .pixels(maxHeight * skylabPrefetchScreens(ref, maxHeight)),
                         slivers: [
                           if (isSelectionMode)
                             const SelectionSliverAppBar()

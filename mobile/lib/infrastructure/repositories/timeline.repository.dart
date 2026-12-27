@@ -12,6 +12,7 @@ import 'package:immich_mobile/domain/models/timeline.model.dart';
 import 'package:immich_mobile/domain/services/timeline.service.dart';
 import 'package:immich_mobile/infrastructure/repositories/map.repository.dart';
 import 'package:immich_mobile/infrastructure/repositories/timeline.repository.drift.dart';
+import 'package:immich_mobile/skylab/perf/timeline_hooks.dart';
 import 'package:intl/intl.dart';
 import 'package:stream_transform/stream_transform.dart';
 
@@ -33,21 +34,27 @@ class TimelineRepository extends DatabaseAccessor<Drift> with $TimelineRepositor
         .map((users) => users..add(userId));
   }
 
-  TimelineQuery main(List<String> userIds, GroupAssetsBy groupBy) => (
+  // SKYLAB(SL-006): a page is read from the days it lies in; with partners in the timeline upstream's
+  // statement sorts the whole library for every page (skylab/perf/timeline_window.dart)
+  TimelineQuery main(List<String> userIds, GroupAssetsBy groupBy) => skylabWindowedTimeline(_db, userIds, groupBy, (
     bucketSource: () => _watchMainBucket(userIds, groupBy: groupBy),
     assetSource: (offset, count) => _getMainBucketAssets(userIds, offset: offset, count: count),
     origin: TimelineOrigin.main,
-  );
+  ));
 
   Stream<List<Bucket>> _watchMainBucket(List<String> userIds, {GroupAssetsBy groupBy = GroupAssetsBy.day}) {
     if (groupBy == GroupAssetsBy.none || groupBy == GroupAssetsBy.auto) {
       throw UnsupportedError("$groupBy is not supported for watchMainBucket");
     }
 
-    return _db.mergedAssetDrift.mergedBucket(userIds: userIds, groupBy: groupBy.index).map((row) {
-      final date = row.bucketDate!.truncateDate(groupBy);
-      return TimeBucket(date: date, assetCount: row.assetCount);
-    }).watch();
+    // SKYLAB(SL-006): a query that a sync cannot keep restarting (drift's watch() starts again at every commit)
+    return _db.mergedAssetDrift
+        .mergedBucket(userIds: userIds, groupBy: groupBy.index)
+        .map((row) {
+          final date = row.bucketDate!.truncateDate(groupBy);
+          return TimeBucket(date: date, assetCount: row.assetCount);
+        })
+        .skylabWatch(_db, tables: skylabMainTimelineTables(_db), name: 'timeline.buckets');
   }
 
   Future<List<BaseAsset>> _getMainBucketAssets(List<String> userIds, {required int offset, required int count}) {
@@ -748,6 +755,7 @@ extension on String {
       GroupAssetsBy.month => "y-M",
       GroupAssetsBy.none => throw ArgumentError("GroupAssetsBy.none is not supported for date formatting"),
     };
-    return DateFormat(format, 'en').parse(this);
+    // SKYLAB(SL-006): a day is parsed once, not for every bucket of every reload
+    return skylabBucketDate(this, () => DateFormat(format, 'en').parse(this));
   }
 }

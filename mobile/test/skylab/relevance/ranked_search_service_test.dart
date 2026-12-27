@@ -227,6 +227,38 @@ void main() {
       expect(server.counts, 2);
     });
 
+    test('results that were read are let go after their time, or at once when memory is short (SL-006)', () async {
+      final server = FakeRankingServer.typical();
+      var now = DateTime(2026, 12, 26, 10);
+      final service = RankedSearchService(server.fetch, count: server.count, now: () => now);
+
+      await search(service, server);
+      final first = server.requests.length;
+      await search(service, server);
+      expect(server.requests.length, first, reason: 'the same search again is answered from what was read');
+
+      // Within their time they stay; the owner of the service asks now and then.
+      now = now.add(const Duration(minutes: 2));
+      service.releaseExpired();
+      await search(service, server);
+      expect(server.requests.length, first);
+
+      // After it they go, without a new search having to push them out.
+      now = now.add(const Duration(minutes: 2));
+      service.releaseExpired();
+      await search(service, server);
+      final second = server.requests.length;
+      expect(second, greaterThan(first), reason: 'read again from the server');
+      // What was found out about the library is kept: fewer requests than the very first search.
+      expect(second - first, lessThan(first));
+
+      // A memory warning lets the results go at once; what was measured of the library stays,
+      // so reading them again costs no more than before.
+      service.releaseResults();
+      await search(service, server);
+      expect(server.requests.length - second, inInclusiveRange(1, second - first));
+    });
+
     test('nothing stands out: no results, said why, and the closest are handed back apart', () async {
       final server = FakeRankingServer.of(relevant: const [], unrelated: Distances.bell(1500));
       final result = await search(

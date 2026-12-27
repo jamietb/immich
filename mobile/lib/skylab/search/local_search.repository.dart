@@ -13,6 +13,7 @@ import 'package:immich_mobile/data/db/main/table/remote/asset.dart';
 import 'package:immich_mobile/domain/models/asset/base_asset.model.dart';
 import 'package:immich_mobile/domain/models/timeline.model.dart';
 import 'package:immich_mobile/domain/services/timeline.service.dart';
+import 'package:immich_mobile/skylab/perf/steady_watch.dart';
 import 'package:immich_mobile/skylab/search/local_search.dart';
 import 'package:immich_mobile/skylab/search/local_search.sql.dart';
 import 'package:immich_mobile/skylab/search/skylab_query.dart';
@@ -175,12 +176,18 @@ class DriftLocalAssetSearch implements LocalAssetSearch {
     if (groupBy == GroupAssetsBy.none) {
       return _select(statement).map((row) => row.read<int>('asset_count')).watchSingle().map(_singleBucket);
     }
+    // SL-006: a query that a sync cannot keep restarting (see perf/steady_watch.dart). The tables
+    // are those the statement reads, as for `watch()`.
     return _select(statement)
-        .map(
+        .map<Bucket>(
           (row) =>
               TimeBucket(date: _bucketDate(row.read<String>('bucket_date')), assetCount: row.read<int>('asset_count')),
         )
-        .watch();
+        .steady(
+          _db,
+          tables: [for (final table in statement.tables) _table(table) as TableInfo],
+          name: 'timeline.buckets.scoped',
+        );
   }
 
   Future<List<RemoteAsset>> _assets(SearchStatement? statement, Set<String> ownerIds) async {

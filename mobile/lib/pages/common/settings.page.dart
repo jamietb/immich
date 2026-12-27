@@ -7,6 +7,7 @@ import 'package:immich_mobile/extensions/build_context_extensions.dart';
 import 'package:immich_mobile/generated/translations.g.dart';
 import 'package:immich_mobile/providers/auth.provider.dart';
 import 'package:immich_mobile/routing/router.dart';
+import 'package:immich_mobile/skylab/perf/widgets/performance_settings.dart';
 import 'package:immich_mobile/widgets/settings/advanced_settings.dart';
 import 'package:immich_mobile/widgets/settings/asset_list_settings/asset_list_settings.dart';
 import 'package:immich_mobile/widgets/settings/asset_viewer_settings/asset_viewer_settings.dart';
@@ -27,6 +28,8 @@ enum SettingSection {
   freeUpSpace(Icons.cleaning_services_outlined),
   languages(Icons.language),
   networking(Icons.wifi),
+  // SKYLAB(SL-006): Browse-only mode, the performance profile and the diagnostics
+  performance(Icons.speed_outlined),
   notifications(Icons.notifications_none_rounded),
   passkeys(Icons.key_outlined),
   preferences(Icons.interests_outlined),
@@ -42,6 +45,7 @@ enum SettingSection {
     SettingSection.freeUpSpace => t.free_up_space,
     SettingSection.languages => t.language,
     SettingSection.networking => t.networking_settings,
+    SettingSection.performance => t.skylab_perf_title,
     SettingSection.notifications => t.notifications,
     SettingSection.passkeys => t.passkeys(count: 2),
     SettingSection.preferences => t.preferences_settings_title,
@@ -56,6 +60,7 @@ enum SettingSection {
     SettingSection.freeUpSpace => t.free_up_space_settings_subtitle,
     SettingSection.languages => t.setting_languages_subtitle,
     SettingSection.networking => t.networking_subtitle,
+    SettingSection.performance => t.skylab_perf_subtitle,
     SettingSection.notifications => t.setting_notifications_subtitle,
     SettingSection.passkeys => t.manage_your_passkeys,
     SettingSection.preferences => t.preferences_settings_subtitle,
@@ -70,6 +75,7 @@ enum SettingSection {
     SettingSection.freeUpSpace => const FreeUpSpaceSettings(),
     SettingSection.languages => const LanguageSettings(),
     SettingSection.networking => const NetworkingSettings(),
+    SettingSection.performance => const PerformanceSettingsSection(),
     SettingSection.notifications => const NotificationSetting(),
     SettingSection.passkeys => const PasskeySettings(),
     SettingSection.preferences => const PreferenceSetting(),

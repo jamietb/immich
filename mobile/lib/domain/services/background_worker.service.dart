@@ -27,6 +27,7 @@ import 'package:immich_mobile/services/api.service.dart';
 import 'package:immich_mobile/services/auth.service.dart';
 import 'package:immich_mobile/services/foreground_upload.service.dart';
 import 'package:immich_mobile/services/localization.service.dart';
+import 'package:immich_mobile/skylab/perf/performance_settings.dart';
 import 'package:immich_mobile/utils/bootstrap.dart';
 import 'package:immich_mobile/utils/debug_print.dart';
 import 'package:immich_mobile/wm_executor.dart';
@@ -152,14 +153,17 @@ class BackgroundWorkerBgService extends BackgroundWorkerFlutterApi {
       // racing them sequentially. Hash tolerates stale reads, but a new backup
       // batch waits for the remote sync. The single budget caps the
       // whole batch; no phase needs its own timeout.
+      // SKYLAB(SL-006): in Browse-only mode a background run syncs with the server and nothing else
+      final browseOnly = await skylabBrowseOnly();
       final remoteSync = _remoteSyncService.sync();
       final all = Future.wait<dynamic>([
-        _localSyncService.sync(),
+        if (!browseOnly) _localSyncService.sync(),
         remoteSync,
-        _hashService.hashAssets(),
-        _handleBackup(
-          remoteSync: remoteSync.then((ok) => ok && !_cancellationToken.isCompleted).catchError((_) => false),
-        ),
+        if (!browseOnly) _hashService.hashAssets(),
+        if (!browseOnly)
+          _handleBackup(
+            remoteSync: remoteSync.then((ok) => ok && !_cancellationToken.isCompleted).catchError((_) => false),
+          ),
       ]);
       if (budget != null) {
         await all.timeout(

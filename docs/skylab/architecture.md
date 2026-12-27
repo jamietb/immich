@@ -34,12 +34,14 @@ Keep the fork's changes small, separate and easy to find, so that upstream relea
 | `mobile/lib/skylab/collections/` | SL-003: smart collections (definition, storage, export/import, screens) |
 | `mobile/lib/skylab/relevance/` | SL-005: where a ranked search ends (settings, the structured smart-search request, cursors, the bulk of a query's distances measured on a sample of the library, the engine, the stored default, labels, diagnostics; `widgets/`: weaker matches and the ways out of an empty result, the diagnostics page) |
 | `mobile/ios/Runner/Core/SkylabFilesApi.swift` | SL-003: native file picker for importing (channel `skylab/files`) |
+| `mobile/lib/skylab/perf/` | SL-006: the timeline's bucket query that a sync cannot starve and its pages by day, the bound on a sync's answer, the sync manager (Browse-only mode, real status, retries), performance settings and the budgets they turn into, the monitor (memory, frames, stalls, the session file), the diagnostics record and report (`widgets/`: the settings section, the diagnostics page, the timeline's notices) |
+| `mobile/ios/Runner/Core/SkylabImageScheduler.swift`, `SkylabDiagnosticsApi.swift` | SL-006: the order and number of thumbnail requests; memory, storage and device for the diagnostics and budgets (channel `skylab/diagnostics`) |
 | `mobile/test/skylab/` | Unit and widget tests, plus `e2e/` tests against a real test server and `perf/` (a database benchmark, off by default) |
 | `mobile/integration_test/skylab/` | Simulator/device tests of the real app against the test server, and the performance probe |
 | `mobile/ios/fastlane/SkylabFastfile` | Release lanes (`skylab_build`, `skylab_beta`, …) |
 | `skylab/release/` | Release scripts, pinned `Gemfile`, version and release-note rules |
 | `skylab/upstream/` | Compatibility baseline, hook list, upstream report and integration scripts |
-| `skylab/test-env/` | Disposable Immich server with synthetic users, partners and assets, built on v4.0.1 (`rehearse.sh` runs a newer Immich on a copy of its data), and an account of labelled photographs for measuring search relevance (`seed_relevance.py`, `clip-model.py`) |
+| `skylab/test-env/` | Disposable Immich server with synthetic users, partners and assets, built on v4.0.1 (`rehearse.sh` runs a newer Immich on a copy of its data), an account of labelled photographs for measuring search relevance (`seed_relevance.py`, `clip-model.py`), and libraries of 10,000 to 250,000 assets for SL-006 (`big-library.py`, `big-probe.sh`) |
 | `.github/workflows/skylab-*.yml` | CI, release and upstream watch (upstream's workflows are removed on `skylab/*` branches) |
 
 ## Hooks into upstream files
@@ -52,13 +54,13 @@ Keep the fork's changes small, separate and easy to find, so that upstream relea
 | `mobile/ios/Runner/*.entitlements` | `my.immich.app` associated domains removed (they only authorise the official app) |
 | `mobile/ios/WidgetExtension/{Info.plist,ImmichAPI.swift}` | Widget deep links use the fork's URL scheme |
 | `mobile/ios/fastlane/Fastfile` | One `import` of `SkylabFastfile` |
-| `mobile/lib/main.dart` | Deep-link handler accepts the fork's URL scheme |
-| `mobile/ios/Runner/AppDelegate.swift` | One line registering the file picker |
+| `mobile/lib/main.dart` | Deep-link handler accepts the fork's URL scheme; the performance monitor is started (SL-006) |
+| `mobile/ios/Runner/AppDelegate.swift` | Two lines registering the file picker and the diagnostics channel |
 | `mobile/lib/infrastructure/repositories/search_api.repository.dart` | Two optional values on the search request: a page size for scoped smart search, and an album to limit the search to |
 | `mobile/lib/presentation/pages/search/paginated_search.provider.dart` | Searches run through the fork's executor; stale results dropped; errors reported; an ordered server result does not grow by scrolling (`asked`) |
 | `mobile/lib/presentation/pages/search/search.page.dart` | Library chip, Advanced chip, active filters and Save, scope banner, status messages (their buttons ask for more; the end of the list does not), re-search on changes, loading a saved search, the sheet of actions on a selection with this screen's own action and at the height its actions need |
 | `mobile/lib/providers/infrastructure/timeline.provider.dart` | The main timeline follows the app-wide choice of libraries |
-| `mobile/lib/presentation/pages/dev/main_timeline.page.dart` | Library button in the app bar, "Showing: …" line |
+| `mobile/lib/presentation/pages/dev/main_timeline.page.dart` | Library button in the app bar, "Showing: …" line; a line about a sync that failed, is paused or is a long first one, and a card over a timeline that does not load (SL-006) |
 | `mobile/lib/providers/infrastructure/{map,memory,asset}.provider.dart`, `…/bottom_sheet/map_bottom_sheet.widget.dart` | Map, memories and places follow the choice |
 | `mobile/lib/presentation/pages/{video,recently_taken,recently_added,favorite,place_detail,person,people_collection}.page.dart` | Category, place and people screens follow the choice |
 | `mobile/lib/presentation/pages/album.page.dart` | Smart collections section above the albums |
@@ -66,7 +68,13 @@ Keep the fork's changes small, separate and easy to find, so that upstream relea
 | `mobile/lib/presentation/widgets/images/thumbnail_tile.widget.dart` | Owner badge on other people's assets |
 | `mobile/lib/presentation/widgets/bottom_sheet/general_bottom_sheet.widget.dart` | The sheet of actions on a selection takes actions of the screen it is on (the search screen adds "Take out of this search") |
 | `mobile/lib/widgets/settings/asset_list_settings/asset_list_settings.dart` | Switch for the owner badge |
-| `i18n/en.json` | About 580 strings, all prefixed `skylab_` (they sort together) |
+| `mobile/lib/domain/services/timeline.service.dart`, `mobile/lib/infrastructure/repositories/timeline.repository.dart` | SL-006: the service and the layout share one bucket query; the main timeline's buckets come from a query a sync cannot keep restarting; a bucket's date is parsed once; a page is read from the days it lies in (and from the server's library alone in Browse-only mode) |
+| `mobile/lib/infrastructure/repositories/sync_api.repository.dart` | SL-006: what waits of a sync's answer is counted; past a limit the request ends and the next continues after the last acknowledgement; progress is reported |
+| `mobile/lib/providers/background_sync.provider.dart`, `…/backup/backup.provider.dart`, `mobile/lib/domain/services/background_worker.service.dart` | SL-006: the fork's sync manager; Browse-only mode's gates for the foreground backup and the background run |
+| `mobile/lib/presentation/widgets/timeline/timeline.widget.dart`, `…/fixed/segment.model.dart` | SL-006: how far ahead rows are built, and the size thumbnails are decoded at, follow the performance budget |
+| `mobile/ios/Runner/Images/RemoteImagesImpl.swift` | SL-006: thumbnails of the grid go through the scheduler; a request cancelled while it waits is answered without having been sent |
+| `mobile/lib/pages/common/settings.page.dart` | SL-006: the Performance section |
+| `i18n/en.json` | About 890 strings, all prefixed `skylab_` (they sort together) |
 
 ## How the features share code
 
@@ -92,9 +100,13 @@ choice of libraries ──► resolved owners ──┬──► scoped screens 
   collections alike, so the two can never disagree about what a search finds.
 - **One database reader** (`search/local_search.*`): every query the fork adds to the app's
   database, always with explicit owners. The scoped timelines use it too.
-- **Storage** is two small JSON files in the app's support directory (`library_scope.json`,
-  `smart_collections.json`), versioned, per server and account. The fork adds no table and no
+- **Storage** is small JSON files in the app's support directory (`library_scope.json`,
+  `smart_collections.json`, `search_preferences.json` per server and account; `performance.json`
+  and the monitor's `perf_session.json` per device), versioned. The fork adds no table and no
   column to upstream's database and no migration to it.
+- **One sync manager** (`perf/sync_manager.dart`) stands where upstream's did: it is upstream's
+  with the device's library gated by Browse-only mode, a record of what the sync with the
+  server did, and retries.
 
 ## Branches and tags
 

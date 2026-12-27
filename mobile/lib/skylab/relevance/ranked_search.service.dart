@@ -564,6 +564,19 @@ class RankedSearchService {
     _libraries.removeWhere((key, _) => account == null || key.startsWith('$account\n'));
   }
 
+  /// Lets go of the results that were read (the large part of what is kept). What was found
+  /// out about a library stays. For a memory warning.
+  void releaseResults() => _sessions.clear();
+
+  /// Lets go of results older than [sessionLifetime]. They are kept that long in case the same
+  /// search is asked again; they used to stay until the next search, however long that was:
+  /// the last six searches' results for as long as the app ran. Whoever owns the service
+  /// calls this now and then.
+  void releaseExpired() {
+    final now = _now();
+    _sessions.removeWhere((_, session) => now.difference(session.started) > sessionLifetime);
+  }
+
   _Session _session(String account, RankedRequest request) {
     final now = _now();
     _sessions.removeWhere((_, session) => now.difference(session.started) > sessionLifetime);

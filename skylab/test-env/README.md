@@ -11,11 +11,59 @@ different lengths, pictures of different sizes and three albums for saved
 searches that are restricted to albums and sorted, with the expected results in
 order. A fourth, the [labelled photographs](#labelled-photographs-for-search-relevance),
 is an account of its own with real photographs of known subjects, for measuring
-how well a smart search separates what fits from what does not.
+how well a smart search separates what fits from what does not. A fifth,
+[large libraries](#large-libraries-sl-006), is made on demand: 10,000 to 250,000 assets in
+five accounts, for seeing what the app does with a library of that size.
 
 Everything here is dummy data. Never point these scripts at a real server:
 `common.py` refuses any URL that is not loopback, and `seed.py` refuses a server
 whose admin is not `owner@skylab.test`.
+
+## Large libraries (SL-006)
+
+`big-library.py` gives the server a library of 10,000 to 250,000 assets, to see what the app
+does with one. Run it on a seeded server (it borrows the files of the photographs that
+`seed_realworld.py` and `seed_relevance.py` uploaded).
+
+```sh
+python3 big-library.py up 150k      # 10k, 50k, 100k, 150k, 250k, or any number (2k, 30000); about 20 seconds
+python3 big-library.py status
+python3 big-library.py grow 150k 2000 | touch 150k 3000 | remove 150k 500   # changes, for an incremental sync
+python3 big-library.py down 150k    # or `down all`
+```
+
+| Account | Share | What it is |
+|---|---|---|
+| `big150k@skylab.test` | 60 % | The account to sign in to (password as every test account) |
+| `big150k-a`, `-b` | 20 %, 12 % | Partners shown in the timeline (the account also shares its own library with `-a`) |
+| `big150k-c` | 6 % | A partner not shown in the timeline |
+| `big150k-x` | 2 % | No partner: seen through an album that `-a` shares |
+
+An asset is a full set of rows (asset, EXIF, thumbnail and preview files, album memberships,
+faces, text in pictures, stacks) with the files of a real upload. Dates run over sixteen years
+in events; 6 % videos, 3 % archived, a few in the bin, 2 % without EXIF, a third without a
+position; albums of up to 20,000 and several hundred small ones; memories.
+
+**The files are borrowed.** Never delete one of these assets through the API or the web
+interface: the server would delete the file of the photograph it was borrowed from. `remove`
+and `down` delete rows only.
+
+The probe (`mobile/integration_test/skylab/big_library_probe_test.dart`) runs the real app
+against such a library:
+
+```sh
+python3 count-proxy.py &            # 127.0.0.1:2290: counts requests and how many were under way at once
+python3 big-control.py &            # 127.0.0.1:2292: changes the library when the probe asks
+./big-probe.sh 150k <simulator id>                       # first sync, starts, scrolling, jumps, changes
+./big-probe.sh 150k <simulator id> first,start,soak      # thirty rounds of long use instead
+./big-probe.sh 150k <simulator id> first <other checkout>/mobile   # the same probe on another checkout (upstream)
+SKYLAB_BIG_PROFILE=1 ./big-probe.sh 150k <simulator id> first     # what the main isolate spent the sync on
+SKYLAB_BIG_SLOW=1 ./big-probe.sh 150k <simulator id> first        # the app on the Mac's efficiency cores only
+```
+
+`count-proxy.py` also answers `GET /__outage?seconds=20`: for that long every connection to
+the server is dropped (`performance_ui_test.dart` uses it). Results and what they mean:
+`docs/skylab/large-library.md`.
 
 ## Isolation
 

@@ -23,6 +23,7 @@ import 'package:immich_mobile/providers/infrastructure/readonly_mode.provider.da
 import 'package:immich_mobile/providers/infrastructure/timeline.provider.dart';
 import 'package:immich_mobile/providers/timeline/multiselect.provider.dart';
 import 'package:immich_mobile/routing/router.dart';
+import 'package:immich_mobile/skylab/perf/timeline_widget_hooks.dart';
 
 class FixedSegment extends Segment {
   final double tileHeight;
@@ -292,7 +293,8 @@ class _AssetTileWidget extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final remoteSize = size * MediaQuery.devicePixelRatioOf(context);
+    // SKYLAB(SL-006): thumbnails are decoded smaller when memory is short
+    final remoteSize = size * MediaQuery.devicePixelRatioOf(context) * skylabThumbnailScale();
 
     final heroOffset = TabsRouterScope.of(context)?.controller.activeIndex ?? 0;
 

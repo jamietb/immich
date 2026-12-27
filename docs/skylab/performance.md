@@ -282,6 +282,31 @@ server; the library of 1,097 assets; median and slowest of 27 new texts):
   test server runs on to turn a text into a vector (every request with a new text waits for
   that; the five that go out together wait for it at once).
 
+## Release 4.0.1-004 (performance with large libraries, SL-006)
+
+This release is about speed itself, and has a document of its own with the causes, the
+changes and every table: [large-library.md](large-library.md). In short, measured on 27
+December 2026 with the new probe (`big_library_probe_test.dart`, a library of 150,000 assets
+in five accounts on the test server, iPad simulator, debug builds):
+
+| What | Upstream v4.0.1 | Release 4.0.1-003 | Release 4.0.1-004 |
+|---|---|---|---|
+| Interface stood still during the first sync | 40 times, 28.5 s | 38 times, 25.7 s | once, 0.7 s |
+| A start with the library on the device: thumbnails after (median of three) | 2.3 s | 1.5 s | 0.29 s |
+| A jump over years: tiles after (median, slowest of ten) | 0.67 s, 0.87 s | 0.59 s, 0.84 s | 0.25 s, 0.77 s |
+| Thumbnail requests under way at once | 64 | 64 | 12 in these runs, 16 in the release |
+| Most of a sync's answer held in memory | 186 MB of 293 MB | the same | 24 MB |
+| The server away for 20 s during the first sync | | the library stays a third loaded | whole after 74 s |
+| Scrolling: the app's thread per frame, 95th percentile | 7 to 8 ms | 7 ms | 7 ms |
+
+- **Upstream and release 003 measure the same**: what was slow is upstream's, and the fork's
+  features cost nothing that shows at this size either.
+- **The gains grow with the library**: at 10,000 assets the three versions differ little; at
+  250,000 a start shows thumbnails after 0.32 s instead of 2.3 s.
+- **The tools of this document still stand** for comparing two versions on the small library
+  (`perf_ui_test.dart`) and for the searches the device answers (`database_benchmark_test.dart`);
+  the probe above is what says something about a large one.
+
 ## Limits of this check
 
 1. No measurement on a real iPhone. That belongs to acceptance testing on the device.
@@ -289,4 +314,7 @@ server; the library of 1,097 assets; median and slowest of 27 new texts):
    setup, so scrolling is judged by UI-thread time only.
 3. The "start" is the app's own start-up inside an already running test process. It leaves out
    launching the process, which the fork does not change.
-4. The test library has 1,311 assets. Behaviour at 150,000 is covered for the database only.
+4. The test library of `perf_ui_test.dart` has 1,311 assets. Since release 4.0.1-004 the whole
+   app is also run against libraries of 10,000 to 250,000 assets (`big-library.py`,
+   `big_library_probe_test.dart`; see [large-library.md](large-library.md)), still in a debug
+   build on a simulator.

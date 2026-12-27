@@ -110,7 +110,7 @@ class _NoPromptGalleryPermission extends GalleryPermissionNotifier {
 
 class _ServerOnlySync extends BackgroundSyncManager {
   @override
-  Future<void> syncLocal({bool full = false}) async {}
+  Future<bool> syncLocal({bool full = false}) async => true;
 
   @override
   Future<void> hashAssets() async {}
