@@ -189,8 +189,6 @@ Future<int?> _change(String what, int amount) async {
   }
 }
 
-Finder _tab(IconData icon) => find.descendant(of: find.byType(NavigationBar), matching: find.byIcon(icon));
-
 ScrollPosition _position(WidgetTester tester) => tester
     .state<ScrollableState>(find.descendant(of: find.byType(MainTimelinePage), matching: find.byType(Scrollable)).first)
     .position;
@@ -437,6 +435,7 @@ void main() async {
       if (_has('jump')) {
         // --- Jumps over years, as the scrubber makes them ---------------------------------------
         final times = <int>[];
+        final twenty = <int>[];
         final settled = <int>[];
         for (final share in const [0.5, 0.1, 0.9, 0.3, 0.7, 0.0, 0.6, 0.2, 1.0, 0.4]) {
           await _counted();
@@ -447,12 +446,20 @@ void main() async {
           await frames.pump();
           final shown = await frames.until(() => tester.any(_tiles), seconds: 120);
           times.add(shown ? jump.elapsedMilliseconds : -1);
-          // And their pictures: nothing left to load.
-          await frames.until(() => PaintingBinding.instance.imageCache.pendingImageCount == 0, seconds: 120);
+          // Their pictures. First twenty of them (about a screen: what a person looks at), in
+          // whatever order the app loads them; then all, those built beyond the screen too.
+          final cache = PaintingBinding.instance.imageCache;
+          await frames.pump();
+          final asked = cache.pendingImageCount;
+          final enough = asked > 20 ? asked - 20 : 0;
+          await frames.until(() => cache.pendingImageCount <= enough, seconds: 120);
+          twenty.add(jump.elapsedMilliseconds);
+          await frames.until(() => cache.pendingImageCount == 0, seconds: 120);
           settled.add(jump.elapsedMilliseconds);
           await frames.wait(1500);
         }
         _report('jump.tiles_shown_ms', times.join(' '));
+        _report('jump.first_twenty_pictures_ms', twenty.join(' '));
         _report('jump.pictures_loaded_ms', settled.join(' '));
         _report('jump.frames', frames.summary());
         await _reportRequests('jump (the last one)');
@@ -509,31 +516,53 @@ void main() async {
         final portrait = tester.view.physicalSize;
         var opened = 0;
         var searches = 0;
+        // A tab by its icon, in the bar at the bottom or, on a wide screen, in the rail at the side.
+        Future<void> tabTo(IconData icon) async {
+          final found = find.byIcon(icon);
+          if (tester.any(found)) {
+            await tester.tap(found.first, warnIfMissed: false);
+          }
+        }
+
         frames.reset();
         await _counted();
         for (var round = 1; round <= rounds; round++) {
           // Somewhere else in the library, a scroll, a photograph opened and its neighbours looked at.
-          position.jumpTo(position.maxScrollExtent * random.nextDouble());
+          // (The timeline's scroll position is asked for anew: turning the screen makes a new one.)
+          await frames.until(() => tester.any(find.byType(MainTimelinePage)), seconds: 20);
+          final here = _position(tester);
+          here.jumpTo(here.maxScrollExtent * random.nextDouble());
           await frames.until(() => tester.any(_tiles), seconds: 60);
           await frames.until(() => cache.pendingImageCount == 0, seconds: 30);
           await tester.flingFrom(middle, const Offset(0, -500), 3000);
           await frames.wait(900);
+          // The list has to stand still for a tap to be a tap.
+          await frames.until(() => !_position(tester).isScrollingNotifier.value, seconds: 10);
+          await frames.wait(300);
           if (tester.any(_tiles)) {
-            await tester.tapAt(tester.getCenter(_tiles.at(_tiles.evaluate().length ~/ 2)));
-            if (await frames.until(() => tester.any(find.byType(AssetViewer)), seconds: 15)) {
+            try {
+              await tapWhenReady(tester, _tiles.at(_tiles.evaluate().length ~/ 2), seconds: 5);
+            } on TestFailure {
+              // Not reachable this round (under a header or the bar): the next round tries again.
+            }
+            if (await frames.until(() => tester.any(find.byType(AssetViewerPage)), seconds: 8)) {
               opened++;
               await frames.wait(1200);
               for (var swipe = 0; swipe < 3; swipe++) {
-                await tester.flingFrom(middle, const Offset(-400, 0), 2500);
+                await tester.timedDrag(
+                  find.byType(AssetViewerPage),
+                  const Offset(-320, 0),
+                  const Duration(milliseconds: 250),
+                );
                 await frames.wait(900);
               }
               unawaited(router.maybePop());
-              await frames.until(() => !tester.any(find.byType(AssetViewer)), seconds: 15);
+              await frames.until(() => !tester.any(find.byType(AssetViewerPage)), seconds: 15);
               await frames.wait(500);
             }
           }
           // The other tabs and back; a search by file name on the way.
-          await tester.tap(_tab(Icons.search_rounded), warnIfMissed: false);
+          await tabTo(Icons.search_rounded);
           await frames.wait(700);
           final field = find.byKey(const Key('search_text_field'));
           if (tester.any(field)) {
@@ -545,11 +574,11 @@ void main() async {
               await frames.wait(1500);
             }
           }
-          await tester.tap(_tab(Icons.photo_album_outlined), warnIfMissed: false);
+          await tabTo(Icons.photo_album_outlined);
           await frames.wait(700);
-          await tester.tap(_tab(Icons.space_dashboard_outlined), warnIfMissed: false);
+          await tabTo(Icons.space_dashboard_outlined);
           await frames.wait(500);
-          await tester.tap(_tab(Icons.photo_library_outlined), warnIfMissed: false);
+          await tabTo(Icons.photo_library_outlined);
           await frames.wait(700);
           // Every fifth round the screen is turned, and turned back two rounds later.
           if (round % 5 == 0) {

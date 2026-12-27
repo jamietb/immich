@@ -14,6 +14,7 @@
 # does to the order of things; it is not a measurement of any device. SKYLAB_BIG_DEFINES adds
 # --dart-define arguments, for example "--dart-define=SKYLAB_SYNC_BACKLOG_MB=100000".
 # SKYLAB_BIG_COPY_DB=/path/app.sqlite copies the app's database there after the first sync.
+# The whole output of the last run is in .state/big-probe-last.log.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 tier="${1:?tier, for example 150k}"
@@ -43,4 +44,5 @@ cd "$mobile"
 MISE_YES=1 mise exec -- flutter test integration_test/skylab/big_library_probe_test.dart -d "$simulator" \
   --dart-define=SKYLAB_E2E_SERVER=http://127.0.0.1:2290 \
   --dart-define=SKYLAB_BIG_FILE="$here/.state/big-probe.json" ${SKYLAB_BIG_DEFINES:-} 2>&1 \
+  | tee "$here/.state/big-probe-last.log" \
   | grep -E "SKYLAB_BIG|All tests passed|Some tests failed|Timed out|Error:|\[E\]" | cut -c1-4000

@@ -1,6 +1,6 @@
 # SkyLab Photos – project status
 
-Last updated: 23 December 2026.
+Last updated: 27 December 2026.
 
 ## Summary
 
@@ -27,6 +27,12 @@ library the relevance settings of 4.0.1-002 returned nothing more often than not
 were reproduced on the test server (which of them the real library met is not known); the
 library is now measured on an even sample of itself, and a search says why it is empty, shows
 its closest matches apart, and can be looked into with *Search diagnostics*.
+**Release 4.0.1-004** (RELEASESTATE) is about speed and stability with a very large library
+(SL-006): the owner reported that the app was slow, froze or did not show the library on an
+older iPad Pro. Eight causes were found, all in upstream's app code, and seven reproduced with
+a library of 150,000 to 250,000 assets on the test server; which of them the iPad met is not
+known, and the build carries diagnostics to find out. New: Browse-only mode, performance
+settings, performance diagnostics. [large-library.md](large-library.md)
 Releases from GitHub still need one credential from the account owner (see "Waiting for the
 account owner").
 
@@ -40,6 +46,7 @@ account owner").
 | SL-003 smart collections | Done and tested. [smart-collections.md](smart-collections.md) |
 | SL-004 advanced search filters | Done and tested. [advanced-search.md](advanced-search.md) |
 | SL-005 search relevance | Done and tested. [search-relevance.md](search-relevance.md) |
+| SL-006 performance and large libraries | Done; tested on simulators with libraries of 10,000 to 250,000 assets. Not measured on the iPad it was asked for. [large-library.md](large-library.md) |
 | Analysis and format | Clean (`dart analyze --fatal-infos`, `dart format`) |
 | Unit and widget tests | 3,640 passed (1,854 of them the fork's own; release 4.0.1-002 had 3,579 and 1,793) |
 | Real-server tests | 87 passed against the test server (Immich v4.0.1, Postgres 19, VectorChord 1.5.0): every kind of answer the app reads, sign-in, the whole sync stream, what the fork relies on in searches, and search relevance on the 1,097 clean photographs. 7 more (`relevance_quality_test.dart`) run 262 searches with answers and 32 without in five libraries of 13,040 labelled photographs through the app's engine and through the engine of release 4.0.1-002, with two CLIP models, on the index of a small server and on that of a large one. |
@@ -59,6 +66,40 @@ account owner").
 | Server compatibility | Immich v4.0.1 (the baseline since 22 December 2026). Releases up to 004 need v3.4.2; release 005 works with both. [upstream-maintenance.md](upstream-maintenance.md) |
 | Upstream watch | Runs daily. It reported v4.0.0 (issue 3, 19 December 2026). For v3.4.3 it pushed the integration branch and then failed, because the repository does not let workflows open pull requests; since 22 December 2026 it files an issue in that case. |
 | Production server | Never contacted. No change of any kind. |
+
+## Release 4.0.1-004 in short: performance, stability and large libraries (SL-006)
+
+**Reported.** On a fourth-generation iPad Pro the app often did not load the library, was
+extremely slow or could not be used.
+
+**Found**, with a library of 150,000 to 250,000 assets in five accounts on the test server,
+on unmodified upstream v4.0.1 exactly as on release 4.0.1-003:
+
+1. The interface stood still while a sync filled the timeline (41 s in all at 250,000 assets)
+   and at every start (0.9 s): the date of every day of the library was parsed again at every
+   reload, twice.
+2. The timeline's query for its days is abandoned and restarted at every commit of a sync (or
+   of the device's own library being read), and takes 0.25 s for 150,000 assets on a Mac: on a
+   slower device it need never finish while the writing goes on.
+3. With partner libraries in the timeline every page of it sorted the whole library.
+4. The answer of a first sync was held in memory until worked through (186 MB of 293 MB).
+5. Thumbnails were requested up to 64 at once, in no order.
+6. Nothing answered a memory warning.
+7. A sync that failed was reported as complete and not tried again: with the server away for
+   20 seconds during the first sync, the library stayed a third loaded.
+8. The device's own photo library is read at every start whether or not it is backed up.
+
+**Changed.** Each of them (see [large-library.md](large-library.md)); three small fixes of
+upstream's taken ahead of its next release; and new: Browse-only mode, a Performance section
+in the settings, and performance diagnostics with Copy and Share.
+
+**Measured** (simulator, debug builds, 250,000 assets, release 003 → this release): frozen
+during the first sync 41 s → none; a start shows thumbnails after 2.3 s → 0.3 s; a jump over
+years 1.1 s → 0.4 s; thumbnail requests at once 64 → 16; the server's answer waiting in
+memory unbounded → 24 MB; scrolling unchanged.
+
+**Not known.** Nothing was measured on an iPad, and which cause the owner's iPad met is not
+known. The first thing asked of the owner is the copied diagnostics.
 
 ## Release 4.0.1-003 in short: relevance settings that returned nothing
 
@@ -367,6 +408,21 @@ background tasks and notifications. Those need a real iPhone.
 
 ## Open items
 
+- **Acceptance on the iPad, release 4.0.1-004** (the list is in the TestFlight notes and in
+  [large-library.md](large-library.md#acceptance-on-the-device)): how long until photographs
+  show; *Settings > Performance > Performance diagnostics > Copy diagnostics* before changing
+  anything; Browse-only mode if the iPad only shows the library; jumps with the scrubber; ten
+  minutes of use; and the diagnostics again after a freeze or a kill. **The copied text is the
+  evidence that is missing**: the device, what iOS allows it, how the session before ended,
+  how many photographs of the device the app knows, and how long the timeline's queries take
+  there.
+- **SL-006, not done**: a release or profile build was not measured (none can be built for a
+  simulator, and a development build was not put on the owner's phone without asking: with a
+  go-ahead, the phone that is paired with the Mac could run one against the test server over
+  the home network); the device's photo library was not exercised with more than six
+  photographs; a slowed-down run of the app did not take effect; one stall of about half a
+  second when 2,000 new assets arrive at once was seen in three of six runs and not found;
+  albums, people, places and the fork's partner-only timeline still page by position.
 - **Acceptance on a real iPhone, release 4.0.1-001** (the list is in the TestFlight notes): the
   build installs over 005 and opens signed in with the library there (an update over an older
   build runs upstream's database migrations, which no test here runs on a device); saved

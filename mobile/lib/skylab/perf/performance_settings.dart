@@ -135,8 +135,8 @@ class PerformanceBudget {
   /// about 120 are built in all (`PerfMonitor.prefetchScreens`).
   final double? prefetchScreens;
 
-  /// Thumbnail requests under way at once; null: follow how fast the server answers (4 to 12).
-  final int? thumbnailRequests;
+  /// Thumbnail requests under way at once (upstream: as many as are asked for, up to 64).
+  final int thumbnailRequests;
 
   /// A thumbnail is decoded at this share of the pixels its tile has (1: all of them).
   final double thumbnailScale;
@@ -147,11 +147,12 @@ class PerformanceBudget {
 
   static PerformanceBudget of(PerformanceSettings settings, DeviceRoom room, {bool memoryShort = false}) {
     final limit = room.memoryLimitMb;
-    final (int cacheMb, double? screens, int? requests) = switch (settings.profile) {
-      // A twentieth of what iOS allows, between 64 and 192 MB; 96 MB when it does not say.
-      PerformanceProfile.automatic => (limit == null ? 96 : (limit ~/ 20).clamp(64, 192), null, null),
-      PerformanceProfile.memoryEfficient => (48, 0.5, 4),
-      PerformanceProfile.highPerformance => (limit == null ? 192 : (limit ~/ 10).clamp(128, 384), 2.0, 12),
+    final (int cacheMb, double? screens, int requests) = switch (settings.profile) {
+      // A thirtieth of what iOS allows, between 64 and 128 MB; 96 MB when it does not say.
+      // (Upstream: 100 MB on every device.)
+      PerformanceProfile.automatic => (limit == null ? 96 : (limit ~/ 30).clamp(64, 128), null, 16),
+      PerformanceProfile.memoryEfficient => (48, 0.5, 8),
+      PerformanceProfile.highPerformance => (limit == null ? 192 : (limit ~/ 12).clamp(128, 384), 2.0, 32),
     };
     final ahead = switch (settings.prefetch) {
       ThumbnailPrefetch.automatic => screens,

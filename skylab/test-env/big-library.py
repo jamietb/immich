@@ -504,7 +504,9 @@ def _extras(out, rng: random.Random, now: dt.datetime, users: dict, assets: dict
         count = max(8, min(400, len(rows) // 300))
         mine = [new_id(rng) for _ in range(count)]
         groups += [(group, owner["cluster"]) for group in mine]
-        people += [(owner["id"], f"Person {number + 1:03d}" if number < count * 0.6 else "", group) for number, group in enumerate(mine)]
+        # A person's picture is the thumbnail of one of the borrowed photographs.
+        people += [(owner["id"], f"Person {number + 1:03d}" if number < count * 0.6 else "", group, rng.choice(rows)["template"][6])
+                   for number, group in enumerate(mine)]  # fmt: skip
         for a in rows:
             if a["template"][0] != "IMAGE" or a["screenshot"] or rng.random() > 0.35:
                 continue
@@ -520,7 +522,7 @@ def _extras(out, rng: random.Random, now: dt.datetime, users: dict, assets: dict
     for row in groups:
         table.row(*row)
     table.end()
-    table = Csv(out, "person", ["ownerId", "name", "personGroupId"])
+    table = Csv(out, "person", ["ownerId", "name", "personGroupId", "thumbnailPath"])
     for row in people:
         table.row(*row)
     table.end()

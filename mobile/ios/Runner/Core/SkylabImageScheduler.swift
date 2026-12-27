@@ -12,8 +12,8 @@ import Foundation
 ///
 /// - What is in the disk cache is answered from it, without a request, however many
 ///   requests are waiting.
-/// - What has to be fetched goes out a few at a time; the number follows how fast the server
-///   answers. The order: the newest burst of requests first (a jump or a scroll asks for its
+/// - What has to be fetched goes out a few at a time (16, or what the performance profile
+///   says). The order: the newest burst of requests first (a jump or a scroll asks for its
 ///   tiles together, and what was asked for before it has scrolled away), and within a burst
 ///   from its middle outwards. A timeline asks for its rows from top to bottom: those above
 ///   the screen, the screen, those below. The middle of the burst is the screen.
@@ -21,6 +21,14 @@ import Foundation
 ///
 /// Everything else (the picture in the viewer, a preview, an original) starts at once, as
 /// before: it must not wait behind a grid.
+///
+/// The number at once is fixed on purpose. Two ways of having it follow the server were
+/// tried and measured against a line of 80 ms and 20 Mbit/s: by the time an answer takes
+/// (which took answers sharing a thin line for a slow server and went down to four), and by
+/// trying more and fewer and keeping what brings more thumbnails a second (too few
+/// thumbnails in a burst to tell 10 % from chance). With 8 at once the first twenty pictures
+/// after a jump came 20 % sooner than upstream's 64 at once and all hundred 50 % later; 16
+/// is between the two.
 ///
 /// The scheduler also counts what it sees, for the diagnostics page: cache hits and misses,
 /// how many requests are on the wire and how many wait.
@@ -54,10 +62,7 @@ final class SkylabImageScheduler: @unchecked Sendable {
   private var probing = 0
   private var fetching: [Int64: CFAbsoluteTime] = [:]
 
-  private var limit = 8
-  private var adaptive = true
-  private var lowest = 4
-  private var highest = 12
+  private var limit = 16
   private var enabled = true
 
   private var hits = 0
@@ -66,8 +71,6 @@ final class SkylabImageScheduler: @unchecked Sendable {
   private var withdrawn = 0
   private var peakFetching = 0
   private var peakWaiting = 0
-  private var recentSeconds = 0.0
-  private var recentCount = 0
   private var lastMillis = 0
 
   private static let probes = 4
@@ -147,17 +150,11 @@ final class SkylabImageScheduler: @unchecked Sendable {
     return false
   }
 
-  /// `concurrency` nil: follow the server's answers between 4 and 12. A number: exactly that many.
+  /// How many thumbnails may be fetched at once (2 to 64; 16 unless told).
   func configure(enabled: Bool, concurrency: Int?) {
     lock.lock()
     self.enabled = enabled
-    if let concurrency, concurrency > 0 {
-      adaptive = false
-      limit = min(64, concurrency)
-    } else {
-      adaptive = true
-      limit = min(max(limit, lowest), highest)
-    }
+    limit = min(64, max(2, concurrency ?? 16))
     lock.unlock()
     pump()
   }
@@ -168,7 +165,6 @@ final class SkylabImageScheduler: @unchecked Sendable {
     return [
       "enabled": enabled,
       "limit": limit,
-      "adaptive": adaptive,
       "hits": hits,
       "misses": misses,
       "direct": direct,
@@ -225,22 +221,7 @@ final class SkylabImageScheduler: @unchecked Sendable {
   private func finished(id: Int64) {
     lock.lock()
     if let started = fetching.removeValue(forKey: id) {
-      let seconds = CFAbsoluteTimeGetCurrent() - started
-      lastMillis = Int(seconds * 1000)
-      recentSeconds += seconds
-      recentCount += 1
-      // A server that answers fast gets more at a time; one that is slow, fewer: more requests
-      // at once make a slow server slower still.
-      if adaptive, recentCount >= 16 {
-        let average = recentSeconds / Double(recentCount)
-        if average < 0.15 {
-          limit = min(highest, limit + 1)
-        } else if average > 0.6 {
-          limit = max(lowest, limit - 1)
-        }
-        recentSeconds = 0
-        recentCount = 0
-      }
+      lastMillis = Int((CFAbsoluteTimeGetCurrent() - started) * 1000)
     }
     lock.unlock()
     pump()

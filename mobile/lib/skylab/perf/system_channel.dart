@@ -91,11 +91,11 @@ class SkylabSystemChannel {
   Future<Map<String, Object?>?> storage() => _map('storage');
 
   /// The thumbnail scheduler: `hits`, `misses`, `inFlight`, `waiting`, `peakInFlight`,
-  /// `peakWaiting`, `withdrawn`, `direct`, `limit`, `adaptive`, `enabled`, `lastFetchMs`, and
+  /// `peakWaiting`, `withdrawn`, `direct`, `limit`, `enabled`, `lastFetchMs`, and
   /// the disk cache: `diskUsageMb`, `diskCapacityMb`.
   Future<Map<String, Object?>?> images() => _map('images');
 
-  /// [concurrency] null: the scheduler follows the server's answers. [diskCacheMb] null: as it is.
+  /// [concurrency]: thumbnails fetched at once. [diskCacheMb] null: as it is.
   Future<void> configureImages({required bool enabled, int? concurrency, int? diskCacheMb}) =>
       _ask<void>('configureImages', {'enabled': enabled, 'concurrency': ?concurrency, 'diskCacheMb': ?diskCacheMb});
 

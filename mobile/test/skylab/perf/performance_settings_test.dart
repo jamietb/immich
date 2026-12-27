@@ -84,11 +84,15 @@ void main() {
     test('automatic follows the device', () {
       final onSmall = PerformanceBudget.of(const PerformanceSettings(), small);
       final onLarge = PerformanceBudget.of(const PerformanceSettings(), large);
-      expect(onSmall.imageCacheBytes, 70 * mb);
-      expect(onLarge.imageCacheBytes, 192 * mb);
+      expect(onSmall.imageCacheBytes, 64 * mb);
+      expect(onLarge.imageCacheBytes, 128 * mb);
+      expect(
+        PerformanceBudget.of(const PerformanceSettings(), const DeviceRoom(memoryLimitMb: 3000)).imageCacheBytes,
+        100 * mb,
+      );
       expect(onSmall.diskCacheMb, 1024, reason: 'a tenth of what is free, at least 1 GB');
       expect(onLarge.diskCacheMb, 4096);
-      expect(onSmall.thumbnailRequests, isNull, reason: 'the scheduler follows the server');
+      expect(onSmall.thumbnailRequests, 16);
       expect(onSmall.prefetchScreens, isNull, reason: 'the timeline works it out from its tiles');
       expect(onSmall.thumbnailScale, 1.0);
     });
@@ -108,8 +112,8 @@ void main() {
       final high = PerformanceBudget.of(const PerformanceSettings(profile: PerformanceProfile.highPerformance), large);
       expect(efficient.imageCacheBytes, lessThan(automatic.imageCacheBytes));
       expect(automatic.imageCacheBytes, lessThan(high.imageCacheBytes));
-      expect(efficient.thumbnailRequests, 4);
-      expect(high.thumbnailRequests, 12);
+      expect(efficient.thumbnailRequests, 8);
+      expect(high.thumbnailRequests, 32);
       expect(efficient.prefetchScreens, 0.5);
       expect(high.prefetchScreens, 2.0);
       expect(efficient.thumbnailScale, 0.75);

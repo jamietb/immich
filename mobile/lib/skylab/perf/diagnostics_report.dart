@@ -157,6 +157,7 @@ String _seconds(int milliseconds) => (milliseconds / 1000).toStringAsFixed(1);
 String _timingLabel(Translations t, String name) => switch (name) {
   'timeline.buckets' => t.skylab_perf_q_timeline_buckets,
   'timeline.buckets.remote' => t.skylab_perf_q_timeline_buckets_remote,
+  'timeline.buckets.scoped' => t.skylab_perf_q_timeline_buckets_scoped,
   'timeline.page' => t.skylab_perf_q_timeline_page,
   'timeline.page.other' => t.skylab_perf_q_timeline_page_other,
   'sync.remote' => t.skylab_perf_q_sync_remote,
@@ -366,14 +367,7 @@ Future<List<DiagnosticsSection>> gatherDiagnostics(WidgetRef ref, Translations t
       (t.skylab_perf_t_rate, hits + misses == 0 ? unknown : '${(hits * 100 / (hits + misses)).round()} %'),
       (t.skylab_perf_t_now, images == null ? unknown : '${images['inFlight']}, ${images['waiting']}'),
       (t.skylab_perf_t_peak, images == null ? unknown : '${images['peakInFlight']}, ${images['peakWaiting']}'),
-      (
-        t.skylab_perf_t_limit,
-        images == null
-            ? unknown
-            : (images['adaptive'] == true
-                  ? t.skylab_perf_t_limit_adaptive(count: images['limit'] as int? ?? 0)
-                  : '${images['limit']}'),
-      ),
+      (t.skylab_perf_t_limit, images == null ? unknown : '${images['limit']}'),
       (t.skylab_perf_t_withdrawn, images == null ? unknown : '${images['withdrawn']}'),
       (t.skylab_perf_t_last, images == null ? unknown : '${images['lastFetchMs']} ms'),
       (

@@ -3,12 +3,13 @@ SkyLab Photos 4.0.1 (40001004) - Performance, stability and large libraries
 WHAT THIS BUILD IS FOR
 The app was slow, froze or did not show the library on the iPad Pro. Several causes were found and reproduced with a 150,000-asset library on a test server; all are in Immich's own app code, not in the SkyLab features. Which of them your iPad met is not known: the new diagnostics (below) are there to find out.
 
-FIXED
-- The screen froze again and again while a sync filled the timeline. Gone in the same test.
-- With partner libraries in the timeline every jump or scroll sorted the whole library. A page is now read from its own days: a jump shows photos in under half a second in the test (up to 4 s before).
-- A first sync held most of the server's answer in memory at once (186 MB of 293 MB in the test). Now 24 MB at most.
-- Thumbnails were requested all at once (up to 64 together). Now a few at a time, what is on screen first, and from the cache on the device without a request.
-- A sync that failed was reported as done and tried again only at the next start. It now says so on the timeline and tries again by itself.
+FIXED (numbers from a simulator with 250,000 test assets, before and now)
+- The screen froze again and again while a sync filled the timeline: 41 s frozen in all, now none.
+- Opening the app with the library on the device: photos after 2.3 s, now 0.3 s.
+- A jump to another year: photos after 1.1 s, now 0.4 s. With partner libraries in the timeline every page used to sort the whole library.
+- A first sync held most of the server's answer in memory at once (186 MB of 293 MB with 150,000 assets). Now 24 MB at most.
+- If the server could not be reached for a moment during a sync, the library stayed partly loaded until the app was closed and opened again. The app now says so on the timeline and tries again by itself.
+- Thumbnails were requested up to 64 at once, in no order. Now 16 at once, the screen first, and from the cache on the device without a request.
 - The app answers a memory warning from iOS by letting images and old search results go.
 
 NEW: SETTINGS > PERFORMANCE
@@ -26,7 +27,8 @@ PLEASE TEST ON THE IPAD
 7. If the timeline shows nothing for eight seconds a card offers Diagnostics and Try again.
 
 GOOD TO KNOW
-- Everything was measured on simulators on a Mac. Nothing was measured on an iPad, and the test numbers are not what an iPad will show.
+- Everything was measured on simulators on a Mac. Nothing was measured on an iPad: the numbers above compare before and after, they are not what an iPad will show.
+- On a slow connection the first screenful after a jump comes sooner than before, but everything around it takes about a third longer.
 - A first sync of a very large library still takes minutes. The timeline fills while it runs.
 - Saved searches, advanced filters, the choice of libraries and all settings are unchanged. Nothing needs to be reset.
 

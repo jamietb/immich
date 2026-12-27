@@ -103,11 +103,11 @@ void main() async {
 
       // A profile changes what it says it changes.
       final automatic = PerfMonitor.instance.budget.value;
-      expect(automatic.thumbnailRequests, isNull);
+      expect(automatic.thumbnailRequests, 16);
       await tapWhenReady(tester, find.byKey(const Key('skylab_perf_profile_memoryEfficient')));
       await waitFor(
         tester,
-        () => PerfMonitor.instance.budget.value.thumbnailRequests == 4,
+        () => PerfMonitor.instance.budget.value.thumbnailRequests == 8,
         'the memory-efficient profile to be in force',
       );
       expect(PaintingBinding.instance.imageCache.maximumSizeBytes, 48 * 1024 * 1024);
@@ -115,10 +115,9 @@ void main() async {
       await waitFor(tester, () => true, 'a moment', seconds: 1);
       await tester.pump(const Duration(milliseconds: 500));
       final scheduler = await SkylabSystemChannel.instance.images();
-      expect(scheduler?['limit'], 4, reason: 'the native scheduler was told');
-      expect(scheduler?['adaptive'], isFalse);
+      expect(scheduler?['limit'], 8, reason: 'the native scheduler was told');
       await tapWhenReady(tester, find.byKey(const Key('skylab_perf_profile_automatic')));
-      await waitFor(tester, () => PerfMonitor.instance.budget.value.thumbnailRequests == null, 'automatic again');
+      await waitFor(tester, () => PerfMonitor.instance.budget.value.thumbnailRequests == 16, 'automatic again');
       expect(PaintingBinding.instance.imageCache.maximumSizeBytes, automatic.imageCacheBytes);
 
       // --- Browse-only mode ------------------------------------------------------------------------

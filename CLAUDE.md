@@ -187,7 +187,7 @@ hand-written TestFlight notes). See `docs/skylab/release-process.md`.
   in the page another request returned. Every page boundary loses a few results that belong
   before it: the relevance engine's pages start at a hundred and the best match is asked for
   apart. Do not make the pages smaller.
-- **No change to upstream's database schema.** The fork stores its own data in three versioned
+- **No table or column in upstream's database.** The fork stores its own data in three versioned
   JSON files (`library_scope.json`, `smart_collections.json`, `search_preferences.json`) per
   server and account, and one per device (`performance.json`).
 - **Nothing a screen waits for is a drift `watch()` on tables a sync writes.** drift abandons
@@ -207,8 +207,13 @@ hand-written TestFlight notes). See `docs/skylab/release-process.md`.
   (`sync_watch.dart`); the next request continues after the last acknowledgement. Never
   acknowledge before the batch is committed, and never "catch up" by skipping.
 - **Thumbnails of the grid go through the scheduler** (`ios/Runner/Core/SkylabImageScheduler.swift`):
-  from the disk cache without a request, else a few at a time, newest burst first and each
+  from the disk cache without a request, else sixteen at a time, newest burst first and each
   from its middle. Anything opened by a person (viewer, preview, original) starts at once.
+  The number is fixed on purpose: two ways of having it follow the server were measured and
+  both misjudged a thin line (see `docs/skylab/large-library.md`, "A slower line").
+- **One index of the fork's own** (`skylab_idx_remote_asset_timeline`, `timeline_index.dart`),
+  made if missing after the database is open, never through upstream's migrations. No table,
+  no column, and no second index without a measurement that pays for it.
 - **Browse-only mode is a setting of its own and writes nothing of upstream's.** Everything
   that looks at the device's photo library ends at its gate (`SkylabSyncManager`, the start of
   a foreground backup, the background worker); the backup settings stay as they are, so that
@@ -294,6 +299,12 @@ hand-written TestFlight notes). See `docs/skylab/release-process.md`.
   `--dart-define` values 130 MB. Two checkouts side by side (the fork and upstream, for a
   comparison) filled the disk twice on 26 December 2026. The probe reads its settings from a
   file at run time so that one build serves every library size.
+- A full disk takes the test server down with it: the VM's disk file grows with every
+  `big-library.py up` (14 GB after a dozen libraries) and does not shrink, and on 27 December
+  2026 the host ran out during a test run. The containers then answer "input/output error".
+  `colima stop -p immich-test --force` (that profile only), `./up.sh`, `python3 verify.py`;
+  the data was intact. Remove a second checkout (`git worktree remove`) and its DerivedData
+  as soon as its measurements are done.
 - The assets of `big-library.py` borrow the files of real uploads. Never delete one through
   the API (the server would delete the borrowed file); `remove` and `down` delete rows only.
 - Docker: the active context on the build Mac belongs to another project. The test-env scripts
