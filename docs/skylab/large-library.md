@@ -456,7 +456,9 @@ of three owners in the timeline on 3,883 days), with the SQLite command line, wa
 6. **On a slow line everything a jump asks for takes longer than with upstream** (a third
    longer at 80 ms and 20 Mbit/s), while the first screenful comes sooner. And one stall of
    0.4 to 0.75 s was seen in three of six runs when 2,000 new assets arrived at once; a
-   profiled run did not show it and its cause was not found.
+   profiled run did not show it and its cause was not found. The run on 150,000 assets of the
+   code as released was free of it; a last run on the released commit with 50,000 assets was
+   not (0.39 s when 2,000 assets arrived, 0.55 s when 3,000 changed).
 7. **The scheduler does not know which tiles are on screen.** It takes the newest burst of
    requests from its middle outwards. At the very top of a timeline the middle of what was
    asked for is the lower edge of the screen, so the first row can come last of its burst.
