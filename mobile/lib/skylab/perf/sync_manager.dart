@@ -235,6 +235,14 @@ class SkylabSyncManager extends BackgroundSyncManager {
   // ---------------------------------------------------------------------------------------
   // The sync with the server.
 
+  /// Counts up whenever what is running is given up: upstream ends the sync that was under
+  /// way when the app comes back to the front, and so do a pause and a restart after a stall.
+  /// The end of a sync that was given up is nobody's news.
+  var _generation = 0;
+
+  /// The generation of the sync whose end will be reported; null when none is under way.
+  int? _reporting;
+
   @override
   Future<bool> syncRemote({bool enqueue = false}) async {
     if (health.value.phase == SyncPhase.paused) {
@@ -242,9 +250,12 @@ class SkylabSyncManager extends BackgroundSyncManager {
     }
     _retry?.cancel();
     _retry = null;
-    final alreadyRunning = health.value.phase == SyncPhase.running;
+    // A sync started since the last giving-up is still under way: this call joins it.
+    final joining = _reporting == _generation;
+    final mine = _generation;
     final started = _now();
-    if (!alreadyRunning) {
+    if (!joining) {
+      _reporting = mine;
       _lastProgress = started;
       health.value = health.value.copyWith(
         phase: SyncPhase.running,
@@ -258,10 +269,11 @@ class SkylabSyncManager extends BackgroundSyncManager {
       _watchForStall();
     }
     final ok = await upstreamSyncRemote(enqueue: enqueue);
-    if (alreadyRunning || _disposed) {
-      // The call joined a sync that was under way: whoever started it reports its end.
+    if (joining || mine != _generation || _disposed) {
+      // Joined (whoever started it reports its end), or given up meanwhile (what replaced it does).
       return ok;
     }
+    _reporting = null;
     _stall?.cancel();
     _stall = null;
     if (health.value.phase == SyncPhase.paused) {
@@ -286,6 +298,12 @@ class SkylabSyncManager extends BackgroundSyncManager {
       _scheduleRetry();
     }
     return ok;
+  }
+
+  @override
+  Future<void> cancelResumeSyncs() {
+    _generation++;
+    return super.cancelResumeSyncs();
   }
 
   /// Tries again now, whatever the pause would have been.
@@ -412,6 +430,7 @@ class SkylabSyncManager extends BackgroundSyncManager {
 
   @override
   Future<void> cancel() {
+    _generation++;
     _retry?.cancel();
     _retry = null;
     _stall?.cancel();

@@ -59,9 +59,11 @@ class _Manager extends SkylabSyncManager {
 
   @override
   Future<void> cancelResumeSyncs() async {
-    cancelled++;
+    // What is under way now is what is given up, whatever is started next.
     final running = _running;
     _running = null;
+    cancelled++;
+    await super.cancelResumeSyncs();
     if (running != null && !running.isCompleted) {
       running.complete(false);
     }
@@ -237,6 +239,34 @@ void main() {
       });
     });
 
+    test('the app comes back to the front during a sync: the one given up is not a failure', () {
+      fakeAsync((async) {
+        // Upstream ends the sync that was under way and starts another, without waiting.
+        final sut = manager(async);
+        final old = Completer<bool>();
+        final renewed = Completer<bool>();
+        sut.remote.addAll([old, renewed]);
+        unawaited(sut.syncRemote());
+        async.elapse(const Duration(seconds: 5));
+        unawaited(sut.cancelResumeSyncs());
+        unawaited(sut.syncRemote());
+        async.flushMicrotasks();
+
+        expect(sut.calls, ['remote', 'remote']);
+        expect(sut.health.value.phase, SyncPhase.running, reason: 'the new one runs; nothing has failed');
+        expect(sut.health.value.failures, 0);
+        expect(sut.health.value.nextRetry, isNull);
+        async.elapse(const Duration(minutes: 1));
+        expect(sut.calls, ['remote', 'remote'], reason: 'no retry for a sync that was only replaced');
+
+        renewed.complete(true);
+        async.flushMicrotasks();
+        expect(sut.health.value.phase, SyncPhase.inSync, reason: 'the end of the new one is reported');
+        expect(sut.health.value.failures, 0);
+        expect(PerfLog.instance.timings['sync.remote']!.count, 1);
+      });
+    });
+
     test('a sync that says nothing for two minutes is ended and started again, three times at most', () {
       fakeAsync((async) {
         final sut = manager(async);
@@ -247,6 +277,7 @@ void main() {
         expect(sut.calls, hasLength(4), reason: 'the first and three restarts');
         expect(sut.health.value.restartedStalled, 3);
         expect(sut.health.value.phase, SyncPhase.running, reason: 'the fourth is left alone; its end will say');
+        expect(sut.health.value.failures, 0, reason: 'a restart is not a failure');
       });
     });
   });
