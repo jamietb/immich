@@ -563,6 +563,48 @@ void main() {
       expect(ring, findsNothing);
     });
 
+    testWidgets('the oldest asset of all: the timeline stands at its end, and nothing moves when the search is over', (
+      tester,
+    ) async {
+      // At the end of a timeline a change of its height moves it during layout, and upstream's
+      // scrubber answers a scroll that starts there by writing state (an assertion in a debug
+      // build). So the page must not change the timeline's height once it stands at the asset.
+      final target = library.shown({me, alexId}).last;
+      results = [target, ...results];
+      await open(tester, target);
+
+      await choose(tester);
+
+      expect(ringedAsset(tester), target.id);
+      final position = positionOf(tester, located);
+      expect(position.pixels, position.maxScrollExtent);
+      final height = tester.getSize(located).height;
+      await frames(tester, 40);
+      expect(tester.getSize(located).height, height);
+      expect(position.pixels, position.maxScrollExtent);
+      expect(find.byKey(const Key('skylab_locate_progress')), findsNothing);
+    });
+
+    testWidgets('back at once, while the asset is still marked in the timeline: it is marked where it came from', (
+      tester,
+    ) async {
+      final target = library.of(me, 3, 1);
+      final router = await open(tester, target);
+      await tester.tap(find.byKey(const Key('view_in_timeline')));
+      for (var i = 0; i < 60 && !tester.any(ring); i++) {
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+      expect(ringedAsset(tester), target.id);
+      expect(find.descendant(of: located, matching: ring), findsOneWidget);
+
+      await router.maybePop();
+      await frames(tester, 12);
+
+      expect(located, findsNothing);
+      expect(find.descendant(of: find.byKey(const Key('results')), matching: ring), findsOneWidget);
+      expect(ringedAsset(tester), target.id);
+    });
+
     testWidgets('a partner in the timeline is found in the same timeline', (tester) async {
       final target = library.of(alexId, 118, 6);
       await open(tester, target);

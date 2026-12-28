@@ -74,8 +74,12 @@ class LocateHighlightOverlay extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final marked = ref.watch(skylabLocateHighlightProvider.select((mark) => mark != null && mark.key.matches(asset)));
-    if (!marked) {
+    // The mark itself, when it is on this asset: a second mark on the same asset in another
+    // timeline (the way back from "View in timeline") is another mark, and builds this again.
+    final mark = ref.watch(
+      skylabLocateHighlightProvider.select((mark) => mark != null && mark.key.matches(asset) ? mark : null),
+    );
+    if (mark == null) {
       return const SizedBox.shrink();
     }
     final TimelineService here;
@@ -85,7 +89,7 @@ class LocateHighlightOverlay extends ConsumerWidget {
       // A thumbnail outside any timeline.
       return const SizedBox.shrink();
     }
-    if (!identical(ref.read(skylabLocateHighlightProvider)?.service, here)) {
+    if (!identical(mark.service, here)) {
       return const SizedBox.shrink();
     }
     return Positioned.fill(

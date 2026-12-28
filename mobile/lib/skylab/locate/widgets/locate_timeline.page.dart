@@ -35,6 +35,7 @@ class LocateTimelinePage extends ConsumerStatefulWidget {
 class _LocateTimelinePageState extends ConsumerState<LocateTimelinePage> {
   late final _request = LocateRequest.of(widget.go);
   LocateResult? _result;
+  var _noteDismissed = false;
 
   @override
   void initState() {
@@ -55,37 +56,101 @@ class _LocateTimelinePageState extends ConsumerState<LocateTimelinePage> {
     return Scaffold(
       appBar: AppBar(
         title: Text(context.t.skylab_locate_title),
-        // Looking for the asset: the way back cancels it.
-        bottom: result == null
-            ? const PreferredSize(
-                preferredSize: Size.fromHeight(2),
-                child: LinearProgressIndicator(key: Key('skylab_locate_progress'), minHeight: 2),
-              )
-            : null,
+        // Looking for the asset: the way back cancels it. The line keeps its place when the
+        // search is over. Nothing on this page may change the height of the timeline once it
+        // stands at the asset: at the end of a timeline a change of height moves it during
+        // layout, and upstream's scrubber answers a scroll that starts there by writing state.
+        bottom: PreferredSize(
+          preferredSize: const Size.fromHeight(2),
+          child: SizedBox(
+            height: 2,
+            child: result == null
+                ? const LinearProgressIndicator(key: Key('skylab_locate_progress'), minHeight: 2)
+                : null,
+          ),
+        ),
       ),
-      body: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+      body: Stack(
         children: [
-          // Above the timeline, not in it: it stays in view wherever the asset lies.
-          _Notice(scope: scope, throughStack: widget.go.throughStack, result: result),
-          Expanded(
-            child: ProviderScope(
-              overrides: [
-                timelineServiceProvider.overrideWith((ref) => skylabLocateTimeline(ref, scope)),
-                skylabLocateRequestProvider.overrideWithValue(_request),
-              ],
-              child: AppScoped(
-                child: Timeline(
-                  key: const Key('skylab_locate_timeline'),
-                  appBar: null,
-                  // The libraries the app is limited to, as on the main timeline.
-                  topSliverWidget: scope.temporary ? null : const AppScopeNotice(),
-                  bottomSheet: scope.kind == LocateScopeKind.partner
-                      ? const PartnerDetailBottomSheet()
-                      : const GeneralBottomSheet(minChildSize: 0.23),
-                  showStorageIndicator: scope.kind != LocateScopeKind.partner,
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // Above the timeline, not in it: it stays in view wherever the asset lies.
+              _ScopeLine(scope: scope),
+              Expanded(
+                child: ProviderScope(
+                  overrides: [
+                    timelineServiceProvider.overrideWith((ref) => skylabLocateTimeline(ref, scope)),
+                    skylabLocateRequestProvider.overrideWithValue(_request),
+                  ],
+                  child: AppScoped(
+                    child: Timeline(
+                      key: const Key('skylab_locate_timeline'),
+                      appBar: null,
+                      // The libraries the app is limited to, as on the main timeline.
+                      topSliverWidget: scope.temporary ? null : const AppScopeNotice(),
+                      bottomSheet: scope.kind == LocateScopeKind.partner
+                          ? const PartnerDetailBottomSheet()
+                          : const GeneralBottomSheet(minChildSize: 0.23),
+                      showStorageIndicator: scope.kind != LocateScopeKind.partner,
+                    ),
+                  ),
                 ),
               ),
+            ],
+          ),
+          // What became of the search, over the timeline and not beside it (see above).
+          if (!_noteDismissed && result != null)
+            _ResultNote(
+              result: result,
+              throughStack: widget.go.throughStack,
+              onDismissed: () => setState(() => _noteDismissed = true),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Whose timeline this is, when it is not the app's.
+class _ScopeLine extends ConsumerWidget {
+  const _ScopeLine({required this.scope});
+
+  final LocateScope scope;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final String text;
+    switch (scope.kind) {
+      case LocateScopeKind.shown:
+        return const SizedBox.shrink();
+      case LocateScopeKind.own:
+        text = context.t.skylab_locate_scope_own;
+      case LocateScopeKind.partner:
+        final partner = ref.watch(
+          skylabLibraryDirectoryProvider.select((directory) => directory?.partner(scope.partnerId ?? '')?.user),
+        );
+        final name = partner == null ? null : (partner.name.trim().isNotEmpty ? partner.name.trim() : partner.email);
+        text = name == null
+            // The partner no longer shares: the timeline is empty, and says why.
+            ? context.t.skylab_locate_scope_partner_gone
+            : context.t.skylab_locate_scope_partner(user: name);
+    }
+    final colour = context.colorScheme.onSurfaceVariant;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 6),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(top: 1, right: 8),
+            child: Icon(Icons.photo_library_outlined, size: 16, color: colour),
+          ),
+          Expanded(
+            child: Text(
+              text,
+              key: const Key('skylab_locate_scope'),
+              style: context.textTheme.bodySmall?.copyWith(color: colour),
             ),
           ),
         ],
@@ -94,79 +159,59 @@ class _LocateTimelinePageState extends ConsumerState<LocateTimelinePage> {
   }
 }
 
-/// Whose timeline this is when it is not the app's, and what became of the search.
-class _Notice extends ConsumerWidget {
-  const _Notice({required this.scope, required this.throughStack, required this.result});
+/// A card at the foot of the page: the asset is shown through its stack, or was not found.
+/// Nothing when the asset was found as itself.
+class _ResultNote extends StatelessWidget {
+  const _ResultNote({required this.result, required this.throughStack, required this.onDismissed});
 
-  final LocateScope scope;
+  final LocateResult result;
   final bool throughStack;
-  final LocateResult? result;
+  final VoidCallback onDismissed;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final lines = <(IconData, String, Key)>[];
-
-    switch (scope.kind) {
-      case LocateScopeKind.shown:
-        break;
-      case LocateScopeKind.own:
-        lines.add((Icons.photo_library_outlined, context.t.skylab_locate_scope_own, const Key('skylab_locate_scope')));
-      case LocateScopeKind.partner:
-        final partner = ref.watch(
-          skylabLibraryDirectoryProvider.select((directory) => directory?.partner(scope.partnerId ?? '')?.user),
-        );
-        final name = partner == null ? null : (partner.name.trim().isNotEmpty ? partner.name.trim() : partner.email);
-        lines.add((
-          Icons.photo_library_outlined,
-          name == null
-              // The partner no longer shares: the timeline is empty, and says why.
-              ? context.t.skylab_locate_scope_partner_gone
-              : context.t.skylab_locate_scope_partner(user: name),
-          const Key('skylab_locate_scope'),
-        ));
-    }
-
-    final result = this.result;
-    if (result != null && result.end != LocateEnd.cancelled) {
-      if (result.found) {
-        if (throughStack) {
-          lines.add((Icons.burst_mode_outlined, context.t.skylab_locate_in_stack, const Key('skylab_locate_stack')));
-        }
-      } else {
-        lines.add((
-          Icons.info_outline,
-          result.dayIndex != null ? context.t.skylab_locate_day_only : context.t.skylab_locate_not_found,
-          const Key('skylab_locate_missing'),
-        ));
-      }
-    }
-
-    if (lines.isEmpty) {
+  Widget build(BuildContext context) {
+    if (result.end == LocateEnd.cancelled || (result.found && !throughStack)) {
       return const SizedBox.shrink();
     }
-    final style = context.textTheme.bodySmall?.copyWith(color: context.colorScheme.onSurfaceVariant);
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          for (final (icon, text, key) in lines)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 2),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.only(top: 1, right: 8),
-                    child: Icon(icon, size: 16, color: context.colorScheme.onSurfaceVariant),
-                  ),
-                  Expanded(
-                    child: Text(text, key: key, style: style),
-                  ),
-                ],
+    final (IconData icon, String text, Key key) = result.found
+        ? (Icons.burst_mode_outlined, context.t.skylab_locate_in_stack, const Key('skylab_locate_stack'))
+        : (
+            Icons.info_outline,
+            result.dayIndex != null ? context.t.skylab_locate_day_only : context.t.skylab_locate_not_found,
+            const Key('skylab_locate_missing'),
+          );
+    final scheme = context.colorScheme;
+    return Positioned(
+      left: 12,
+      right: 12,
+      bottom: MediaQuery.paddingOf(context).bottom + 12,
+      child: Material(
+        elevation: 3,
+        color: scheme.inverseSurface,
+        borderRadius: const BorderRadius.all(Radius.circular(12)),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(14, 6, 4, 6),
+          child: Row(
+            children: [
+              Icon(icon, size: 18, color: scheme.onInverseSurface),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  text,
+                  key: key,
+                  style: context.textTheme.bodyMedium?.copyWith(color: scheme.onInverseSurface),
+                ),
               ),
-            ),
-        ],
+              IconButton(
+                key: const Key('skylab_locate_note_close'),
+                tooltip: context.t.close,
+                visualDensity: VisualDensity.compact,
+                icon: Icon(Icons.close, size: 18, color: scheme.onInverseSurface),
+                onPressed: onDismissed,
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
