@@ -59,6 +59,7 @@ python3 big-control.py &            # 127.0.0.1:2292: changes the library when t
 ./big-probe.sh 150k <simulator id> first <other checkout>/mobile   # the same probe on another checkout (upstream)
 SKYLAB_BIG_PROFILE=1 ./big-probe.sh 150k <simulator id> first     # what the main isolate spent the sync on
 SKYLAB_BIG_SLOW=1 ./big-probe.sh 150k <simulator id> first        # the app on the Mac's efficiency cores only
+./big-locate.sh 150k <simulator id>                      # SL-007: "View in timeline" from newest to oldest, and a partner outside the timeline
 ```
 
 `count-proxy.py` also answers `GET /__outage?seconds=20`: for that long every connection to

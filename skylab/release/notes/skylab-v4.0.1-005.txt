@@ -1,0 +1,27 @@
+SkyLab Photos 4.0.1 (40001005) - View in timeline
+
+WHAT IS NEW
+"View in timeline" in the viewer's menu (the three dots) now finds the photo or video itself. It opens the timeline at that exact item, in the middle of the screen, with a ring around it for three seconds. Before, it jumped to the heading of the day on the Photos tab, only for your own items, and closed the search you came from.
+
+- Works from search results, advanced searches, saved searches and smart collections, similar photos, albums and shared albums, partner libraries, favourites, people, the map and memories.
+- Works for partner photos. If the partner is not among the libraries the app shows, that partner's library opens just for this, with a line saying whose it is. Your choice of libraries is not changed, and nothing is changed on the server.
+- Back returns to where you were: the same search, filters, relevance setting, order and results, nothing run again. The item you looked at is ringed there for a moment.
+- From the Photos tab itself the viewer simply closes onto the item.
+- A stack is shown as its stack. Archived, locked, hidden or deleted items, and items of people who only share an album with you, are explained instead (they have no place in a timeline). Nothing is unarchived or changed.
+- It reads two rows and one page of the day from the database on the device, whatever the size of the library: no extra requests, nothing scrolled through.
+
+PLEASE TEST
+1. Search for something (contextual search), open a result, tap the three dots, View in timeline. The item should be ringed, with what was taken around it above and below.
+2. Scroll around, then go back. Your search should be exactly as you left it.
+3. The same from an advanced search with a relevance setting and "longest first", and from a saved search.
+4. Open a partner's photo (from an album, a search or the partner's library) and choose View in timeline.
+5. On the iPad as well, in both orientations.
+6. If an item is not found, or the wrong one is ringed: tell me where you opened it from and roughly how old it is.
+
+GOOD TO KNOW
+- Measured on simulators only, with libraries of 1,300 to 250,000 items: about half a second from the tap to the ring. Not measured on an iPhone or iPad.
+- The viewer closes when the timeline opens; Back leads to the list you came from, with the item ringed, not to the full-screen viewer.
+- The details panel has no shortcut for this yet (the menu is the way in).
+- Everything from the last build (large libraries, Browse-only mode, performance settings and diagnostics) is unchanged.
+
+Nothing was changed on the Immich server by this build or its tests.

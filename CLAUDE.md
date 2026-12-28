@@ -2,9 +2,10 @@
 
 This repository is a fork of [immich-app/immich](https://github.com/immich-app/immich). The fork's
 only product is **SkyLab Photos**: the Immich iOS app (Flutter) with its own identity and a few
-custom features (SL-001 to SL-006: choice of libraries for the whole app, advanced search filters,
-smart collections, search relevance, and performance with large libraries: Browse-only mode,
-performance settings, diagnostics), distributed through internal TestFlight and used against an **unmodified**
+custom features (SL-001 to SL-007: choice of libraries for the whole app, advanced search filters,
+smart collections, search relevance, performance with large libraries (Browse-only mode,
+performance settings, diagnostics), and "View in timeline" that finds the asset itself),
+distributed through internal TestFlight and used against an **unmodified**
 Immich server. Read `docs/skylab/project-status.md` first: it says what is done and what is waiting.
 
 ## Hard rules
@@ -73,6 +74,8 @@ SKYLAB_E2E_REALWORLD=$PWD/.state/realworld-judged.json flutter test test/skylab/
 python3 big-library.py up 150k          # a library of 150,000 assets in five accounts (10k to 250k; 20 seconds; `down 150k` after)
 python3 count-proxy.py & python3 big-control.py &                             # counts requests; changes the library for the probe
 ./big-probe.sh 150k <simulator id>      # first sync, starts, scrolling, jumps, changes (add "soak" for long use); see docs/skylab/large-library.md
+./big-locate.sh 150k <simulator id>     # SL-007 with that library: "View in timeline" from newest to oldest, and a partner outside the timeline
+SKYLAB_BENCH=1 flutter test test/skylab/locate/locate_large_library_test.dart   # from mobile/: the same on 410,000 records in the app's database (160,000 in every ordinary run)
 python3 big-index.py up                 # the search index of a 107,000-asset library; `down` before anything else is tested
 python3 delay-proxy.py --delay-ms 60    # the server at a distance (127.0.0.1:2291); SKYLAB_E2E_VIA=http://127.0.0.1:2291
 python3 clip-model.py 'ViT-B-16-SigLIP2__webli'   # relevance with another model (45 minutes); then once without argument
@@ -88,7 +91,7 @@ baseline before the real server is upgraded; the test server itself is built on 
 ./rehearse.sh down                      # `drop` also deletes the copy
 ```
 
-Run all seven simulator tests before a release, one at a time: `features_ui_test.dart` (SL-002 to
+Run all eight simulator tests before a release, one at a time: `features_ui_test.dart` (SL-002 to
 SL-004, 330 filter results compared with the server by asset ID), `saved_search_ui_test.dart`
 (saved searches with albums and an order: 50 ordered results, then the whole way through the UI,
 with the album changing on the server), `relevance_ui_test.dart` (SL-005 on the labelled
@@ -97,7 +100,10 @@ through the filter sheet, the diagnostics, a number of best matches, a strictnes
 own, saved, with a result taken out, and by picture), `performance_ui_test.dart` (SL-006: the
 Performance settings, Browse-only mode, the diagnostics and what they copy, a paused sync, and
 a server taken away for 22 seconds; start `count-proxy.py` first, or that last part is left
-out), `signout_ui_test.dart` (a choice of libraries across
+out), `locate_ui_test.dart` (SL-007: "View in timeline" from the main timeline, an album, an
+album with a stranger's asset, a partner's library, a contextual and an advanced search, a
+smart collection and similar photos; also on the tablet: `SKYLAB_SIMULATOR="SkyLab Photos iPad"
+./ui-tests.sh locate`), `signout_ui_test.dart` (a choice of libraries across
 sign-out and sign-in), `partner_search_ui_test.dart` (SL-001) and
 `regression_ui_test.dart` (the screens the fork did not change: timeline, viewer, albums, sharing,
 backup screens, sign-out; run it three times, its sign-out step is where races show). Speed against the released version:
@@ -227,6 +233,27 @@ hand-written TestFlight notes). See `docs/skylab/release-process.md`.
   next start. `SkylabSyncManager` keeps `SyncHealth` (running, in sync since, failed how often,
   next attempt), retries with pauses of 15 s to 5 min while the app is in front, and is what
   the timeline's line and the diagnostics show. Stale data is never called in sync.
+- **View in timeline finds an asset by its ID, in the timeline's own pages** (`mobile/lib/skylab/locate/`).
+  Its position is the sum of the days before it, which the timeline knows, plus its place in
+  its day, read as the timeline reads it: one page for an ordinary day, halving by time for a
+  day of thousands. Never by date alone (a burst shares an instant; within a month the order
+  is by local day first), never by a hero tag (it differs between a search result and the
+  timeline), never by reading or scrolling what lies before. An asset without a place
+  (archive, locked folder, bin, hidden, not synchronised) is explained and nothing is changed
+  to give it one.
+- **A timeline for the occasion is somebody's library, named, and gone with its page.** An asset
+  outside the libraries the app shows is shown in its owner's library alone
+  (`skylabLocateTimeline`). The stored choice of libraries is never written and nothing is
+  sent to the server. A partner is one only while the list of partners says so, and without a
+  list nothing of anybody else is shown. Of an asset whose owner shares no library (seen
+  through a shared album) nothing is even looked up.
+- **A page that stands at an asset does not change the height of its timeline.** At the end of
+  a timeline a change of height moves the scroll position during layout, and upstream's
+  scrubber answers a scroll that starts there by writing state (an assertion in a debug
+  build). What the page has to say later lies over the timeline (`locate_timeline.page.dart`).
+- **The viewer is closed before a timeline is opened above it**, and is gone before the page is
+  pushed: a route pushed above a page that is leaving belongs to it and leaves with it, and
+  two viewers on top of each other share one "current asset".
 - **Do not claim what Immich cannot do.** Unsupported filters are disabled rows with the reason.
 
 ## Things that will bite
@@ -267,7 +294,8 @@ hand-written TestFlight notes). See `docs/skylab/release-process.md`.
 - Upstream tags a thumbnail's hero animation with the index of the active tab. An asset that is
   on screen in two tabs (top of the timeline and search results) gets the same tag twice, and a
   debug build asserts on the next page push ("multiple heroes that share the same tag"). Release
-  builds do not. `saved_search_ui_test.dart` takes exactly that assertion away where it can occur.
+  builds do not. `saved_search_ui_test.dart` takes exactly that assertion away where it can occur,
+  and `locate_ui_test.dart` for its whole run (every page it opens from the Search tab can meet it).
 - Upstream's `mobile/lib/main.dart` has CRLF line endings. Keep them (an editor or a script that
   rewrites the file with LF turns a three-line hook into a 650-line diff against upstream).
 - `mobile/.dart_tool/flutter_build` gains about 130 MB for every new set of `--dart-define`
@@ -292,6 +320,13 @@ hand-written TestFlight notes). See `docs/skylab/release-process.md`.
 - Translation strings: a placeholder named `count`, `limit` or `total` becomes an `int`
   argument; placeholders inside a plural form are not generated. Name others differently and
   keep plurals to the count alone.
+- A provider `select` that returns a bool does not build a widget again when one true follows
+  another: the tile that was marked in one timeline stayed unmarked in the next. Select the
+  thing itself (`locate_highlight.dart`).
+- In a widget test a `TimelineService` made in `setUp` never hears of its own buckets: make it
+  when the screen first asks (inside the test's clock). A future that needs frames to complete
+  (a timeline moves between frames) is never awaited without pumping: the test then hangs
+  without even its timeout. `perl -e 'alarm 300; exec @ARGV' -- flutter test …` ends such a run.
 - New Swift files go into `mobile/ios/Runner/Core/` (a folder Xcode reads as it is). `Images/`
   and others list their files in the project file: a file added there is not compiled.
 - Disk: every booted simulator takes about 3 GB, every checkout that is built about 4 GB
@@ -334,6 +369,7 @@ hand-written TestFlight notes). See `docs/skylab/release-process.md`.
 | `docs/skylab/advanced-search.md` | SL-004: filters, how a search is carried out, capability matrix |
 | `docs/skylab/search-relevance.md` | SL-005: the faults and their causes, how relevance is decided (a sample of the library), settings, diagnostics, measurements on everyday photographs, limits |
 | `docs/skylab/large-library.md` | SL-006: what made large libraries slow, what was changed, Browse-only mode, performance settings, diagnostics, how a large library is tested, measurements, acceptance on the device |
+| `docs/skylab/view-in-timeline.md` | SL-007: what upstream had, which timeline shows an asset, what has no place, how the asset is found, the way back, measurements, tests, limits |
 | `docs/skylab/performance.md` | How speed is checked, results per release |
 | `docs/skylab/signing.md` | Identifiers, capabilities, signing, one-time Apple setup |
 | `docs/skylab/release-process.md` | Versioning, release from the Mac and on GitHub, CI |

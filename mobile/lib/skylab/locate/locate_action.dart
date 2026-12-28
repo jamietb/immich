@@ -12,10 +12,13 @@
 //    asset was opened from. Going back returns to that screen as it was: its results are
 //    not fetched again, and the asset that was looked at is marked there.
 //
-// The viewer is closed rather than kept below the timeline because the app has one "current
-// asset" for all viewers: with a second viewer open above the first, the first answers a
-// timeline's reload by making its own asset the current one, and the menu of the viewer on
-// screen would then act on a photograph that is not on screen.
+// The viewer is closed rather than kept below the timeline. The app has one "current asset"
+// for all viewers, and a viewer answers any timeline's reload by making the asset of its own
+// page the current one when it does not find the current one in its own timeline
+// (`_onTimelineReloadEvent` in asset_viewer.page.dart). As that code reads, a viewer left
+// below a second one could so hand the menu of the viewer on screen another photograph. That
+// was read, not reproduced; closing the first viewer makes the question moot, and frees the
+// picture it holds.
 
 import 'dart:async';
 

@@ -49,16 +49,6 @@ class LocateHighlightNotifier extends Notifier<LocateHighlight?> {
       }
     });
   }
-
-  /// Takes the mark away, if it is in the timeline of [service] (or anywhere, without one).
-  void clear([TimelineService? service]) {
-    if (service != null && !identical(state?.service, service)) {
-      return;
-    }
-    _timer?.cancel();
-    _timer = null;
-    state = null;
-  }
 }
 
 final skylabLocateHighlightProvider = NotifierProvider<LocateHighlightNotifier, LocateHighlight?>(
