@@ -32,6 +32,7 @@ mobile/lib/presentation/pages/video.page.dart
 mobile/lib/presentation/widgets/bottom_sheet/general_bottom_sheet.widget.dart
 mobile/lib/presentation/widgets/bottom_sheet/map_bottom_sheet.widget.dart
 mobile/lib/presentation/widgets/images/thumbnail_tile.widget.dart
+mobile/lib/presentation/widgets/memory/memory_bottom_info.widget.dart
 mobile/lib/presentation/widgets/timeline/fixed/segment.model.dart
 mobile/lib/presentation/widgets/timeline/timeline.widget.dart
 mobile/lib/providers/auth.provider.dart
@@ -41,4 +42,5 @@ mobile/lib/providers/infrastructure/asset.provider.dart
 mobile/lib/providers/infrastructure/map.provider.dart
 mobile/lib/providers/infrastructure/memory.provider.dart
 mobile/lib/providers/infrastructure/timeline.provider.dart
+mobile/lib/utils/action_button.utils.dart
 mobile/lib/widgets/settings/asset_list_settings/asset_list_settings.dart

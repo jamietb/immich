@@ -1,4 +1,3 @@
-import 'package:auto_route/auto_route.dart';
 import 'package:flutter/material.dart';
 import 'package:immich_mobile/constants/enums.dart';
 import 'package:immich_mobile/domain/models/album/album.model.dart';
@@ -27,7 +26,7 @@ import 'package:immich_mobile/presentation/actions/stack.action.dart';
 import 'package:immich_mobile/presentation/actions/upload.action.dart';
 import 'package:immich_mobile/presentation/widgets/action_buttons/base_action_button.widget.dart';
 import 'package:immich_mobile/presentation/widgets/action_buttons/like_activity_action_button.widget.dart';
-import 'package:immich_mobile/routing/router.dart';
+import 'package:immich_mobile/skylab/locate/locate_action.dart';
 
 class ActionButtonContext {
   final BaseAsset asset;
@@ -150,13 +149,9 @@ enum ActionButtonType {
             context.asset is RemoteAsset && //
             context.isOwner,
       ActionButtonType.openInfo => true,
-      ActionButtonType.viewInTimeline =>
-        context.timelineOrigin != TimelineOrigin.main &&
-            context.timelineOrigin != TimelineOrigin.trash &&
-            context.timelineOrigin != TimelineOrigin.lockedFolder &&
-            context.timelineOrigin != TimelineOrigin.archive &&
-            context.timelineOrigin != TimelineOrigin.localAlbum &&
-            context.isOwner,
+      // SKYLAB(SL-007): offered wherever an asset with a place in a timeline can be opened,
+      // a partner's included (upstream: the user's own assets, and not from the main timeline)
+      ActionButtonType.viewInTimeline => skylabOffersViewInTimeline(context),
       ActionButtonType.cast => context.isCasting || context.asset.hasRemote,
       ActionButtonType.slideshow => true,
     };
@@ -207,15 +202,12 @@ enum ActionButtonType {
       ),
       ActionButtonType.viewInTimeline => BaseActionButton(
         label: StaticTranslations.instance.view_in_timeline,
-        iconData: Icons.image_search,
+        // SKYLAB(SL-007): the asset itself is found and marked, in the timeline that has it, above
+        // the screen it was opened from (upstream: the Photos tab, at the header of the asset's day)
+        iconData: skylabViewInTimelineIcon,
         iconOnly: iconOnly,
         menuItem: menuItem,
-        onPressed: buildContext == null
-            ? null
-            : () async {
-                await buildContext.router.navigate(const TabShellRoute(children: [MainTimelineRoute()]));
-                EventStream.shared.emit(ScrollToDateEvent(context.asset.createdAt));
-              },
+        onPressed: buildContext == null ? null : () => skylabViewInTimeline(buildContext, context.asset),
       ),
       ActionButtonType.cast => const ActionMenuItem(action: CastAction()),
     };

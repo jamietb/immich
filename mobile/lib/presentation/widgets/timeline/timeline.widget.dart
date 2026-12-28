@@ -27,6 +27,7 @@ import 'package:immich_mobile/providers/infrastructure/timeline.provider.dart';
 import 'package:immich_mobile/providers/system_occlusions.provider.dart';
 import 'package:immich_mobile/providers/timeline/multiselect.provider.dart';
 import 'package:immich_mobile/routing/app_navigation_observer.dart';
+import 'package:immich_mobile/skylab/locate/locate_binding.dart';
 import 'package:immich_mobile/skylab/perf/timeline_widget_hooks.dart';
 import 'package:immich_mobile/utils/debounce.dart';
 import 'package:immich_mobile/widgets/common/immich_sliver_app_bar.dart';
@@ -147,6 +148,16 @@ class _SliverTimelineState extends ConsumerState<_SliverTimeline> with WidgetsBi
 
   int? _restoreAssetIndex;
 
+  // SKYLAB(SL-007): shows one asset where it lies in this timeline ("View in timeline")
+  late final _skylabLocator = TimelineLocator(
+    ref: ref,
+    mounted: () => mounted,
+    scroll: () => _scrollController,
+    rowOf: (index) => _getAssetRowPosition(ref.read(timelineSegmentProvider).valueOrNull ?? const [], index),
+    list: () => _segmentedListKey.currentContext?.findRenderObject() as RenderSliver?,
+    context: () => context,
+  );
+
   final Debouncer _fastScrollDebouncer = Debouncer(interval: const Duration(milliseconds: 100));
 
   @override
@@ -155,6 +166,7 @@ class _SliverTimelineState extends ConsumerState<_SliverTimeline> with WidgetsBi
     WidgetsBinding.instance.addObserver(this);
     _scrollController = ScrollController(onAttach: _restoreAssetPosition);
     _eventSubscription = EventStream.shared.listen(_onEvent);
+    _skylabLocator.attach();
 
     ref.listenManual(multiSelectProvider.select((s) => s.isEnabled), _onMultiSelectionToggled);
   }
@@ -318,6 +330,7 @@ class _SliverTimelineState extends ConsumerState<_SliverTimeline> with WidgetsBi
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _skylabLocator.dispose();
     _fastScrollDebouncer.dispose();
     _scrollController.dispose();
     unawaited(_eventSubscription?.cancel());

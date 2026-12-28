@@ -9,6 +9,7 @@ import 'package:immich_mobile/domain/models/timeline.model.dart';
 import 'package:immich_mobile/domain/models/user.model.dart';
 import 'package:immich_mobile/domain/services/timeline.service.dart';
 import 'package:immich_mobile/models/search/search_filter.model.dart';
+import 'package:immich_mobile/skylab/locate/locate_model.dart';
 import 'package:immich_mobile/skylab/partner_search/library_scope.model.dart';
 import 'package:immich_mobile/skylab/partner_search/library_scope.provider.dart';
 import 'package:immich_mobile/skylab/search/advanced_criteria.dart';
@@ -247,6 +248,14 @@ class FakeLocalSearch implements LocalAssetSearch {
   int albumReads = 0;
   int sortValueReads = 0;
 
+  /// SL-007: the primary asset of each stack (stack ID to asset ID), the day an asset is
+  /// shown under when it is not the day of its instant, the photographs of the device, and
+  /// the owners each placement was asked with.
+  Map<String, String> stackPrimaries = {};
+  Map<String, String?> days = {};
+  Map<String, DevicePlacement> devicePhotos = {};
+  final List<Set<String>> placementOwners = [];
+
   FakeLocalSearch([Iterable<RemoteAsset> assets = const []]) : assets = assets.toList();
 
   Iterable<LocalCall> callsOf(LocalCallKind kind) => calls.where((call) => call.kind == kind);
@@ -318,6 +327,36 @@ class FakeLocalSearch implements LocalAssetSearch {
     for (final asset in assets)
       if (albumIds.any((album) => albumAssets[album]?.contains(asset.id) ?? false)) asset.ownerId,
   };
+
+  @override
+  Future<List<AssetPlacement>> placements(Set<String> ownerIds, String assetId) async {
+    placementOwners.add(ownerIds);
+    AssetPlacement of(RemoteAsset asset) => AssetPlacement(
+      assetId: asset.id,
+      ownerId: asset.ownerId,
+      visibility: asset.visibility,
+      trashed: asset.deletedAt != null,
+      day: days.containsKey(asset.id) ? days[asset.id] : dayOf(asset.createdAt),
+      createdAt: asset.createdAt,
+      stackPrimaryId: stackPrimaries[asset.stackId],
+    );
+    final asked = assets.where((asset) => asset.id == assetId).firstOrNull;
+    final primaryId = stackPrimaries[asked?.stackId];
+    return [
+      for (final asset in assets)
+        if ((asset.id == assetId || asset.id == primaryId) && ownerIds.contains(asset.ownerId)) of(asset),
+    ];
+  }
+
+  @override
+  Future<DevicePlacement?> devicePlacement(String localId) async => devicePhotos[localId];
+
+  /// The day the device shows an instant under, as the database writes days.
+  static String dayOf(DateTime instant) {
+    final local = instant.toLocal();
+    return '${local.year.toString().padLeft(4, '0')}-${local.month.toString().padLeft(2, '0')}-'
+        '${local.day.toString().padLeft(2, '0')}';
+  }
 
   @override
   Future<Map<String, num>> sortValues(Set<String> ownerIds, Iterable<String> assetIds, SortField field) async {
