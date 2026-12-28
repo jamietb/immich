@@ -1,6 +1,6 @@
 # SkyLab Photos – project status
 
-Last updated: 27 December 2026.
+Last updated: 28 December 2026.
 
 ## Summary
 
@@ -33,6 +33,11 @@ older iPad Pro. Eight causes were found, all in upstream's app code, and seven r
 a library of 150,000 to 250,000 assets on the test server; which of them the iPad met is not
 known, and the build carries diagnostics to find out. New: Browse-only mode, performance
 settings, performance diagnostics. [large-library.md](large-library.md)
+**Release 4.0.1-005** (tested on 28 December 2026; the signed build waits for the Mac's screen to be unlocked) is "View in timeline" (SL-007): the item in the viewer's
+menu, which upstream's app answers by switching to the Photos tab at the header of the asset's
+day, now shows that very asset, ringed, in the timeline that has it, a partner's library
+included, on top of the search, album or collection it was opened from, to which the way back
+returns unchanged. [view-in-timeline.md](view-in-timeline.md)
 Releases from GitHub still need one credential from the account owner (see "Waiting for the
 account owner").
 
@@ -47,10 +52,11 @@ account owner").
 | SL-004 advanced search filters | Done and tested. [advanced-search.md](advanced-search.md) |
 | SL-005 search relevance | Done and tested. [search-relevance.md](search-relevance.md) |
 | SL-006 performance and large libraries | Done; tested on simulators with libraries of 10,000 to 250,000 assets. Not measured on the iPad it was asked for. [large-library.md](large-library.md) |
+| SL-007 View in timeline | Done; tested on a phone and a tablet simulator with 1,329, 150,000 and 250,000 assets. Not measured on a device. The optional shortcut in the details panel is not done. [view-in-timeline.md](view-in-timeline.md) |
 | Analysis and format | Clean (`dart analyze --fatal-infos`, `dart format`) |
-| Unit and widget tests | 3,721 passed, 8 skipped (1,928 of them the fork's own; release 4.0.1-003 had 3,640 and 1,854) |
-| Real-server tests | 87 passed (1 skipped) for release 4.0.1-004 on 27 December 2026, as below. One of them (a smart search limited to an album) fails when it runs at the same moment as the test that ends and renews a partner's sharing; alone, or a moment later, it passes. 87 passed against the test server (Immich v4.0.1, Postgres 19, VectorChord 1.5.0): every kind of answer the app reads, sign-in, the whole sync stream, what the fork relies on in searches, and search relevance on the 1,097 clean photographs. 7 more (`relevance_quality_test.dart`) run 262 searches with answers and 32 without in five libraries of 13,040 labelled photographs through the app's engine and through the engine of release 4.0.1-002, with two CLIP models, on the index of a small server and on that of a large one. |
-| Simulator tests of the real app | **Release 4.0.1-004, 27 December 2026: 9 runs passed in 7 files** (features, saved searches, relevance, the new performance test with a server taken away for 22 seconds, sign-out, partner search, and the regression pass three times), on the simulator "SkyLab Photos Test" (iPhone 17, iOS 27.0); the large-library probe ran on an iPad Pro 13-inch simulator as well ([large-library.md](large-library.md)). Before that: 8 runs passed (9 tests) against Immich v4.0.1, in 6 files, on 23 December 2026 for release 4.0.1-003: features, saved searches, relevance, sign-out, partner search, and the regression pass three times in a row. The relevance test failed three times before it passed, and each time it was right about something: its Balanced bound was that of release 4.0.1-002 (Balanced now returns all 33 motorbikes and 6 other pictures, where it returned 36 results); the relevance section of the filter sheet opened collapsed when the setting was Unrestricted; and the names of the actions on a selection were under the edge of the screen, because this screen's header had grown. The last two were faults of the app and are fixed. |
+| Unit and widget tests | 3,795 passed, 8 skipped (2,002 of them the fork's own, 74 of those for View in timeline; release 4.0.1-004 had 3,721 and 1,928) |
+| Real-server tests | 87 passed (1 skipped) for release 4.0.1-005 on 28 December 2026, and for release 4.0.1-004 on 27 December 2026, as below. One of them (a smart search limited to an album) fails when it runs at the same moment as the test that ends and renews a partner's sharing; alone, or a moment later, it passes. 87 passed against the test server (Immich v4.0.1, Postgres 19, VectorChord 1.5.0): every kind of answer the app reads, sign-in, the whole sync stream, what the fork relies on in searches, and search relevance on the 1,097 clean photographs. 7 more (`relevance_quality_test.dart`) run 262 searches with answers and 32 without in five libraries of 13,040 labelled photographs through the app's engine and through the engine of release 4.0.1-002, with two CLIP models, on the index of a small server and on that of a large one. |
+| Simulator tests of the real app | **Release 4.0.1-005, 28 December 2026: 10 runs passed in 8 files** on the simulator "SkyLab Photos Test" (iPhone 17, iOS 27.0): the nine of release 4.0.1-004 and the new `locate_ui_test.dart` (View in timeline from ten kinds of screen, [view-in-timeline.md](view-in-timeline.md)), which also passed on the simulator "SkyLab Photos iPad" (iPad Pro 13-inch), and with libraries of 150,000 and 250,000 assets there (`locate_big_ui_test.dart`). Before that: **Release 4.0.1-004, 27 December 2026: 9 runs passed in 7 files** (features, saved searches, relevance, the new performance test with a server taken away for 22 seconds, sign-out, partner search, and the regression pass three times), on the simulator "SkyLab Photos Test" (iPhone 17, iOS 27.0); the large-library probe ran on an iPad Pro 13-inch simulator as well ([large-library.md](large-library.md)). Before that: 8 runs passed (9 tests) against Immich v4.0.1, in 6 files, on 23 December 2026 for release 4.0.1-003: features, saved searches, relevance, sign-out, partner search, and the regression pass three times in a row. The relevance test failed three times before it passed, and each time it was right about something: its Balanced bound was that of release 4.0.1-002 (Balanced now returns all 33 motorbikes and 6 other pictures, where it returned 36 results); the relevance section of the filter sheet opened collapsed when the setting was Unrestricted; and the names of the actions on a selection were under the edge of the screen, because this screen's header had grown. The last two were faults of the app and are fixed. |
 | Performance against release 001 | No measurable regression; searches within chosen libraries need no server request any more. [performance.md](performance.md) |
 | Performance with a large library | Measured for release 4.0.1-004 on 10,000 to 250,000 assets next to release 4.0.1-003 and upstream v4.0.1: no stall during a sync or at a start where there were 41 s of them, a start in 0.3 s instead of 2.3 s, a jump in 0.4 s instead of 1.1 s (250,000 assets, simulator). [large-library.md](large-library.md) |
 | CI (`SkyLab CI`) | Both jobs pass for release 4.0.1-004 on pull request 7 (commit `8050afc7a`): the Linux job (analysis, format, 3,721 tests; 10 min 25 s) and, this time given a runner, the macOS job that builds the unsigned app. On `skylab/main` after the merge the Linux job passes again; the macOS job was cancelled in the queue and started again. Before that: the Linux job passes for release 4.0.1-003 (analysis, format, 3,640 tests; pull request 6, commit `2f20a8e03`). The macOS job (unsigned Release build) was queued for more than an hour on 23 December 2026 without being assigned a runner by GitHub (see "Open items"); the same unsigned build passed on the Mac for this release's code (89.5 MB). |
@@ -68,6 +74,46 @@ account owner").
 | Server compatibility | Immich v4.0.1 (the baseline since 22 December 2026). Releases up to 004 need v3.4.2; release 005 works with both. [upstream-maintenance.md](upstream-maintenance.md) |
 | Upstream watch | Runs daily. It reported v4.0.0 (issue 3, 19 December 2026). For v3.4.3 it pushed the integration branch and then failed, because the repository does not let workflows open pull requests; since 22 December 2026 it files an issue in that case. |
 | Production server | Never contacted. No change of any kind. |
+
+## Release 4.0.1-005 in short: View in timeline (SL-007)
+
+**Asked for.** From a photograph or video opened anywhere (a search, a saved search, an album,
+a partner's library), find that exact asset in its chronological timeline, browse what was
+taken around it, and return to where one came from without repeating the search. For partners'
+assets too, without changing the choice of libraries.
+
+**Found.** Immich v4.0.1 has the menu item, on the web and in the app. The app's version
+switches to the Photos tab, which closes the viewer and every page above the tabs; scrolls to
+the header of the asset's day (or its month); and is offered for the user's own assets only,
+never for a partner's. Nothing in the app could position a timeline on one asset.
+
+**Built** (`mobile/lib/skylab/locate/`, four hooks in upstream files):
+
+1. Where the asset lies is read from the app's database: two rows by ID, owners named.
+2. Its position is the sum of the days before it, which the timeline knows, plus its place in
+   its day, read from the timeline's own pages and picked out by ID. One page for an ordinary
+   day; halving by time for a day of thousands; allowance for a month across time zones and
+   for assets that share an instant.
+3. The timeline is one the app has: its main timeline, or the library of the asset's owner
+   for as long as the page is open, with a line saying whose it is. The stored choice of
+   libraries is not written; nothing is sent to the server.
+4. The grid jumps there, the row in the middle of the screen, and the tile is ringed for three
+   seconds (still, with reduced motion).
+5. The timeline opens above the screen the asset was opened from; going back returns to it as
+   it was, with the asset ringed there. An asset without a place in a timeline is explained.
+
+**Measured** (debug builds on simulators; nothing on a device): from the tap to the ring 0.35
+to 0.87 s on the test server's library, phone and tablet, and 0.45 to 0.75 s with 150,000 and
+250,000 assets, newest to oldest, of which 0.3 s is the viewer closing. In the app's database
+with 160,000 and 410,000 records: 0.2 ms to know where an asset lies and one page (9 to 15 ms
+on the Mac) for its position. No request of its own.
+
+**Two faults the simulator found in the first version**, both fixed and both with a test: the
+page changed the height of its timeline when the search ended, which at the very end of a
+timeline made upstream's scrubber write state during layout; and going back while the asset
+was still ringed left it unmarked on the screen it came from.
+
+**Not done.** The optional shortcut in the details panel. Measurements on a device.
 
 ## Release 4.0.1-004 in short: performance, stability and large libraries (SL-006)
 
@@ -410,6 +456,16 @@ background tasks and notifications. Those need a real iPhone.
 
 ## Open items
 
+- **Acceptance on the devices, release 4.0.1-005** (the list is in the TestFlight notes): View
+  in timeline from a contextual search, from an advanced search with a relevance setting and
+  an order, from a saved search, and for a partner's photograph; the way back; on the iPad in
+  both orientations. Wanted back when something is off: where the asset was opened from and
+  roughly how old it is.
+- **SL-007, not done**: the shortcut in the details panel (optional in the brief; the date row
+  there already edits the date on a tap); nothing was measured on a device; the memory
+  viewer's button does the same as the menu item and was not pressed in a test (the test
+  server has no memory); landscape was laid out in widget tests and not turned on a simulator;
+  upstream's own item was not timed next to this one.
 - **Acceptance on the iPad, release 4.0.1-004** (the list is in the TestFlight notes and in
   [large-library.md](large-library.md#acceptance-on-the-device)): how long until photographs
   show; *Settings > Performance > Performance diagnostics > Copy diagnostics* before changing

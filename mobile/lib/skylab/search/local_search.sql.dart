@@ -279,6 +279,27 @@ SearchStatement? searchSortValuesSql(Set<String> ownerIds, Iterable<String> asse
   return sql.statement('SELECT rae.id AS id, $value AS sort_value ${sql.from()} WHERE $where');
 }
 
+/// Where [assetId] lies, for SL-007 (View in timeline): the asset and, when it is in a stack,
+/// the stack's primary asset, each only if it belongs to [ownerIds]. Columns: `id`,
+/// `owner_id`, `visibility`, `trashed`, `group_date`, `created_at`, `primary_id`. Both are
+/// read by their IDs: the cost does not grow with the library.
+SearchStatement? searchPlacementSql(Set<String> ownerIds, String assetId) {
+  if (ownerIds.isEmpty || assetId.isEmpty) {
+    return null;
+  }
+  final sql = _Builder()..tables.add(SearchTable.stack);
+  final id = sql.text(assetId);
+  final primary =
+      'SELECT ps.primary_asset_id FROM remote_asset_entity member '
+      'INNER JOIN stack_entity ps ON ps.id = member.stack_id WHERE member.id = $id';
+  final where = sql.all([sql.isIn('rae.owner_id', ownerIds), 'rae.id = $id OR rae.id = ($primary)']);
+  return sql.statement(
+    'SELECT rae.id AS id, rae.owner_id AS owner_id, rae.visibility AS visibility, '
+    'rae.deleted_at IS NOT NULL AS trashed, rae.group_date AS group_date, rae.created_at AS created_at, '
+    'se.primary_asset_id AS primary_id ${sql.from()} WHERE $where',
+  );
+}
+
 // ---------------------------------------------------------------------------------------------
 // Pieces of SQL without values
 // ---------------------------------------------------------------------------------------------

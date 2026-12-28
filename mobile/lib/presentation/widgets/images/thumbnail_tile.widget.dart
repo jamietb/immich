@@ -15,6 +15,7 @@ import 'package:immich_mobile/providers/backup/asset_upload_progress.provider.da
 import 'package:immich_mobile/providers/infrastructure/settings.provider.dart';
 import 'package:immich_mobile/providers/timeline/multiselect.provider.dart';
 import 'package:immich_mobile/skylab/library/widgets/owner_badge.dart';
+import 'package:immich_mobile/skylab/locate/locate_highlight.dart';
 
 class ThumbnailTile extends ConsumerStatefulWidget {
   const ThumbnailTile(
@@ -116,6 +117,8 @@ class _ThumbnailTileState extends ConsumerState<ThumbnailTile> with TickerProvid
             ),
           // SKYLAB(SL-002): whose asset this is, on assets from other people's libraries
           if (asset != null) OwnerBadge(asset: asset, hidden: _hideIndicators),
+          // SKYLAB(SL-007): a ring for a few seconds on the asset "View in timeline" looked for
+          if (asset != null) LocateHighlightOverlay(asset: asset),
           if (uploadProgress != null) _UploadProgressOverlay(progress: uploadProgress),
         ],
       ),

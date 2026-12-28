@@ -10,9 +10,11 @@ import 'dart:math' as math;
 import 'package:drift/drift.dart';
 import 'package:immich_mobile/data/db/main/database.dart';
 import 'package:immich_mobile/data/db/main/table/remote/asset.dart';
+import 'package:immich_mobile/data/db/util/datetime_clamp_type.dart';
 import 'package:immich_mobile/domain/models/asset/base_asset.model.dart';
 import 'package:immich_mobile/domain/models/timeline.model.dart';
 import 'package:immich_mobile/domain/services/timeline.service.dart';
+import 'package:immich_mobile/skylab/locate/locate_model.dart';
 import 'package:immich_mobile/skylab/perf/steady_watch.dart';
 import 'package:immich_mobile/skylab/search/local_search.dart';
 import 'package:immich_mobile/skylab/search/local_search.sql.dart';
@@ -162,6 +164,50 @@ class DriftLocalAssetSearch implements LocalAssetSearch {
     }
     final rows = await _select(statement).map((row) => (row.read<String>('id'), row.read<double>('sort_value'))).get();
     return {for (final (id, value) in rows) id: value};
+  }
+
+  @override
+  Future<List<AssetPlacement>> placements(Set<String> ownerIds, String assetId) async {
+    final statement = searchPlacementSql(ownerIds, assetId);
+    if (statement == null) {
+      return const [];
+    }
+    final rows = await _select(statement)
+        .map(
+          (row) => AssetPlacement(
+            assetId: row.read<String>('id'),
+            ownerId: row.read<String>('owner_id'),
+            visibility: AssetVisibility.values[row.read<int>('visibility')],
+            trashed: row.read<bool>('trashed'),
+            day: row.readNullable<String>('group_date'),
+            createdAt: row.readWithType<DateTime>(clampedDateTime, 'created_at'),
+            stackPrimaryId: row.readNullable<String>('primary_id'),
+          ),
+        )
+        .get();
+    // As everywhere here: the statement named the owners, and a mistake in it shows nothing.
+    return rows.where((row) => ownerIds.contains(row.ownerId)).toList(growable: false);
+  }
+
+  @override
+  Future<DevicePlacement?> devicePlacement(String localId) {
+    if (localId.isEmpty) {
+      return Future.value(null);
+    }
+    return _db
+        .customSelect(
+          'SELECT id, group_date, created_at FROM local_asset_entity WHERE id = ?1',
+          variables: [Variable<String>(localId)],
+          readsFrom: {_db.localAssetEntity},
+        )
+        .map(
+          (row) => DevicePlacement(
+            localId: row.read<String>('id'),
+            day: row.readNullable<String>('group_date'),
+            createdAt: row.readWithType<DateTime>(clampedDateTime, 'created_at'),
+          ),
+        )
+        .getSingleOrNull();
   }
 
   Stream<List<Bucket>> _watchBuckets(

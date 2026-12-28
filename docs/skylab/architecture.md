@@ -36,6 +36,7 @@ Keep the fork's changes small, separate and easy to find, so that upstream relea
 | `mobile/ios/Runner/Core/SkylabFilesApi.swift` | SL-003: native file picker for importing (channel `skylab/files`) |
 | `mobile/lib/skylab/perf/` | SL-006: the timeline's bucket query that a sync cannot starve and its pages by day, the bound on a sync's answer, the sync manager (Browse-only mode, real status, retries), performance settings and the budgets they turn into, the monitor (memory, frames, stalls, the session file), the diagnostics record and report (`widgets/`: the settings section, the diagnostics page, the timeline's notices) |
 | `mobile/ios/Runner/Core/SkylabImageScheduler.swift`, `SkylabDiagnosticsApi.swift` | SL-006: the order and number of thumbnail requests; memory, storage and device for the diagnostics and budgets (channel `skylab/diagnostics`) |
+| `mobile/lib/skylab/locate/` | SL-007: where an asset lies and which timeline shows it, its position from the timeline's buckets and one page of its day, the part a timeline holds to jump there and mark it, the page of a timeline for the occasion, the menu item |
 | `mobile/test/skylab/` | Unit and widget tests, plus `e2e/` tests against a real test server and `perf/` (a database benchmark, off by default) |
 | `mobile/integration_test/skylab/` | Simulator/device tests of the real app against the test server, and the performance probe |
 | `mobile/ios/fastlane/SkylabFastfile` | Release lanes (`skylab_build`, `skylab_beta`, …) |
@@ -74,7 +75,9 @@ Keep the fork's changes small, separate and easy to find, so that upstream relea
 | `mobile/lib/presentation/widgets/timeline/timeline.widget.dart`, `…/fixed/segment.model.dart` | SL-006: how far ahead rows are built, and the size thumbnails are decoded at, follow the performance budget |
 | `mobile/ios/Runner/Images/RemoteImagesImpl.swift` | SL-006: thumbnails of the grid go through the scheduler; a request cancelled while it waits is answered without having been sent |
 | `mobile/lib/pages/common/settings.page.dart` | SL-006: the Performance section |
-| `i18n/en.json` | About 890 strings, all prefixed `skylab_` (they sort together) |
+| `mobile/lib/utils/action_button.utils.dart`, `mobile/lib/presentation/widgets/memory/memory_bottom_info.widget.dart` | SL-007: when "View in timeline" is offered, and what it does (the viewer's menu and the memory viewer's button) |
+| `mobile/lib/presentation/widgets/timeline/timeline.widget.dart`, `mobile/lib/presentation/widgets/images/thumbnail_tile.widget.dart` | SL-007: the locator a timeline's state holds (two lines), and the ring on the tile that was looked for |
+| `i18n/en.json` | About 910 strings, all prefixed `skylab_` (they sort together) |
 
 ## How the features share code
 

@@ -22,7 +22,7 @@ SIMULATOR="${SKYLAB_SIMULATOR:-SkyLab Photos Test}"
 
 tests=("$@")
 if [[ ${#tests[@]} -eq 0 ]]; then
-  tests=(features saved_search relevance performance signout partner_search regression regression regression)
+  tests=(features saved_search relevance performance locate signout partner_search regression regression regression)
 fi
 for name in "${tests[@]}"; do
   if [[ ! -f "${MOBILE_DIR}/integration_test/skylab/${name}_ui_test.dart" ]]; then
@@ -64,7 +64,8 @@ for name in "${tests[@]}"; do
   fi
   # The performance test also takes the server away for a while: that needs count-proxy.py
   # between the app and the server (python3 count-proxy.py &). Without it that part is left out.
-  if [[ "${name}" == performance ]] && curl -fsS -m 2 "http://127.0.0.1:2290/__count?keep=1" >/dev/null 2>&1; then
+  # The locate test (View in timeline) reports the requests of each step when the proxy is there.
+  if [[ "${name}" == performance || "${name}" == locate ]] && curl -fsS -m 2 "http://127.0.0.1:2290/__count?keep=1" >/dev/null 2>&1; then
     sed -i '' 's#"SKYLAB_E2E_SERVER": "http://127.0.0.1:[0-9]*"#"SKYLAB_E2E_SERVER": "http://127.0.0.1:2290"#' "${TEST_ENV_DIR}/.state/e2e-defines.json"
   fi
   xcrun simctl uninstall "${udid}" app.futo.immich.debug >/dev/null 2>&1 || true

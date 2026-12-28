@@ -14,6 +14,7 @@ import 'package:flutter/foundation.dart';
 import 'package:immich_mobile/domain/models/asset/base_asset.model.dart';
 import 'package:immich_mobile/domain/models/timeline.model.dart';
 import 'package:immich_mobile/domain/services/timeline.service.dart';
+import 'package:immich_mobile/skylab/locate/locate_model.dart';
 import 'package:immich_mobile/skylab/search/skylab_query.dart';
 
 /// One search as the local database has to answer it.
@@ -127,6 +128,16 @@ abstract interface class LocalAssetSearch {
   /// Who owns the assets in [albumIds]. An album can hold assets of several
   /// people, and being able to open the album is what gives access to them.
   Future<Set<String>> albumOwnerIds(Set<String> albumIds);
+
+  /// Where [assetId] lies (SL-007), when it belongs to one of [ownerIds]: its own row, and
+  /// the row of its stack's primary asset when another asset stands for it in a timeline.
+  /// Empty when the database does not hold it or it belongs to somebody else. Two rows at
+  /// most, read by their IDs.
+  Future<List<AssetPlacement>> placements(Set<String> ownerIds, String assetId);
+
+  /// Where a photograph of the device lies (SL-007). The device's photographs are the
+  /// user's own, so no owner is named.
+  Future<DevicePlacement?> devicePlacement(String localId);
 
   /// What [field] orders by, as a number, for each of [assetIds] that belongs
   /// to [ownerIds] and has a value. For the fields a search result from the

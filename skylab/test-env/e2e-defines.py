@@ -37,6 +37,35 @@ if relevance:
         },
     }))
 
+# What locate_ui_test.dart (SL-007, View in timeline) opens: an ordinary album of the user, an
+# album with an asset of somebody who shares no library, a stack, a live photo, and the names
+# the app must show. From the seeds' own record of what they uploaded.
+locate_path = common.STATE_DIR / "locate.json"
+extras = manifest.get("extras")
+saved = manifest.get("saved")
+if extras and saved:
+    by_id = {asset["id"]: asset for asset in saved["assets"]}
+    member_album = saved["albums"]["videos"]
+    stranger = saved["nonPartnerMember"]
+    ordinary = next(album for album in extras["albums"] if album["key"] == "A")
+    locate_path.write_text(json.dumps({
+        "ordinaryAlbum": {"id": ordinary["id"], "name": ordinary["name"]},
+        "memberAlbum": {
+            "id": member_album["id"],
+            "name": member_album["name"],
+            # Whose asset each one is: the user's, a partner's in the timeline, the stranger's.
+            "assets": {
+                asset_id: by_id[asset_id]["owner"] for asset_id in member_album["assetIds"] if asset_id in by_id
+            },
+        },
+        "stranger": {"id": stranger["userId"], "name": stranger["name"]},
+        "outsideTimeline": {"id": users["casey"]["id"], "name": users["casey"]["name"]},
+        "inTimeline": {"id": users["alex"]["id"], "name": users["alex"]["name"]},
+        "smartQuery": saved["smartQuery"],
+        "stack": {key: extras["stacks"][0][key] for key in ("primaryAssetId", "assetIds")},
+        "livePhoto": {key: extras["livePhotos"][0][key] for key in ("stillId", "motionId")},
+    }))
+
 print(json.dumps({
     "SKYLAB_E2E_SERVER": manifest["server"]["url"],
     "SKYLAB_E2E_EMAIL": users["owner"]["email"],
@@ -58,6 +87,8 @@ print(json.dumps({
     "SKYLAB_E2E_ALEX_API_KEY": users["alex"]["apiKey"],
     # The user's own key, for a change the user makes somewhere else (upgrade_ui_test.dart).
     "SKYLAB_E2E_OWNER_API_KEY": users["owner"]["apiKey"],
+    # What locate_ui_test.dart opens (see above), when the seeds it comes from were run.
+    **({"SKYLAB_E2E_LOCATE": str(locate_path)} if extras and saved else {}),
     # The account that holds the labelled photographs (relevance_ui_test.dart), when it was seeded.
     **({
         "SKYLAB_E2E_RELEVANCE": str(relevance_path),
