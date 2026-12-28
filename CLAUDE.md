@@ -49,8 +49,8 @@ Checks before every commit (all run from `mobile/` with `mise exec --`):
 ```sh
 dart analyze --fatal-infos
 mise run format                         # dart format check
-flutter test                            # ~3,720 tests, 2 minutes
-flutter test test/skylab                # the fork's own tests only (~1,930)
+flutter test                            # ~3,800 tests, 2 minutes
+flutter test test/skylab                # the fork's own tests only (~2,000)
 ```
 
 After adding a translation key to `i18n/en.json` (prefix `skylab_`): `mise run //mobile:codegen:translation`.
